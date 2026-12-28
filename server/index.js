@@ -313,12 +313,34 @@ function openAppWindow(url) {
   return false;
 }
 
+/** 把本次运行的端口与地址写进 vt-agent/runtime.json：官方接入器重连时会自动读取它跟随新端口 */
+function writeRuntimeFile(port, version) {
+  try {
+    fs.mkdirSync(runtime.vtDir, { recursive: true });
+    const payload = {
+      app: 'VirtualTeam',
+      version,
+      pid: process.pid,
+      host: HOST,
+      port,
+      httpUrl: runtime.httpUrl(),
+      wsUrl: runtime.wsUrl(),
+      projectRoot: runtime.projectRoot,
+      startedAt: Date.now(),
+    };
+    fs.writeFileSync(path.join(runtime.vtDir, 'runtime.json'), JSON.stringify(payload, null, 2), 'utf8');
+  } catch (e) {
+    console.error('[runtime] 写入 vt-agent/runtime.json 失败', e.message);
+  }
+}
+
 listenAuto()
   .then((port) => {
     runtime.setEndpoint(HOST, port);
+    const version = readVersion();
+    writeRuntimeFile(port, version);
     const gi = runtime.ensureGitignore();
     const agentFiles = materializeAgentFiles();
-    const version = readVersion();
     const lines = [
       '',
       '  ╭──────────────────────────────────────────────╮',
@@ -331,6 +353,7 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  运行目录    ${runtime.vtDir}`,
+      `  运行端口    ${port}（已写入 vt-agent/runtime.json，接入器重连会自动跟随）`,
       `  存档文件    ${snapshots.FILE}（每个项目唯一一份，保存即覆盖）`,
       ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 VirtualTeam.exe 和 vt-agent/）`] : []),
       `  接入器      vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,

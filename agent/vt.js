@@ -115,6 +115,31 @@ function cliRoot(opts) {
   return path.resolve(String(opts.root || process.env.VT_ROOT || base));
 }
 
+/** 本软件每次启动都会把当前端口写进 vt-agent/runtime.json；接入器以此为准自动跟随，不需要人工改地址 */
+function runtimeFile(root) {
+  return path.join(root, 'vt-agent', 'runtime.json');
+}
+
+function readRuntime(root) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(runtimeFile(root), 'utf8'));
+    if (raw && typeof raw.wsUrl === 'string' && /^wss?:\/\//.test(raw.wsUrl)) return raw;
+  } catch {
+    /* 还没有 runtime.json */
+  }
+  return null;
+}
+
+function resolveWsUrl(root, opts) {
+  const rt = readRuntime(root);
+  const explicit = String((opts && opts.url) || process.env.VT_WS_URL || '').trim();
+  if (rt) {
+    const note = explicit && explicit !== rt.wsUrl ? `（忽略旧地址 ${explicit}，以本软件当前端口 ${rt.wsUrl} 为准）` : '';
+    return { url: rt.wsUrl, note, auto: true };
+  }
+  return { url: explicit || 'ws://127.0.0.1:8787/ws', note: '', auto: false };
+}
+
 /** 找到要操作的接入器：--slot 优先，其次 --name，再次自动选唯一的一个 */
 function resolveSlot(root, opts) {
   const dir = dataDir(root);
@@ -157,7 +182,8 @@ function cmdDaemon(opts) {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 8);
-  const wsUrl = String(opts.url || process.env.VT_WS_URL || 'ws://127.0.0.1:8787/ws');
+  const initial = resolveWsUrl(root, opts);
+  const wsUrl = initial.url;
   const slot = String(opts.slot || slotOf(requestedName));
 
   fs.mkdirSync(dataDir(root), { recursive: true });
@@ -207,7 +233,7 @@ function cmdDaemon(opts) {
       role: D.you ? D.you.role : role,
       id: D.you ? D.you.id : null,
       token: D.token,
-      wsUrl,
+      wsUrl: D.wsUrl,
       port: D.ctrlPort,
       pid: process.pid,
       startedAt: saved.startedAt || Date.now(),
@@ -412,8 +438,15 @@ function cmdDaemon(opts) {
       process.exit(1);
     }
     let ws;
+    // 每次连接前都看一眼项目里的 runtime.json：本软件重启换了端口就自动切过去
+    const rt = readRuntime(root);
+    if (rt && rt.wsUrl && rt.wsUrl !== D.wsUrl) {
+      log(`检测到本软件端口变化：${D.wsUrl} → ${rt.wsUrl}，自动切换`);
+      D.wsUrl = rt.wsUrl;
+      persist();
+    }
     try {
-      ws = new globalThis.WebSocket(wsUrl);
+      ws = new globalThis.WebSocket(D.wsUrl);
     } catch (e) {
       D.lastError = String((e && e.message) || e);
       log('创建 WebSocket 失败', D.lastError);
@@ -451,28 +484,36 @@ function cmdDaemon(opts) {
       // 其它下行消息（task.created / renamed 等）不进事件队列，靠随后的 state 广播体现
     });
 
-    ws.addEventListener('close', (ev) => {
+    // Node 22 的全局 WebSocket 在“连接被拒绝”（软件重启/换端口）时只会触发 error 不会触发 close，
+    // 所以两处都走同一个掉线处理，保证一定会排下一次重连（每次重连都会重新读 runtime.json 跟随端口）。
+    let downHandled = false;
+    function onDown(code) {
+      if (downHandled) return;
+      downHandled = true;
       D.online = false;
-      D.ws = null;
-      log(`ws close code=${ev.code}`);
-      const kickedNow = D.kicked || ev.code === 4001;
+      if (D.ws === ws) D.ws = null;
+      log(`ws down code=${code}`);
+      const kickedNow = D.kicked || code === 4001;
       if (kickedNow) {
         D.kicked = true;
-        pushEvent({ type: 'kicked', code: ev.code, message: D.lastError || '队长断开了你的连接' });
+        pushEvent({ type: 'kicked', code, message: D.lastError || '队长断开了你的连接' });
         return;
       }
       if (D.stopped) return;
       D.reconnects++;
       pushEvent({
         type: 'disconnected',
-        code: ev.code,
-        note: '连接断开，接入器 1 秒后自动重连并凭 token 恢复身份；继续 wait 即可，不用做任何事。',
+        code,
+        note: '连接断开，接入器 1 秒后自动重连并凭 token 恢复身份（端口变了会自动跟随）；继续 wait 即可，不用做任何事。',
       });
       scheduleReconnect();
-    });
+    }
+
+    ws.addEventListener('close', (ev) => onDown(ev.code));
 
     ws.addEventListener('error', () => {
       if (!D.lastError || !D.lastError.startsWith('ws')) D.lastError = 'WebSocket 连接出错（将自动重连）';
+      if (ws.readyState !== 1) onDown(1006);
     });
   }
 
@@ -544,7 +585,7 @@ function cmdDaemon(opts) {
           role: (D.you && D.you.role) || role,
           online: D.online,
           kicked: D.kicked,
-          wsUrl,
+          wsUrl: D.wsUrl,
           pid: process.pid,
           reconnects: D.reconnects,
           pending: D.pending.length,
@@ -626,7 +667,9 @@ async function cmdStart(opts) {
     .map((s) => s.trim())
     .filter(Boolean)
     .slice(0, 8);
-  const wsUrl = String(opts.url || process.env.VT_WS_URL || 'ws://127.0.0.1:8787/ws');
+  const initial = resolveWsUrl(root, opts);
+  const wsUrl = initial.url;
+  if (initial.note) console.log(`提示：${initial.note}`);
   const slot = String(opts.slot || slotOf(name));
 
   fs.mkdirSync(dataDir(root), { recursive: true });

@@ -909,6 +909,7 @@ async function openJoin() {
   const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
+端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，断线重连也会自动切到新端口，不需要手改地址。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token，事件在内存里排队）：
    ${vtStart(c)}
@@ -943,6 +944,7 @@ async function openJoin() {
   const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
+端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，断线重连也会自动切到新端口，不需要手改地址。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token）：
    node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ${wsUrl} --detach

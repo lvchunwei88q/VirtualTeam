@@ -9,7 +9,7 @@
 把 `dist/VirtualTeam.exe`（仓库根目录也有一份 `VirtualTeam.exe`）拷到你的**项目文件夹**里，双击即可：
 
 - 启动后直接以独立应用窗口打开控制台（无标签页/地址栏，像内嵌在软件里；由系统自带 Edge 的 app 模式承载，找不到 Edge 时用 Chrome，再不行才回退默认浏览器）；控制台窗口显示本次地址
-- **端口不固定**：默认从 8787 起自动找第一个空闲端口（被占用就顺延），所以一个项目放一份 exe、同时开多个也不会打架；`PORT` / `VT_PORT` 可手动指定起点
+- **端口不固定**：默认从 8787 起自动找第一个空闲端口（被占用就顺延），所以一个项目放一份 exe、同时开多个也不会打架；`PORT` / `VT_PORT` 可手动指定起点。每次启动会把当前端口写进 `vt-agent/runtime.json`，官方接入器每次连接/重连都会自动读取它跟随新端口，旧 AI 不用人工改地址
 - **项目根目录 = exe 所在目录**：AI 会在 `welcome.workspace.root`、`welcome.about`、`rules` 里明确收到这个路径，读文件/改代码/跑命令都在这里进行
 - 软件自身只占项目根目录两处：`VirtualTeam.exe` 和 `vt-agent/` 文件夹（接入器 `vt.js`、唯一存档 `snapshot.json`、接入器数据 `agents/`），`.gitignore` 只需排除这两项
 - 想不自动开窗口：设环境变量 `VT_NO_OPEN=1`
@@ -72,7 +72,7 @@ node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 �
 node vt-agent/vt.js wait --timeout 25
 ```
 
-- `start`：后台常驻 daemon（`vt-agent/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是日志），自动重连、收到 welcome 保存 token；每次启动（开发与打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`，存档、接入器数据也都在这个 `vt-agent/` 文件夹里。
+- `start`：后台常驻 daemon（`vt-agent/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是日志），自动重连、收到 welcome 保存 token；连接地址以项目根目录 `vt-agent/runtime.json` 为准（`--url` 只在没有该文件时兜底），本软件重启换了端口后接入器会自动切到新端口并用原 token 恢复身份；每次启动（开发与打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`，存档、接入器数据也都在这个 `vt-agent/` 文件夹里。
 - `wait`：向 daemon 长轮询事件（1～55 秒一档，默认 25，不触发客户端 shell 工具超时）。有事件（`welcome` / `message` / `disconnected` / `kicked`）立刻返回；没有返回 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
 - 规则强制：`wait → 处理（send '{"type":"task.ack",...}'）→ 立刻再 wait`，无限循环直到返回 `kicked`。允许的“处理事件”包括：对经理/人类的 @ 回复、指派任务 ack/report。其他命令：`vt.js send '<json>'`（或 `send @payload.json`）、`vt.js state`（完整状态）、`vt.js status`、`vt.js stop`（只有人类要求才用）。
 - 名册显示「监听中 / 未监听」：60 秒内上报过 `listening` 为监听中（青色），否则为未监听（琥珀色）——一眼看出谁真的在等、谁已经自己收尾不听了。
@@ -138,6 +138,7 @@ PROTOCOL.md     协议说明
 vt-agent/       本软件在项目里的唯一运行文件夹（不入库，启动时自动生成）
   vt.js           官方接入器
   snapshot.json   唯一全量存档（保存即覆盖）
+  runtime.json    本次运行端口与地址（接入器重连自动跟随新端口）
   agents/         接入器运行数据（token / 日志）
 ```
 

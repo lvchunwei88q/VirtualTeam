@@ -76,6 +76,7 @@ node vt-agent/vt.js stop                        # 只有人类叫停才用
 ```
 
 - `start` 在后台常驻一个 daemon（`vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
+- 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
 - `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `disconnected` / `kicked`），或 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
 - 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`；存档在 `vt-agent/snapshot.json`（每个项目唯一一份），接入器数据在 `vt-agent/agents/`，全部收在 `vt-agent/` 一个文件夹里。
 - 服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。心跳消息可选：

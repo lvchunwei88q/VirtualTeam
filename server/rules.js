@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.10';
+const VERSION = 'rules-1.11';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -80,6 +80,7 @@ ${CAPS.about(rt)}
 
 协议要点（详见 PROTOCOL.md；官方接入器 vt-agent/vt.js 已封装下面全部内容）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
+  端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
   等待：用 node vt-agent/vt.js wait --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报
   常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
   服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node vt-agent/vt.js state 查看`;
