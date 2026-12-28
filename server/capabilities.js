@@ -7,12 +7,23 @@
  * 网页「接入指令」抽屉展示同一份内容（GET /api/tools），供人查看，不需要复制给 AI。
  */
 
-const ABOUT = [
-  'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
-  '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
-  '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
-  '所有状态只在内存中：进程重启即清零，只有共享记录和成员索引会进入存档。',
-].join('\n');
+/**
+ * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt] 运行时上下文
+ */
+function about(rt = {}) {
+  const root = rt.projectRoot || '<项目根目录>';
+  const ws = rt.wsUrl || 'ws://<host>/ws';
+  const http = rt.httpUrl || 'http://<host>';
+  return [
+    'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
+    '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
+    '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
+    `你的工作目录（也就是这个软件所在的项目根目录）是：${root}`,
+    '这个目录就是团队正在做的项目：所有读文件、改代码、跑命令都在这个目录内进行，不要跑到目录外，也不要去别的项目目录。',
+    `本机接入地址：WebSocket ${ws} ｜ 控制台 ${http}（端口不固定，以本次 welcome 给出的为准；断线重连也用同一个地址）`,
+    '所有状态只在内存中：进程重启即清零，只有共享记录和成员索引会进入存档。',
+  ].join('\n');
+}
 
 const TOOLS = [
   {
@@ -134,4 +145,48 @@ function compact() {
   return TOOLS.map((t) => ({ name: t.name, perm: t.perm, summary: t.summary }));
 }
 
-module.exports = { ABOUT, TOOLS, compact };
+/**
+ * 内置角色卡片：给人类“这个 AI 当什么”的一键模板。
+ * 每张卡 = 身份（manager/worker）+ 默认名字 + 职责 + 能力标签；
+ * 网页「接入指令」抽屉把它们渲染成卡片，点一下就复制带好 hello 的接入指令。
+ */
+const ROLE_CARDS = [
+  {
+    key: 'manager',
+    label: '经理',
+    role: 'manager',
+    name: '经理 NOVA',
+    duty: '统筹规划 · 拆任务 · 验收',
+    caps: ['规划', '调度', '验收'],
+    desc: '把方向拆成任务、派活、验收、写共享记录；唯一能新建任务和写记录的角色，同一时间只能在线一个。',
+  },
+  {
+    key: 'dev',
+    label: '研发',
+    role: 'worker',
+    name: '研发 VEGA',
+    duty: '写代码 · 实现与自测',
+    caps: ['编码', '自测'],
+    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。',
+  },
+  {
+    key: 'qa',
+    label: '测试',
+    role: 'worker',
+    name: '测试 ORION',
+    duty: '测试 · 回归与用例',
+    caps: ['测试', '回归'],
+    desc: '写用例、跑回归、验证功能与边界，把 bug 和结论回报给经理。',
+  },
+  {
+    key: 'art',
+    label: '美术',
+    role: 'worker',
+    name: '美术 LYRA',
+    duty: '美术 · UI 与视觉表现',
+    caps: ['UI', '美术'],
+    desc: '负责界面、图标、插画等视觉产出与美术走查。',
+  },
+];
+
+module.exports = { about, TOOLS, ROLE_CARDS, compact };

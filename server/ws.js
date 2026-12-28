@@ -6,6 +6,7 @@ const store = require('./store');
 const snapshots = require('./snapshots');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
+const runtime = require('./runtime');
 
 const HEARTBEAT_MS = 15000;
 
@@ -91,13 +92,26 @@ function onHello(client, msg) {
   }
 }
 
+/** 本次运行的上下文（项目根目录 / 端口）——AI 需要的运行时信息都在这里 */
+function runtimeInfo() {
+  const rt = { projectRoot: runtime.projectRoot, wsUrl: runtime.wsUrl(), httpUrl: runtime.httpUrl() };
+  return {
+    rt,
+    workspace: { root: runtime.projectRoot },
+    endpoint: { ws: rt.wsUrl, http: rt.httpUrl, port: runtime.ctx.port },
+  };
+}
+
 function welcomeFor(client) {
+  const info = runtimeInfo();
   const payload = {
     type: 'welcome',
     you: { id: client.id, role: client.role, name: client.name },
-    about: CAPS.ABOUT,
+    about: CAPS.about(info.rt),
+    workspace: info.workspace,
+    endpoint: info.endpoint,
     state: store.publicState(),
-    rules: { version: RULES.VERSION, text: RULES.TEXT },
+    rules: { version: RULES.VERSION, text: RULES.text(info.rt) },
     tools: CAPS.TOOLS,
     heartbeatMs: HEARTBEAT_MS,
   };
@@ -106,7 +120,15 @@ function welcomeFor(client) {
 }
 
 function handleToolsList(client) {
-  send(client, { type: 'tools', about: CAPS.ABOUT, tools: CAPS.TOOLS, rulesVersion: RULES.VERSION });
+  const info = runtimeInfo();
+  send(client, {
+    type: 'tools',
+    about: CAPS.about(info.rt),
+    workspace: info.workspace,
+    endpoint: info.endpoint,
+    tools: CAPS.TOOLS,
+    rulesVersion: RULES.VERSION,
+  });
 }
 
 /* ------------------------------------------------------------------ 指令 */
@@ -282,6 +304,8 @@ const handlers = {
 
 function attach(server) {
   const wss = new WebSocketServer({ server, path: '/ws' });
+  // ws 库会把 http server 的 error（例如端口被占用）转发到 wss 上；这里吃掉，交给 index.js 的端口探测逻辑处理
+  wss.on('error', () => {});
 
   wss.on('connection', (ws) => {
     const client = { ws, role: null, name: null, id: null, agent: null, alive: true };

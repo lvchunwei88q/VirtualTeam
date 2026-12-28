@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const store = require('./store');
+const runtime = require('./runtime');
 
-const DIR = path.join(__dirname, '..', 'data', 'snapshots');
+// 存档放在项目根目录的 data/snapshots（exe 形态下就是 exe 所在目录）
+const DIR = path.join(runtime.projectRoot, 'data', 'snapshots');
 
 function ensureDir() {
   fs.mkdirSync(DIR, { recursive: true });

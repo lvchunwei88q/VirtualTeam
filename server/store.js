@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const RULES = require('./rules');
+const runtime = require('./runtime');
 
 const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
@@ -375,6 +376,8 @@ function publicState() {
       startedAt: state.startedAt,
       now: now(),
       rulesVersion: RULES.VERSION,
+      projectRoot: runtime.projectRoot,
+      port: runtime.ctx.port,
     },
     directive: state.directive,
     agents: state.agents.map((a) => ({

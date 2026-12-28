@@ -832,13 +832,6 @@ async function openJoin() {
   openDrawer('join', '接入指令');
   el.drawerBody.innerHTML = '<p style="color:var(--text-faint)">加载中…</p>';
 
-  const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
-
-{"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
-
-连接成功后不要向我要任何文档：welcome 里会给你全部——about（这个系统是什么）、rules（硬性规则）、tools（全部功能与参数）、state（全员、任务、共享记录）。之后以服务端为准。`;
-
   let caps = null;
   try {
     const res = await fetch('/api/tools');
@@ -846,6 +839,40 @@ async function openJoin() {
   } catch {
     /* ignore */
   }
+
+  const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+  const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
+
+  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello 接入，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
+
+{"type":"hello","role":"${c.role}","name":${JSON.stringify(c.name)},"duty":${JSON.stringify(c.duty)},"caps":${JSON.stringify(c.caps || [])}}
+
+你的项目根目录（工作目录）是：${root}
+连接成功后不要向我要任何文档：welcome 里会给你全部——about、workspace.root、rules、tools、state。`;
+
+  const cards = (caps && caps.cards) || [];
+  const cardsHtml = cards.length
+    ? `<h4>角色卡片 <span class="caps-count">${cards.length} 张</span></h4>
+       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：名字、职责、角色都写在指令里，AI 连上后就是这个人。</p>
+       <div class="card-grid">${cards
+         .map(
+           (c) => `<button class="role-card" type="button" data-card="${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
+             <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${esc(c.role)}</span></div>
+             <b>${esc(c.name)}</b>
+             <span class="rc-duty">${esc(c.duty)}</span>
+             <span class="rc-desc">${esc(c.desc)}</span>
+             <span class="rc-copy">复制接入指令</span>
+           </button>`
+         )
+         .join('')}</div>`
+    : '';
+
+  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
+
+{"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
+
+你的项目根目录（工作目录）是：${root}
+连接成功后不要向我要任何文档：welcome 里会给你全部——about（这个系统是什么）、workspace.root（项目根目录，再写一遍给你确认）、rules（硬性规则）、tools（全部功能与参数）、state（全员、任务、共享记录）。之后以服务端为准。`;
 
   const toolList = caps
     ? `<h4>内置能力 <span class="caps-count">${caps.tools.length} 项</span></h4>
@@ -861,13 +888,34 @@ async function openJoin() {
     : '';
 
   el.drawerBody.innerHTML = `
-    <h4>把这段交给 AI，让它自己连上来</h4>
-    <p class="drawer-note">只有地址、握手和一句“看服务端下发的规则”。功能与规则都内置在服务端，AI 连上就拿到。</p>
+    ${cardsHtml}
+    <h4>通用接入指令</h4>
+    <p class="drawer-note">不想用卡片时用这段：只有地址、握手、项目根目录和一句“看服务端下发的规则”。功能与规则都内置在服务端，AI 连上就拿到。</p>
     <button class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
     <pre>${esc(text)}</pre>
+    <h4>本次运行</h4>
+    <div class="kv-list">
+      <div><span>WebSocket</span><code>${esc(wsUrl)}</code></div>
+      <div><span>项目根目录</span><code>${esc(root)}</code></div>
+    </div>
     ${toolList}
     <h4>系统自述（welcome.about）</h4>
     <pre>${esc(caps ? caps.about : '')}</pre>`;
+
+  $$('[data-card]', el.drawerBody).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const card = cards.find((c) => c.key === btn.dataset.card);
+      if (!card) return;
+      try {
+        await navigator.clipboard.writeText(cardText(card));
+        toast(`已复制「${card.name}」的接入指令，发给一个 AI 即可`, 'ok');
+        btn.classList.add('is-copied');
+        setTimeout(() => btn.classList.remove('is-copied'), 1200);
+      } catch {
+        toast('复制失败，请手动选中复制', 'warn');
+      }
+    });
+  });
 
   $('#joinCopy').addEventListener('click', async () => {
     try {
@@ -1136,6 +1184,10 @@ bindUi();
 setView(location.hash.slice(1) || 'chat');
 autoGrow();
 window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+{
+  const hint = $('#wsHint');
+  if (hint) hint.textContent = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+}
 loadVersion();
 connect();
 

@@ -1,0 +1,122 @@
+'use strict';
+
+/**
+ * 打包脚本：把 VirtualTeam 打成单文件 Windows exe（Node SEA）。
+ *
+ *   npm run build:exe   →  dist/VirtualTeam.exe
+ *
+ * 流程：
+ *   1. 把 public/ 下的静态资源 + VERSION 生成内嵌表 server/embedded.cjs
+ *   2. esbuild 把 server/index.js 连同依赖（ws 等）打成单文件 dist/vt.cjs
+ *   3. 用 node --experimental-sea-config 生成 SEA blob
+ *   4. 复制当前 node.exe 为 dist/VirtualTeam.exe，用 postject 注入 blob
+ * 产物是独立的可执行文件，放到任意项目文件夹里双击即可：
+ *   - 项目根目录 = exe 所在目录（AI 会从 welcome.workspace.root 拿到这个路径）
+ *   - 端口不固定：从 8787 起自动找空闲端口，并自动打开浏览器
+ */
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const esbuild = require('esbuild');
+
+const ROOT = path.join(__dirname, '..');
+const PUBLIC = path.join(ROOT, 'public');
+const DIST = path.join(ROOT, 'dist');
+const EMBEDDED = path.join(ROOT, 'server', 'embedded.cjs');
+const BUNDLE = path.join(DIST, 'vt.cjs');
+const BLOB = path.join(DIST, 'sea-prep.blob');
+const SEA_CONFIG = path.join(DIST, 'sea-config.json');
+const OUT_EXE = path.join(DIST, process.env.VT_EXE_NAME || 'VirtualTeam.exe');
+const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
+
+function walk(dir, base = dir, out = []) {
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    const st = fs.statSync(full);
+    if (st.isDirectory()) walk(full, base, out);
+    else out.push(full);
+  }
+  return out;
+}
+
+function buildEmbedded() {
+  const files = {};
+  for (const full of walk(PUBLIC)) {
+    const rel = '/' + path.relative(PUBLIC, full).split(path.sep).join('/');
+    files[rel] = fs.readFileSync(full).toString('base64');
+  }
+  const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
+  fs.writeFileSync(EMBEDDED, `module.exports = ${JSON.stringify({ version, files })};\n`, 'utf8');
+  return { count: Object.keys(files).length, version };
+}
+
+async function main() {
+  fs.mkdirSync(DIST, { recursive: true });
+
+  // 1. 内嵌静态资源
+  const embedded = buildEmbedded();
+  console.log(`[build] 内嵌资源 ${embedded.count} 个，版本 ${embedded.version}`);
+
+  // 2. 打成单文件 CJS（ws 的可选原生依赖标为 external，有 try/catch 兜底）
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, 'server', 'index.js')],
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    outfile: BUNDLE,
+    external: ['bufferutil', 'utf-8-validate'],
+    logLevel: 'warning',
+  });
+  console.log(`[build] 服务端 bundle  ${path.relative(ROOT, BUNDLE)}  ${(fs.statSync(BUNDLE).size / 1024).toFixed(0)} KB`);
+
+  // 3. SEA 配置 + blob
+  fs.writeFileSync(
+    SEA_CONFIG,
+    JSON.stringify(
+      {
+        main: BUNDLE,
+        output: BLOB,
+        disableExperimentalSEAWarning: true,
+        useSnapshot: false,
+        useCodeCache: false,
+      },
+      null,
+      2
+    ),
+    'utf8'
+  );
+  execFileSync(process.execPath, ['--experimental-sea-config', SEA_CONFIG], { stdio: 'inherit' });
+  console.log(`[build] SEA blob  ${(fs.statSync(BLOB).size / 1024).toFixed(0)} KB`);
+
+  // 4. 复制 node.exe 并注入 blob
+  fs.copyFileSync(process.execPath, OUT_EXE);
+  const { inject } = require('postject');
+  await inject(OUT_EXE, 'NODE_SEA_BLOB', fs.readFileSync(BLOB), {
+    sentinelFuse: FUSE,
+    overwrite: true,
+  });
+  console.log(`[build] 完成  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
+
+  // 顺手在仓库根目录放一份，方便直接双击（exe 所在目录即项目根目录）
+  if (!process.env.VT_NO_ROOT_COPY && path.dirname(OUT_EXE) !== ROOT) {
+    const rootExe = path.join(ROOT, path.basename(OUT_EXE));
+    fs.copyFileSync(OUT_EXE, rootExe);
+    console.log(`[build] 已复制到 ${rootExe}`);
+  }
+}
+
+main()
+  .catch((err) => {
+    console.error('[build] 失败：', err.message);
+    process.exitCode = 1;
+  })
+  .finally(() => {
+    // 清理内嵌表，避免开发模式读到过期资源
+    try {
+      fs.rmSync(EMBEDDED, { force: true });
+    } catch {
+      /* ignore */
+    }
+  });

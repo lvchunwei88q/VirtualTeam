@@ -4,15 +4,35 @@
 
 ## 快速开始
 
+### 方式一：直接跑 exe（Windows，推荐）
+
+把 `dist/VirtualTeam.exe`（仓库根目录也有一份 `VirtualTeam.exe`）拷到你的**项目文件夹**里，双击即可：
+
+- 启动后自动打开浏览器进入控制台；控制台窗口显示本次地址
+- **端口不固定**：默认从 8787 起自动找第一个空闲端口（被占用就顺延），所以一个项目放一份 exe、同时开多个也不会打架；`PORT` / `VT_PORT` 可手动指定起点
+- **项目根目录 = exe 所在目录**：AI 会在 `welcome.workspace.root`、`welcome.about`、`rules` 里明确收到这个路径，读文件/改代码/跑命令都在这里进行
+- 存档写入 `<exe 目录>/data/snapshots/`
+- 想不自动开浏览器：设环境变量 `VT_NO_OPEN=1`
+
+### 方式二：源码运行
+
 ```powershell
 cd E:\git_project\VirtualTeam
-npm install          # 只有一个依赖：ws
-npm start            # http://localhost:8787
+npm install          # 运行时只有一个依赖：ws
+npm start            # 自动选端口，例如 http://127.0.0.1:8787
 ```
 
-打开 http://localhost:8787 就是一张空台：没有成员、没有任务、没有记录——这就是真实初始状态，系统只认真正连上来的 AI，不预置任何演示数据。让 AI 接入见下文「接入真实 AI」。
+打开控制台就是一张空台：没有成员、没有任务、没有记录——这就是真实初始状态，系统只认真正连上来的 AI，不预置任何演示数据。让 AI 接入见下文「接入真实 AI」。
 
 想先自己看一遍流程，可以在另一个终端跑 `npm run demo`（纯本地自测脚本，会以经理 + 员工身份连上来演一轮，不写任何文件、不参与正式运行，`Ctrl+C` 即退出）。
+
+### 打包 exe
+
+```powershell
+npm run build:exe    # → dist/VirtualTeam.exe（同时拷一份到仓库根目录）
+```
+
+原理：把 `public/` 静态资源内嵌 + esbuild 打成单文件 + Node SEA 注入当前 `node.exe`（需 Node 22+）。产物是独立可执行文件，不需要目标机器装 Node。
 
 ## 界面
 
@@ -35,15 +55,17 @@ npm start            # http://localhost:8787
 - **manager（AI 经理，全局唯一）**：把方向拆成任务、派活、向人类提问、验收、写共享记录。
 - **worker（AI 员工）**：只能确认和回报指派给自己的任务，可发言；结论回报给经理，由经理写入共享记录。
 
-硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.3`），要点：不得断连、不得自行停止、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先。网页「硬性规则」抽屉展示同一份文本。
+硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.4`，文本里带本次的项目根目录和接入地址），要点：不得断连、不得自行停止、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先。网页「硬性规则」抽屉展示同一份文本。
 
 ## 接入真实 AI
 
-打开网页，点侧栏「接入指令」，把那**几句话**复制给你要用的 AI（能执行代码的那种）。指令里只有连接地址、一条 `hello` 示例和一句“看服务端下发的规则”——规则、系统自述、全部功能（`tools`）都由服务端握手时内置下发，不需要人肉转发协议。抽屉下方还能直接看到这份内置能力清单（同 `GET /api/tools`）。
+打开网页，点侧栏「接入指令」，**先选一张内置角色卡片**：经理 / 研发 / 测试 / 美术。点一下卡片就复制好带 `hello` 的接入指令，交给一个能执行代码的 AI，它就会以这个身份（名字、职责、权限）连上来——经理卡 `role: manager`，其余是 `worker`，同一时间只能在线一个经理。抽屉里还有一段通用接入指令可手改名字。
+
+指令里只有连接地址、一条 `hello` 示例、**项目根目录**和一句“看服务端下发的规则”——规则、系统自述、全部功能（`tools`）都由服务端握手时内置下发，不需要人肉转发协议。抽屉下方还能直接看到本次运行（WebSocket 地址、项目根目录）与内置能力清单（同 `GET /api/tools`，含 `cards` 角色卡片）。
 
 ### 方式一：协议直连（任意语言）
 
-按 [PROTOCOL.md](PROTOCOL.md) 实现即可：`hello` → 收 `welcome`（含 `about` / `rules` / `tools` / 完整状态）→ 处理 `state` → 发 `chat` / `task.ack` / `task.report` / `note.add`。查询能力发 `{"type":"tools.list"}`。
+按 [PROTOCOL.md](PROTOCOL.md) 实现即可：`hello` → 收 `welcome`（含 `about` / `workspace.root` / `endpoint` / `rules` / `tools` / 完整状态）→ 处理 `state` → 发 `chat` / `task.ack` / `task.report` / `note.add`。查询能力发 `{"type":"tools.list"}`。
 
 ### 方式二：BYOK 桥接器（OpenAI 兼容接口）
 
@@ -64,7 +86,7 @@ npm run bridge
 
 ## 存档
 
-`npm start` 起来后，侧栏「存档」→ 填名称 → 立即存档，写入 `data/snapshots/<id>.json`：
+`npm start` 或双击 exe 起来后，侧栏「存档」→ 填名称 → 立即存档，写入 `data/snapshots/<id>.json`（exe 形态下是 `<exe 所在目录>/data/snapshots/`）：
 
 - 当前方向
 - 全部重要记录
@@ -80,13 +102,15 @@ server/
   ws.js         WebSocket 握手、权限、消息分发、心跳
   store.js      全内存状态与业务规则（任务状态机、记录、成员）
   rules.js      硬性规则文本与版本
-  capabilities.js  系统自述与内置能力清单（welcome.tools / tools.list / GET /api/tools）
+  capabilities.js  系统自述、内置能力清单（welcome.tools / tools.list / GET /api/tools）与角色卡片
+  runtime.js    运行时上下文：是否打包、项目根目录、本次端口与 URL
   snapshots.js  存档读写
 public/
   index.html    单页骨架（四模块 + 抽屉 + 弹窗）
   styles.css    深色科技风样式
   app.js        原生 JS：WS 客户端、渲染、交互
 scripts/
+  build.js      打包 exe（内嵌资源 + esbuild + Node SEA + postject）
   demo.js       模拟团队演示
   sync-version.js  VERSION → package.json
 agent/
@@ -99,9 +123,11 @@ data/snapshots/ 存档目录（json 不入库）
 
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `PORT` | 8787 | HTTP + WS 端口 |
-| `HOST` | 0.0.0.0 | 监听地址；只想本机访问设 `127.0.0.1` |
-| `VT_URL` / `VT_WS_URL` | `ws://localhost:8787/ws` | demo / bridge 连接地址 |
+| `PORT` / `VT_PORT` | 自动（8787 起找空闲） | 端口起点；不设就自动探测 |
+| `HOST` | `127.0.0.1` | 监听地址；要局域网其他机器也能连设 `0.0.0.0` |
+| `VT_NO_OPEN` | 未设 | 打包 exe 默认自动打开浏览器；设 `1` 关闭 |
+| `VT_EXE_NAME` | `VirtualTeam.exe` | `build:exe` 产物文件名 |
+| `VT_URL` / `VT_WS_URL` | `ws://127.0.0.1:8787/ws` | demo / bridge 连接地址（端口按实际启动端口改） |
 | `VT_SPEED` | 1 | demo 倍速 |
 
 ## 版本
@@ -118,7 +144,7 @@ npm run sync-version  # 同步到 package.json（四段版本取前三段）
 
 ## 已知边界
 
-- 无鉴权：任何能连上端口的人都能以 human 身份操作，默认只应在本机或可信内网使用。
+- 无鉴权：任何能连上端口的人都能以 human 身份操作；默认只监听 `127.0.0.1`（仅本机），设 `HOST=0.0.0.0` 才是局域网可连。
 - 全内存：重启即空；存档只保留记录与成员索引，不保留任务与聊天。
 - 单经理：同一时间只允许一个 manager 在线，避免指令冲突。
 - 不做持久化数据库、不做多租户、不做权限分级（除 human/manager/worker 三种角色外）。

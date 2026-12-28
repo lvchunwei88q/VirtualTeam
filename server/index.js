@@ -5,19 +5,38 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { URL } = require('node:url');
+const { spawn } = require('node:child_process');
 
 const ws = require('./ws');
 const store = require('./store');
 const snapshots = require('./snapshots');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
+const runtime = require('./runtime');
 
-const ROOT = path.join(__dirname, '..');
+// 打包时由 scripts/build.js 生成的静态资源内嵌表（index.html / styles.css / app.js / 图标）
+// 存在则优先用它，开发模式没有这个文件时走 public/ 目录
+let EMBEDDED = null;
+try {
+  // eslint-disable-next-line global-require
+  EMBEDDED = require('./embedded.cjs');
+} catch {
+  EMBEDDED = null;
+}
+
+const ROOT = runtime.projectRoot;
 const PUBLIC = path.join(ROOT, 'public');
-const PORT = Number(process.env.PORT || 8787);
-const HOST = process.env.HOST || '0.0.0.0';
+const HOST = process.env.HOST || '127.0.0.1';
+const PREFERRED_PORT = Number(process.env.PORT || process.env.VT_PORT || 0) || 8787;
+
+const runtimeInfo = () => ({
+  projectRoot: runtime.projectRoot,
+  wsUrl: runtime.wsUrl(),
+  httpUrl: runtime.httpUrl(),
+});
 
 function readVersion() {
+  if (EMBEDDED && EMBEDDED.version) return EMBEDDED.version;
   try {
     return fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
   } catch {
@@ -40,6 +59,19 @@ const MIME = {
 function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
+
+  // 打包形态：用内嵌资源
+  if (EMBEDDED && EMBEDDED.files && EMBEDDED.files[rel]) {
+    const buf = Buffer.from(EMBEDDED.files[rel], 'base64');
+    res.writeHead(200, {
+      'content-type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream',
+      'cache-control': 'no-store',
+      'content-length': buf.length,
+    });
+    res.end(buf);
+    return;
+  }
+
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^([/\\])+/, ''));
   if (!file.startsWith(PUBLIC)) {
     res.writeHead(403).end('Forbidden');
@@ -104,16 +136,28 @@ async function handleApi(req, res, url) {
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,
       notes: s.notes.length,
+      port: runtime.ctx.port,
+      httpUrl: runtime.httpUrl(),
+      wsUrl: runtime.wsUrl(),
+      projectRoot: runtime.projectRoot,
+      packaged: runtime.packaged,
     });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, store.publicState());
 
   if (req.method === 'GET' && url.pathname === '/api/rules')
-    return json(res, 200, { version: RULES.VERSION, text: RULES.TEXT });
+    return json(res, 200, { version: RULES.VERSION, text: RULES.text(runtimeInfo()) });
 
   if (req.method === 'GET' && url.pathname === '/api/tools')
-    return json(res, 200, { about: CAPS.ABOUT, tools: CAPS.TOOLS, rulesVersion: RULES.VERSION });
+    return json(res, 200, {
+      about: CAPS.about(runtimeInfo()),
+      workspace: { root: runtime.projectRoot },
+      endpoint: { ws: runtime.wsUrl(), http: runtime.httpUrl(), port: runtime.ctx.port },
+      tools: CAPS.TOOLS,
+      cards: CAPS.ROLE_CARDS,
+      rulesVersion: RULES.VERSION,
+    });
 
   if (req.method === 'GET' && url.pathname === '/api/snapshots') return json(res, 200, { snapshots: snapshots.list() });
 
@@ -172,27 +216,81 @@ function lanAddresses() {
   return out;
 }
 
-server.listen(PORT, HOST, () => {
-  const version = readVersion();
-  const lines = [
-    '',
-    '  ╭──────────────────────────────────────────────╮',
-    `  │  VirtualTeam · ${version.padEnd(29)} │`,
-    '  ╰──────────────────────────────────────────────╯',
-    '',
-    `  控制台      http://localhost:${PORT}`,
-    ...(HOST === '0.0.0.0' ? lanAddresses().map((ip) => `  局域网      http://${ip}:${PORT}`) : []),
-    `  WebSocket   ws://localhost:${PORT}/ws`,
-    `  规则版本    ${RULES.VERSION}`,
-    `  存档目录    ${snapshots.DIR}`,
-    '',
-    '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）',
-    '',
-  ];
-  console.log(lines.join('\n'));
-});
+/** 在 server 上尝试监听 port；成功 resolve，被占用 reject(code=EADDRINUSE) */
+function tryListen(port) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.removeListener('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.removeListener('error', onError);
+      resolve();
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, HOST);
+  });
+}
+
+/** 端口不固定：优先用 PORT/VT_PORT 指定值，否则从 8787 起找第一个空闲端口（最多试 200 个） */
+async function listenAuto() {
+  for (let port = PREFERRED_PORT; port < PREFERRED_PORT + 200; port += 1) {
+    try {
+      await tryListen(port);
+      return port;
+    } catch (err) {
+      if (err.code !== 'EADDRINUSE' && err.code !== 'EACCES') throw err;
+    }
+  }
+  throw new Error(`端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 199} 都被占用，可用环境变量 PORT 指定其他端口`);
+}
+
+function openBrowser(url) {
+  try {
+    if (process.platform === 'win32') {
+      spawn('cmd', ['/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    } else if (process.platform === 'darwin') {
+      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch {
+    /* 打不开浏览器不算错误，URL 已打印在控制台 */
+  }
+}
+
+listenAuto()
+  .then((port) => {
+    runtime.setEndpoint(HOST, port);
+    const version = readVersion();
+    const lines = [
+      '',
+      '  ╭──────────────────────────────────────────────╮',
+      `  │  VirtualTeam · ${version.padEnd(29)} │`,
+      '  ╰──────────────────────────────────────────────╯',
+      '',
+      `  控制台      ${runtime.httpUrl()}`,
+      ...(HOST === '0.0.0.0' ? lanAddresses().map((ip) => `  局域网      http://${ip}:${port}`) : []),
+      `  WebSocket   ${runtime.wsUrl()}`,
+      `  项目根目录  ${runtime.projectRoot}`,
+      `  规则版本    ${RULES.VERSION}`,
+      `  存档目录    ${snapshots.DIR}`,
+      ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
+      '',
+    ];
+    console.log(lines.join('\n'));
+
+    // 打包成 exe 双击启动时自动打开控制台；设 VT_NO_OPEN=1 可关闭
+    if (runtime.packaged && !process.env.VT_NO_OPEN) openBrowser(runtime.httpUrl());
+  })
+  .catch((err) => {
+    console.error('[server] 启动失败：', err.message);
+    process.exit(1);
+  });
 
 process.on('SIGINT', () => {
   console.log('\n[server] 收到中断，内存状态丢弃，退出。');
   process.exit(0);
 });
+process.on('SIGTERM', () => process.exit(0));

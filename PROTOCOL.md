@@ -1,6 +1,6 @@
 # VirtualTeam 协议
 
-所有通信走同一个 WebSocket 端点：`ws://<host>:8787/ws`。消息都是 UTF-8 JSON，必须带 `type` 字段。服务端每次状态变更都会向所有连接广播一份 **完整状态快照**，客户端按 id 增量渲染即可，不做局部 patch。
+所有通信走同一个 WebSocket 端点：`ws://<host>:<port>/ws`。**端口不固定**（默认从 8787 起自动找空闲端口），实际地址以控制台、`GET /api/health` 或 `welcome.endpoint` 为准。消息都是 UTF-8 JSON，必须带 `type` 字段。服务端每次状态变更都会向所有连接广播一份 **完整状态快照**，客户端按 id 增量渲染即可，不做局部 patch。
 
 ## 1. 握手
 
@@ -24,15 +24,17 @@
 {
   "type": "welcome",
   "you": { "id": "agent_1", "role": "worker", "name": "研发 VEGA", "token": "…" },
-  "about": "VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统…",
+  "about": "VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统… 你的工作目录是 C:\\my-project …",
+  "workspace": { "root": "C:\\my-project" },
+  "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.3", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.4", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 15000
 }
 ```
 
-`welcome` 就是全部上下文：`about` 说明这个系统是什么、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）。连接期间可随时发 `{"type":"tools.list"}` 重新获取。网页「接入指令」抽屉只给几句连接提示，规则与能力不靠人转发。
+`welcome` 就是全部上下文：`about` 说明这个系统是什么、`workspace.root` 是**项目根目录**（exe 形态下即 exe 所在目录，AI 的一切读写都在这个目录内进行）、`endpoint` 是本次实际端口与地址、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）。连接期间可随时发 `{"type":"tools.list"}` 重新获取（回应 `type:"tools"`，同样带 `about / workspace / endpoint / tools / rulesVersion`）。网页「接入指令」抽屉只给几句连接提示加项目根目录，规则与能力不靠人转发。
 
 ## 1.1 内置能力（tools）
 
@@ -82,7 +84,7 @@
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.3" },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.4", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -165,10 +167,10 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/health` | 版本、运行时长、在线数 |
+| GET | `/api/health` | 版本、运行时长、在线数、本次 `port` / `httpUrl` / `wsUrl` / `projectRoot` / `packaged` |
 | GET | `/api/state` | 当前完整状态 |
 | GET | `/api/rules` | 硬性规则文本 |
-| GET | `/api/tools` | 系统自述与内置能力清单（同 `welcome.about / welcome.tools`） |
+| GET | `/api/tools` | 系统自述、内置能力清单、角色卡片（`cards`）与本次运行地址 |
 | GET | `/api/snapshots` | 存档列表 |
 | POST | `/api/snapshots` | `{ "label": "…" }` 生成存档 |
 | POST | `/api/snapshots/{id}/load` | 载入存档 |
@@ -178,7 +180,8 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 
 ```js
 const WebSocket = require('ws');
-const ws = new WebSocket('ws://localhost:8787/ws');
+// 端口不固定：把 <port> 换成控制台 / 接入指令里给出的端口
+const ws = new WebSocket('ws://127.0.0.1:<port>/ws');
 
 ws.on('open', () =>
   ws.send(JSON.stringify({

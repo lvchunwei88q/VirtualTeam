@@ -7,6 +7,8 @@ node_modules/
 dist/
 build/
 out/
+server/embedded.cjs
+/VirtualTeam.exe
 *.tsbuildinfo
 
 # 运行时存档（不入库，只在本地）

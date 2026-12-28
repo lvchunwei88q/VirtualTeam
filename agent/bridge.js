@@ -42,6 +42,8 @@ const ctx = {
   rules: '',
   about: '',
   tools: [],
+  workspace: '',
+  endpoint: null,
   state: null,
   seen: new Set(),
   tasksHandled: new Set(),
@@ -73,6 +75,8 @@ function connect() {
       ctx.rules = msg.rules?.text || '';
       ctx.about = msg.about || '';
       ctx.tools = msg.tools || [];
+      ctx.workspace = msg.workspace?.root || '';
+      ctx.endpoint = msg.endpoint || null;
       ctx.state = msg.state;
       log(`已接入，身份 ${msg.you.id}，规则 ${msg.rules?.version}，内置能力 ${ctx.tools.length} 项`);
       schedule(1500);
@@ -171,6 +175,8 @@ function buildMessages() {
   const system = `${ctx.rules}
 
 【系统自述】\n${ctx.about || '（未收到）'}
+
+【工作目录 / 项目根目录】${ctx.workspace || '（未收到）'}
 
 【内置能力 welcome.tools（完整字段与示例可发 {"type":"tools.list"} 再查）】\n${toolLines || '（未收到）'}
 
