@@ -246,12 +246,12 @@ function handleServerMessage(msg) {
       toast(msg.message || '操作被拒绝', 'err');
       break;
     case 'snapshot.saved':
-      toast(`已存档：${msg.snapshot.label}`, 'ok');
+      toast('项目存档已保存（覆盖旧存档）', 'ok');
       if (isDrawerOpen('snapshots')) openSnapshots();
       break;
     case 'snapshot.loaded':
       resetChatView();
-      toast(`已载入存档：${msg.snapshot.label}`, 'ok');
+      toast('已载入项目存档，全部状态已恢复', 'ok');
       closeDrawer();
       break;
     case 'task.created':
@@ -1014,58 +1014,52 @@ async function openSnapshots() {
   openDrawer('snapshots', '存档');
   el.drawerBody.innerHTML = '<p style="color:var(--text-faint)">加载中…</p>';
 
-  let snapshots = [];
+  let snap = null;
   try {
     const res = await fetch('/api/snapshots');
     const data = await res.json();
-    snapshots = data.snapshots || [];
+    snap = data.snapshot || null;
   } catch {
-    el.drawerBody.innerHTML = '<p>存档列表加载失败</p>';
+    el.drawerBody.innerHTML = '<p>存档状态加载失败</p>';
     return;
   }
 
-  const list = snapshots.length
-    ? snapshots
-        .map(
-          (s) => `<div class="snap">
-        <b>${esc(s.label)}</b>
-        <div class="snap-meta">${new Date(s.createdAt).toLocaleString('zh-CN')} · 聊天 ${s.messageCount ?? 0} · 任务 ${s.taskCount ?? 0} · 记录 ${s.noteCount} · 成员 ${s.agentCount}</div>
-        ${s.directive ? `<div class="snap-meta">方向：${esc(s.directive)}</div>` : ''}
+  const info = snap
+    ? `<div class="snap">
+        <b>项目存档</b>
+        <div class="snap-meta">保存于 ${new Date(snap.createdAt).toLocaleString('zh-CN')}${snap.savedBy ? ' · ' + esc(snap.savedBy.name) : ''}</div>
+        <div class="snap-meta">聊天 ${snap.messageCount ?? 0} · 任务 ${snap.taskCount ?? 0} · 记录 ${snap.noteCount} · 成员 ${snap.agentCount}</div>
+        ${snap.directive ? `<div class="snap-meta">方向：${esc(snap.directive)}</div>` : ''}
         <div class="snap-actions">
-          <button class="soft-btn" data-snap-load="${s.id}" data-tone="accent">载入</button>
-          <button class="soft-btn" data-snap-del="${s.id}" data-tone="danger">删除</button>
+          <button class="soft-btn" data-snap-load data-tone="accent">载入</button>
+          <button class="soft-btn" data-snap-del data-tone="danger">删除</button>
         </div>
       </div>`
-        )
-        .join('')
-    : '<div class="empty-box">还没有存档。存档保存当前全部状态：方向、聊天记录、任务列表、共享记录与成员；载入即整场恢复。</div>';
+    : '<div class="empty-box">这个项目还没有存档。点「保存当前状态」把现在的方向、聊天、任务、记录和成员整套存下来；下次启动点「载入」即可恢复。</div>';
 
   el.drawerBody.innerHTML = `
-    <h4>生成新存档</h4>
-    <div class="field">
-      <label>存档名称</label>
-      <input id="snapLabel" placeholder="例如：M1 协议定稿" />
-    </div>
-    <button class="primary sm" id="snapSave">立即存档</button>
-    <p style="font-size:11px;color:var(--text-faint);margin:10px 0 0">存档写入 <code>vt-agent/snapshots/</code>，保存当前全部状态：方向、全部聊天记录、任务与流转日志、共享记录、成员（含 token）。载入会整体替换当前内存状态。</p>
-    <h4>已有存档</h4>
-    <div class="snap-list">${list}</div>`;
+    <h4>项目唯一存档</h4>
+    <p class="drawer-note" style="margin:0 0 10px">每个项目只能有一份存档，固定写在 <code>vt-agent/snapshot.json</code>；再保存会直接覆盖旧存档，不需要起名字。</p>
+    <button class="primary sm" id="snapSave">${snap ? '用当前状态覆盖存档' : '保存当前状态'}</button>
+    <h4>当前存档</h4>
+    ${info}`;
 
   $('#snapSave').addEventListener('click', () => {
-    const label = $('#snapLabel').value.trim();
-    send({ type: 'snapshot.save', label });
+    if (snap && !confirm('已有存档，保存会用当前全部状态覆盖它，继续？')) return;
+    send({ type: 'snapshot.save' });
   });
 
   $$('[data-snap-load]', el.drawerBody).forEach((btn) =>
     btn.addEventListener('click', () => {
       if (!confirm('载入存档会整体替换当前全部状态（聊天/任务/记录/成员），继续？')) return;
-      send({ type: 'snapshot.load', snapshotId: btn.dataset.snapLoad });
+      send({ type: 'snapshot.load' });
     })
   );
 
   $$('[data-snap-del]', el.drawerBody).forEach((btn) =>
     btn.addEventListener('click', async () => {
-      const res = await fetch(`/api/snapshots/${btn.dataset.snapDel}`, { method: 'DELETE' });
+      if (!confirm('删除后这个项目就没有存档了，继续？')) return;
+      const res = await fetch('/api/snapshots', { method: 'DELETE' });
       if (res.ok) {
         toast('存档已删除', 'ok');
         openSnapshots();

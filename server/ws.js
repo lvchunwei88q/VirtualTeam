@@ -291,10 +291,10 @@ function handleNoteDelete(client, msg) {
   store.deleteNote(msg.noteId, actor(client));
 }
 
-function handleSnapshotSave(client, msg) {
+function handleSnapshotSave(client) {
   if (!requireRole(client, ['human'], '存档')) return;
-  const meta = snapshots.save({ label: msg.label, by: actor(client) });
-  store.system(`已生成全量存档「${meta.label}」：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
+  const meta = snapshots.save({ by: actor(client) });
+  store.system(`已保存项目存档（覆盖旧存档）：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
   send(client, { type: 'snapshot.saved', snapshot: meta });
 }
 
@@ -325,13 +325,13 @@ function rebindAfterSnapshot() {
   return rebound;
 }
 
-function handleSnapshotLoad(client, msg) {
+function handleSnapshotLoad(client) {
   if (!requireRole(client, ['human'], '载入存档')) return;
-  const snapshot = snapshots.read(msg.snapshotId);
-  if (!snapshot) return error(client, 'no_snapshot', '找不到该存档');
+  const snapshot = snapshots.read();
+  if (!snapshot) return error(client, 'no_snapshot', '还没有存档，请先保存一次');
   store.loadSnapshot(snapshot);
   const rebound = rebindAfterSnapshot();
-  send(client, { type: 'snapshot.loaded', snapshot: { id: snapshot.id, label: snapshot.label }, rebound });
+  send(client, { type: 'snapshot.loaded', snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' }, rebound });
 }
 
 function handleAgentKick(client, msg) {

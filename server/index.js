@@ -186,27 +186,26 @@ async function handleApi(req, res, url) {
       rulesVersion: RULES.VERSION,
     });
 
-  if (req.method === 'GET' && url.pathname === '/api/snapshots') return json(res, 200, { snapshots: snapshots.list() });
+  if (req.method === 'GET' && url.pathname === '/api/snapshots') return json(res, 200, { snapshot: snapshots.meta() });
 
   if (req.method === 'POST' && url.pathname === '/api/snapshots') {
-    const body = await readBody(req);
-    const meta = snapshots.save({ label: body.label, by: { id: 'http', name: 'HTTP', role: 'human' } });
-    store.system(`已生成全量存档「${meta.label}」：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
+    const meta = snapshots.save({ by: { id: 'http', name: 'HTTP', role: 'human' } });
+    store.system(`已保存项目存档（覆盖旧存档）：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
     ws.broadcastState();
-    return json(res, 200, { ok: true, snapshot: meta, snapshots: snapshots.list() });
+    return json(res, 200, { ok: true, snapshot: meta });
   }
 
-  if (req.method === 'POST' && parts[0] === 'api' && parts[1] === 'snapshots' && parts[3] === 'load') {
-    const snapshot = snapshots.read(parts[2]);
+  if (req.method === 'POST' && (url.pathname === '/api/snapshots/load' || /^\/api\/snapshots\/[^/]+\/load$/.test(url.pathname))) {
+    const snapshot = snapshots.read();
     if (!snapshot) return json(res, 404, { ok: false, error: 'no_snapshot' });
     store.loadSnapshot(snapshot);
     const rebound = ws.rebindAfterSnapshot();
     ws.broadcastState();
-    return json(res, 200, { ok: true, rebound, snapshot: { id: snapshot.id, label: snapshot.label } });
+    return json(res, 200, { ok: true, rebound, snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' } });
   }
 
-  if (req.method === 'DELETE' && parts[0] === 'api' && parts[1] === 'snapshots' && parts[2]) {
-    const ok = snapshots.remove(parts[2]);
+  if (req.method === 'DELETE' && (url.pathname === '/api/snapshots' || parts[0] === 'api' && parts[1] === 'snapshots' && parts[2])) {
+    const ok = snapshots.remove();
     return json(res, ok ? 200 : 404, { ok });
   }
 
@@ -332,7 +331,7 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  运行目录    ${runtime.vtDir}`,
-      `  存档目录    ${snapshots.DIR}`,
+      `  存档文件    ${snapshots.FILE}（每个项目唯一一份，保存即覆盖）`,
       ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 VirtualTeam.exe 和 vt-agent/）`] : []),
       `  接入器      vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,
       ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
