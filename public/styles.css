@@ -487,8 +487,8 @@ code {
 .chat-empty p { margin: 0 0 6px; color: var(--text-dim); font-size: 14px; }
 .chat-empty span { font-size: 12px; line-height: 1.7; }
 
-.msg { display: flex; gap: 9px; max-width: 78%; animation: rise 0.22s ease both; }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.msg { display: flex; gap: 9px; max-width: 78%; animation: rise 0.2s ease both; }
+@keyframes rise { from { transform: translateY(6px); } to { transform: none; } }
 
 .msg-main { min-width: 0; }
 

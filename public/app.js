@@ -314,7 +314,7 @@ function messageNode(msg) {
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
   meta.innerHTML = `${isHuman ? '' : `<b>${esc(msg.from.name)}</b>`}
-    <span class="tag">${esc(roleTag(msg.from))}</span>
+    <span class="tag">${isHuman ? 'HUMAN' : esc(roleTag(msg.from))}</span>
     <time>${hhmmss(msg.ts)}</time>
     ${isHuman ? `<b>${esc(msg.from.name)}</b>` : ''}`;
 

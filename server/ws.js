@@ -318,7 +318,7 @@ function attach(server) {
         store.system(`${client.agent.name} 连接断开，标记为离线（保留名册）`);
         broadcastState();
       } else if (client.role === 'human') {
-        store.system(`队长「${client.name}」离开指挥台`);
+        // 队长刷新页面就是一次断开重连，不写系统消息，避免刷屏；连接态由网页顶栏指示
         broadcastState();
       }
     });
