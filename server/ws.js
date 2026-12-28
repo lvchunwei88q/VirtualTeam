@@ -8,7 +8,7 @@ const RULES = require('./rules');
 const CAPS = require('./capabilities');
 const runtime = require('./runtime');
 
-const HEARTBEAT_MS = 15000;
+const HEARTBEAT_MS = 20000;
 
 /** @type {Set<{ws: import('ws').WebSocket, role: string|null, name: string|null, id: string|null, agent: object|null, alive: boolean}>} */
 const clients = new Set();
@@ -116,7 +116,9 @@ function welcomeFor(client) {
     state: store.publicState(),
     rules: { version: RULES.VERSION, text: RULES.text(info.rt) },
     tools: CAPS.TOOLS,
+    // 服务端只做保活 ping，不对空闲/心跳做任何超时断开；只有队长能主动断开成员
     heartbeatMs: HEARTBEAT_MS,
+    neverKickIdle: true,
   };
   if (client.agent) {
     payload.you.token = client.agent.token;
@@ -303,6 +305,28 @@ function handleSnapshotLoad(client, msg) {
   send(client, { type: 'snapshot.loaded', snapshot: { id: snapshot.id, label: snapshot.label } });
 }
 
+function handleAgentKick(client, msg) {
+  if (!requireRole(client, ['human'], '断开成员')) return;
+  const agent = store.state.agents.find((a) => a.id === msg.agentId);
+  if (!agent) return error(client, 'no_agent', '找不到该成员');
+  let closed = 0;
+  for (const c of clients) {
+    if (c.agent === agent && c.ws.readyState === c.ws.OPEN) {
+      c.kicked = true;
+      try {
+        send(c, { type: 'error', code: 'kicked', message: '队长断开了你的连接。保持/恢复连接请用原 token 重新 hello。' });
+        c.ws.close(4001, 'kicked by human');
+      } catch {
+        /* ignore */
+      }
+      closed++;
+    }
+  }
+  store.markOffline(agent);
+  agent.archived = true; // 移出名册并让出名字；带 token 重连可恢复身份
+  store.system(`队长断开了 ${agent.name} 的连接${closed ? '' : '（当时已不在线）'}`);
+}
+
 const handlers = {
   chat: handleChat,
   directive: handleDirective,
@@ -319,6 +343,7 @@ const handlers = {
   'note.add': handleNoteAdd,
   'note.pin': handleNotePin,
   'note.delete': handleNoteDelete,
+  'agent.kick': handleAgentKick,
   'snapshot.save': handleSnapshotSave,
   'snapshot.load': handleSnapshotLoad,
   'tools.list': handleToolsList,
@@ -332,18 +357,11 @@ function attach(server) {
   wss.on('error', () => {});
 
   wss.on('connection', (ws) => {
-    const client = { ws, role: null, name: null, id: null, agent: null, alive: true };
+    const client = { ws, role: null, name: null, id: null, agent: null, kicked: false };
     clients.add(client);
 
-    const helloTimer = setTimeout(() => {
-      if (!client.role) {
-        send(client, { type: 'error', code: 'hello_timeout', message: '8 秒内未发送 hello，连接关闭' });
-        ws.close();
-      }
-    }, 8000);
-
+    // 规则：服务端不设任何超时，不因空闲/不回心跳/迟迟不 hello 而断开连接；只有队长发 agent.kick 才会被主动断开。
     ws.on('pong', () => {
-      client.alive = true;
       if (client.agent) store.touch(client.agent);
     });
 
@@ -358,7 +376,7 @@ function attach(server) {
 
       try {
         if (msg.type === 'hello') return onHello(client, msg);
-        if (msg.type === 'heartbeat') {
+        if (msg.type === 'heartbeat' || msg.type === 'pong') {
           if (client.agent) store.touch(client.agent);
           return;
         }
@@ -377,11 +395,11 @@ function attach(server) {
     });
 
     ws.on('close', () => {
-      clearTimeout(helloTimer);
       clients.delete(client);
       if (client.agent) {
         store.markOffline(client.agent);
-        store.system(`${client.agent.name} 连接断开，标记为离线（保留名册）`);
+        // 被队长断开的已在 kick 里写过系统消息；其余断线（进程被杀、网络断）如实记录，并从名册隐藏
+        if (!client.kicked) store.system(`${client.agent.name} 连接断开，已从名册隐藏（带 token 重连可恢复身份）`);
         broadcastState();
       } else if (client.role === 'human') {
         // 队长刷新页面就是一次断开重连，不写系统消息，避免刷屏；连接态由网页顶栏指示
@@ -392,13 +410,9 @@ function attach(server) {
     ws.on('error', (err) => console.error('[ws] socket error', err.message));
   });
 
-  const heartbeat = setInterval(() => {
+  // 仅做保活（防止中间设备回收空闲连接），绝不因没回 pong 而断开任何人
+  const keepalive = setInterval(() => {
     for (const client of clients) {
-      if (!client.alive) {
-        client.ws.terminate();
-        continue;
-      }
-      client.alive = false;
       try {
         client.ws.ping();
       } catch {
@@ -407,7 +421,7 @@ function attach(server) {
     }
   }, HEARTBEAT_MS);
 
-  wss.on('close', () => clearInterval(heartbeat));
+  wss.on('close', () => clearInterval(keepalive));
 
   return wss;
 }

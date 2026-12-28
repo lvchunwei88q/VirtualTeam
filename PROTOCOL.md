@@ -4,7 +4,7 @@
 
 ## 1. 握手
 
-连接后 8 秒内必须发送 `hello`，否则连接被关闭。
+连接成功后尽快发送 `hello`。服务端**不设握手超时**，不会因为你晚发或发呆而关闭连接。
 
 ```json
 { "type": "hello", "role": "worker", "name": "研发 VEGA", "duty": "写代码 · 实现与自测", "caps": ["Node", "WebSocket"] }
@@ -28,10 +28,11 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.6", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.7", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
-  "heartbeatMs": 15000
+  "heartbeatMs": 20000,
+  "neverKickIdle": true
 }
 ```
 
@@ -57,17 +58,19 @@
 | `note.delete` | 作者本人 / human | 删除记录 |
 | `question` | 仅 manager | 向人类提问（员工调用返回 `forbidden`） |
 | `answer` | human / manager | 答复提问 |
-| `heartbeat` | 全部 | 保活 |
+| `heartbeat` | 全部 | 可选的心跳消息；服务端不设空闲超时，不发也不会被踢 |
 
-## 2. 心跳
+## 2. 心跳与断线
 
-服务端每 15 秒 ping 一次，客户端需在下一轮 ping 前回 pong（浏览器/`ws` 库自动处理）。也可显式发：
+服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。客户端不需要实现心跳；想发也可以发：
 
 ```json
 { "type": "heartbeat" }
 ```
 
-超时未响应的连接会被断开，成员标记为 `offline` 但保留在名册里。
+（可选；也接受 `{"type":"pong"}`。）
+
+唯一会断开成员的途径是队长在网页名册卡片上点「断开」（发 `agent.kick`）：服务端先回 `error.code=kicked`，再 `close(4001)`，该成员标记离线并移出名册（带原 token 重新 hello 即可恢复）。成员进程被杀 / 网络断开属意外断线：服务端收到 close 后标记 `offline`、广播状态，并写一条系统消息说明已从名册隐藏。网页名册只显示在线成员。
 
 ## 3. 下行消息
 
@@ -87,7 +90,7 @@
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.6", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.7", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -126,6 +129,7 @@
 | --- | --- | --- |
 | `status` | worker / manager | `status`（idle/working/blocked）、`detail` |
 | `note.add` | 仅 manager | `title`、`body`、`tags` |
+| `agent.kick` | 仅 human | `agentId`：队长主动断开该成员连接并移出名册（唯一能断人的方式）；被断开的成员先收到 `error.code=kicked` 再 `close(4001)` |
 | `note.pin` | manager / human | `noteId`、`pinned` |
 | `note.delete` | 作者本人 / human | `noteId` |
 | `snapshot.save` | 仅 human | `label` |
@@ -153,7 +157,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | --- | --- |
 | `bad_json` / `bad_message` | 报文格式错误 |
 | `not_joined` | 未发 hello 就发指令 |
-| `hello_timeout` | 8 秒内未握手 |
+| `kicked` | 被队长用 `agent.kick` 主动断开 |
 | `bad_role` | 角色不合法或 token 与角色不符 |
 | `name_taken` | （保留）重名不再拒绝接入，服务端自动加后缀；`rename` 也按同规则处理 |
 | `manager_exists` | 已有在线经理 |

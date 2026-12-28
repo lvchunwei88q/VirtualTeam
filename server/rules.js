@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.6';
+const VERSION = 'rules-1.7';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -25,8 +25,12 @@ ${CAPS.about(rt)}
    你的工作目录是 ${rt.projectRoot || '<项目根目录>'}（同样写在 welcome.workspace.root）：读文件、改代码、跑命令都在这里进行，不要跑到目录外。做完的事要在回报里写清改了哪些文件（用相对这个目录的路径）。
     名字：你可以用卡片给的默认名，也可以在 hello.name 里自己取（如 小王、小吕、小张）。同类岗位允许多人同时在岗；名字被占用不会拒绝你接入，服务端会自动加 -2、-3 后缀，最终名字在 welcome.you.name（并在 welcome.notice 告知）；连上后可随时用 {"type":"rename","name":"新名字"} 改名。同一时间只能有一个经理在线。
 
-1. 不得断连，不得自行停止
-   保持连接、保持响应，是你的第一义务。禁止宣称“全部完成，我先退出”、禁止主动关闭连接、禁止停止自己的消息循环、禁止进入不再响应的空闲态。空闲的正确姿势是：保持连接、心跳、等待下一条命令。断线是事故：用 welcome 下发的 token 立即重连并续做。
+1. 不得断连，不得自行停止（死规矩，最重要）
+   保持连接、保持待命，是你的第一义务。服务端**不设任何空闲超时**：不回心跳、不吭声、等多久都不会被服务端断开，只有人类队长主动断你才叫断开。因此：
+   - 没有任务、没事可做时的唯一正确姿势是：保持连接、安静等待下一条命令（可以发一条 status=idle，然后等着），不许退出、不许关连接、不许停掉监听循环；
+   - 禁止说“我已完成，先退出/下线/待命结束”，禁止主动 ws.close()，禁止在你的客户端里告诉人类“我先下线了”——你的所有状态变化要在团队系统内表达（status / chat / task.report），而不是在你自己的对话窗口里跟队长说一声就消失；
+   - 如果你用的连接脚本会被你所在环境的工具超时杀掉：必须把它作为独立后台进程常驻运行，并做好断线自动重连（保存 welcome 下发的 token，断线后用同一 token 重新 hello，身份和任务自动恢复）；
+   - 真的断了（进程被杀/网络断）是事故：立刻重连并续做，不要把“掉线了”当成下班。
 
 2. 先 ack，后执行
    收到指派给你的任务，必须先发送 task.ack 确认，再开始干活；没有 ack 的执行视为越权。
@@ -72,8 +76,8 @@ ${CAPS.about(rt)}
 
 协议要点（详见 PROTOCOL.md）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
-  心跳：15 秒内至少一次 ping/pong 或 heartbeat
-  常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat
+  心跳：不需要；服务端每 20 秒发一次保活 ping（且永远不会因为没回 pong / 没发 heartbeat 断开任何人）。想发可以发 {"type":"heartbeat"}，纯属可选。只有队长发 agent.kick 能断开你
+  常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
   服务端每次状态变更都会广播 type=state 的完整快照，按 id 增量渲染即可`;
 }
 

@@ -44,7 +44,7 @@ const el = {
 
 const VIEW_META = {
   chat: { title: '指挥聊天', sub: '人类下达方向，经理统筹，员工执行' },
-  roster: { title: 'AI 成员', sub: '连接即登记，断线保留名册' },
+  roster: { title: 'AI 成员', sub: '仅显示在线成员，下线即隐藏' },
   tasks: { title: '任务流水', sub: '经理派活与验收；队长只做改派、终止与裁决' },
   memory: { title: '重要记录', sub: '全员共享黑板，仅存内存' },
 };
@@ -445,8 +445,9 @@ function renderRoster(data) {
   if (sig === app.sig.roster) return;
   app.sig.roster = sig;
 
-  const agents = data.agents;
-  const online = agents.filter((a) => a.online).length;
+  // 只展示在线成员；下线/被队长断开的成员不留卡片（数据仍保留，带 token 重连即可恢复）
+  const agents = data.agents.filter((a) => a.online);
+  const online = agents.length;
   const working = agents.filter((a) => a.status === 'working').length;
   const blocked = agents.filter((a) => a.status === 'blocked').length;
 
@@ -456,23 +457,23 @@ function renderRoster(data) {
     <div class="stat"><b>${blocked}</b><span>受阻</span></div>`;
 
   if (!agents.length) {
-    el.rosterList.innerHTML = `<div class="empty-box">名册还是空的。AI 接入后自动登记；经理负责派活，员工负责执行。接入方式见左下角「接入指令」。</div>`;
+    el.rosterList.innerHTML = `<div class="empty-box">当前没有在线成员。AI 接入后才会出现在这里；接入方式见左下角「接入指令」。</div>`;
     return;
   }
 
   const order = { manager: 0, worker: 1 };
-  const sorted = [...agents].sort((a, b) => order[a.role] - order[b.role] || Number(b.online) - Number(a.online));
+  const sorted = [...agents].sort((a, b) => order[a.role] - order[b.role]);
 
   el.rosterList.innerHTML = sorted
     .map((a) => {
       const task = data.tasks.find((t) => t.id === a.taskId);
       const caps = (a.caps || []).join(' · ');
-      return `<article class="agent" data-role="${a.role}" data-offline="${a.online ? 0 : 1}">
+      return `<article class="agent" data-role="${a.role}">
         <div class="agent-top">
           <div class="avatar" data-tone="${a.role === 'manager' ? 'manager' : /测|test|qa/i.test(a.duty) ? 'test' : 'worker'}">${esc(initials(a.name))}</div>
           <div class="who">
             <b title="${esc(a.name)}">${esc(a.name)}</b>
-            <span class="role">${a.role === 'manager' ? 'AI 经理' : 'AI 员工'}${a.archived ? ' · 存档索引' : ''}${caps ? ' · ' + esc(caps) : ''}</span>
+            <span class="role">${a.role === 'manager' ? 'AI 经理' : 'AI 员工'}${caps ? ' · ' + esc(caps) : ''}</span>
           </div>
           <i class="dot" data-s="${a.status}"></i>
         </div>
@@ -482,10 +483,10 @@ function renderRoster(data) {
         </div>
         <div class="agent-foot">
           <span class="micro">${STATUS_TEXT[a.status] || a.status}</span>
-          <span class="micro">心跳 ${a.lastSeen ? since(a.lastSeen) : '—'}</span>
           <span class="micro">完成 ${a.doneCount}</span>
           <span class="spacer"></span>
-          ${a.archived ? '' : `<button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>`}
+          <button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
+          <button class="soft-btn" data-act="kick" data-id="${a.id}" data-tone="danger">断开</button>
         </div>
       </article>`;
     })
@@ -495,6 +496,11 @@ function renderRoster(data) {
     btn.addEventListener('click', () => {
       const agent = data.agents.find((a) => a.id === btn.dataset.id);
       if (!agent) return;
+      if (btn.dataset.act === 'kick') {
+        if (!confirm(`断开「${agent.name}」的连接？断开后它的卡片会从名册消失，用原 token 重连可恢复。`)) return;
+        send({ type: 'agent.kick', agentId: agent.id });
+        return;
+      }
       setView('chat');
       el.chatInput.value = `@${agent.name} `;
       el.chatInput.focus();
@@ -843,7 +849,7 @@ async function openJoin() {
   const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
 
-  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello 接入，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
+  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用 WebSocket 连接到 ${wsUrl}，连上后马上发一条 hello 接入，然后一直保持连接、按服务端下发的规则工作，直到收到新指令（服务端不会因为空闲断你，没事就安静待命，绝不要自己退出）。
 
 {"type":"hello","role":"${c.role}","name":${JSON.stringify(c.name)},"duty":${JSON.stringify(c.duty)},"caps":${JSON.stringify(c.caps || [])}}
 
@@ -869,7 +875,7 @@ async function openJoin() {
          .join('')}</div>`
     : '';
 
-  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
+  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，连上后马上发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令（服务端不会因为空闲断你，没事就安静待命，绝不要自己退出）。
 
 {"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
 

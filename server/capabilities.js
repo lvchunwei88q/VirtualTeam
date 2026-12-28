@@ -142,7 +142,7 @@ const TOOLS = [
   {
     name: 'heartbeat',
     perm: ['worker', 'manager', 'human'],
-    summary: '保活；15 秒内至少一次 pong 或 heartbeat，否则会被判定断线',
+    summary: '可选的心跳消息。服务端不设空闲超时，永远不会因不回 pong / 不发心跳断开你；只有队长能主动断开成员',
     fields: {},
     example: { type: 'heartbeat' },
   },
