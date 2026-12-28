@@ -96,7 +96,7 @@
 | type | 权限 | 字段 |
 | --- | --- | --- |
 | `status` | worker / manager | `status`（idle/working/blocked）、`detail` |
-| `note.add` | 全部 | `title`、`body`、`tags` |
+| `note.add` | 仅 manager | `title`、`body`、`tags` |
 | `note.pin` | manager / human | `noteId`、`pinned` |
 | `note.delete` | 作者本人 / human | `noteId` |
 | `snapshot.save` | 仅 human | `label` |

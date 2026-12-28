@@ -783,30 +783,6 @@ function openTaskDetail(taskId) {
   });
 }
 
-function openNoteModal() {
-  openModal({
-    title: '写入共享记录',
-    fields: [
-      { name: 'title', label: '标题', placeholder: '一句话说清这条记录是什么' },
-      { name: 'body', label: '正文', type: 'textarea', rows: 5, placeholder: '结论、约定、坑位、接口变更…' },
-      { name: 'tags', label: '标签（逗号分隔）', placeholder: '协议, 前端' },
-    ],
-    submitText: '写入',
-    onSubmit: (v) => {
-      if (!v.title.trim()) {
-        toast('标题不能为空', 'warn');
-        return false;
-      }
-      const tags = v.tags
-        .split(/[,，\s]+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-      send({ type: 'note.add', title: v.title, body: v.body, tags });
-      return true;
-    },
-  });
-}
-
 /* --------------------------------------------------------- 抽屉 */
 
 let drawerKind = null;
@@ -1028,7 +1004,6 @@ function bindUi() {
   $('#btn-snapshots').addEventListener('click', openSnapshots);
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
-  $('#btnNewNote').addEventListener('click', openNoteModal);
 
   el.noteSearch.addEventListener('input', (ev) => {
     app.noteFilter.q = ev.target.value;

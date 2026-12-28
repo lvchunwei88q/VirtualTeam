@@ -925,6 +925,13 @@ code {
 
 .memory-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex: none; flex-wrap: wrap; }
 .memory-bar .primary { margin-left: auto; flex: none; }
+.memory-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink-3);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
 
 .search {
   display: flex;

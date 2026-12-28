@@ -213,6 +213,14 @@ function handleStatus(client, msg) {
 }
 
 function handleNoteAdd(client, msg) {
+  if (client.role !== 'manager') {
+    send(client, {
+      type: 'error',
+      code: 'forbidden',
+      detail: '只有 AI 经理能写共享记录；队长只读，用方向（directive）或提问驱动经理写入',
+    });
+    return;
+  }
   const note = store.addNote({ title: msg.title, body: msg.body, tags: msg.tags, author: actor(client) });
   send(client, { type: 'note.created', id: note.id });
 }
