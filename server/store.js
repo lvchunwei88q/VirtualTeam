@@ -72,12 +72,30 @@ function findAgentByToken(token) {
   return state.agents.find((a) => a.token === token) || null;
 }
 
+/** 名字是否已被占用：只看在册的真实成员（存档索引 archived 不占名），self 用于改名时排除自己 */
+function nameTaken(name, self) {
+  return state.agents.some((a) => a !== self && !a.archived && a.name === name);
+}
+
+/**
+ * 重名不拒绝接入：自动加 -2、-3 后缀，保证每个成员名字唯一。
+ * 两个 AI 都拿「研发 VEGA」的卡片进来时，第二个会变成「研发 VEGA-2」。
+ */
+function uniqueAgentName(base, self) {
+  let candidate = base.slice(0, 40);
+  if (!nameTaken(candidate, self)) return candidate;
+  for (let n = 2; n < 1000; n++) {
+    const suffix = `-${n}`;
+    candidate = base.slice(0, 40 - suffix.length) + suffix;
+    if (!nameTaken(candidate, self)) return candidate;
+  }
+  return `${base.slice(0, 32)}-${crypto.randomBytes(2).toString('hex')}`;
+}
+
 function addAgent({ role, name, duty, caps, token }) {
   if (!['manager', 'worker'].includes(role)) fail('bad_role', '角色只能是 manager 或 worker');
-  const cleanName = cleanText(name, 40);
-  if (state.agents.some((a) => a.name === cleanName && a.online)) {
-    fail('name_taken', `已有一个在线成员叫「${cleanName}」，换个名字或带 token 重连`);
-  }
+  const requested = String(name ?? '').trim() ? cleanText(name, 40) : role === 'manager' ? '经理' : '员工';
+  const finalName = uniqueAgentName(requested);
   if (role === 'manager') {
     const onlineManager = state.agents.find((a) => a.role === 'manager' && a.online);
     if (onlineManager) fail('manager_exists', `经理「${onlineManager.name}」已在线，同一时间只允许一个经理`);
@@ -86,7 +104,8 @@ function addAgent({ role, name, duty, caps, token }) {
     id: nextId('agent'),
     token: token || crypto.randomBytes(12).toString('hex'),
     role,
-    name: cleanName,
+    name: finalName,
+    ...(finalName !== requested ? { renamedFrom: requested } : {}),
     duty: duty ? cleanText(duty, 120) : role === 'manager' ? '统筹规划与调度' : '待命',
     caps: Array.isArray(caps) ? caps.slice(0, 8).map((c) => String(c).slice(0, 24)) : [],
     online: true,
@@ -99,6 +118,17 @@ function addAgent({ role, name, duty, caps, token }) {
   };
   state.agents.push(agent);
   return agent;
+}
+
+/** 成员给自己改名；重名同样自动加后缀，不拒绝。返回 { name: 最终名, requested, changed, from } */
+function renameAgent(agent, name) {
+  const requested = cleanText(name, 40);
+  const from = agent.name;
+  const finalName = uniqueAgentName(requested, agent);
+  agent.name = finalName;
+  if (agent.renamedFrom) delete agent.renamedFrom;
+  if (finalName !== requested) agent.renamedFrom = requested;
+  return { name: finalName, requested, changed: finalName !== from, from };
 }
 
 function reviveAgent(agent) {
@@ -412,6 +442,7 @@ module.exports = {
   system,
   findAgentByToken,
   addAgent,
+  renameAgent,
   reviveAgent,
   markOffline,
   touch,

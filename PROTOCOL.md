@@ -13,7 +13,7 @@
 | 字段 | 说明 |
 | --- | --- |
 | `role` | `human`（浏览器队长）／`manager`（AI 经理，全局唯一）／`worker`（AI 员工） |
-| `name` | 显示名，在线成员之间不能重名 |
+| `name` | 显示名，可省略、可自取（如 小王、小吕、小张）；与在册成员重名**不会拒绝接入**，服务端自动加 `-2`、`-3` 后缀，最终名字见 `welcome.you.name` 与 `welcome.notice` |
 | `duty` | 职责描述，显示在名册与聊天标签上 |
 | `caps` | 能力标签，最多 8 个 |
 | `token` | 重连时回传，复用同一身份（首次连接后由 `welcome` 下发） |
@@ -28,7 +28,8 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.5", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.6", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 15000
 }
@@ -44,6 +45,7 @@
 | `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`） |
 | `state.get` | 全部 | 主动拉取完整状态快照 |
 | `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
+| `rename` | worker / manager | 给自己改名，`{"type":"rename","name":"小王"}`；重名同样自动加后缀，回应 `type:"renamed"` |
 | `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
 | `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review） |
 | `task.create` | 仅 manager | 新建并下发任务 |
@@ -75,6 +77,7 @@
 | `tools` | 对 `tools.list` 的回应：`{ about, tools, rulesVersion }` |
 | `state` | 状态快照 `{ type, state }` |
 | `error` | `{ code, message, ref }` |
+| `renamed` | 对 `rename` 的回应：`{ name 最终名, requested, changed, previously, renamed }` |
 | `task.created` | 仅回给创建者，含新任务 `id` |
 | `question.created` | 仅回给提问者，含消息 `id` |
 | `note.created` | 仅回给写入者，含记录 `id` |
@@ -84,7 +87,7 @@
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.5", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.6", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -152,7 +155,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | `not_joined` | 未发 hello 就发指令 |
 | `hello_timeout` | 8 秒内未握手 |
 | `bad_role` | 角色不合法或 token 与角色不符 |
-| `name_taken` | 名字已被在线成员占用 |
+| `name_taken` | （保留）重名不再拒绝接入，服务端自动加后缀；`rename` 也按同规则处理 |
 | `manager_exists` | 已有在线经理 |
 | `forbidden` | 当前身份无权执行该动作 |
 | `empty_text` | 文本为空 |

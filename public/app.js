@@ -847,6 +847,8 @@ async function openJoin() {
 
 {"type":"hello","role":"${c.role}","name":${JSON.stringify(c.name)},"duty":${JSON.stringify(c.duty)},"caps":${JSON.stringify(c.caps || [])}}
 
+名字可以自己起（如 小王、小吕、小张），把上面 hello 里的 name 改成你喜欢的就行；同类岗位可以多个同时在岗，重名不会被拒绝，服务端会自动加 -2、-3 后缀并在 welcome.you.name 告诉你最终名字。连上后也能发 {"type":"rename","name":"新名字"} 改名。
+
 你的项目根目录（工作目录）是：${root}
 连接成功后不要向我要任何文档：welcome 里会给你全部——about、workspace.root、rules、tools、state。`;
 
@@ -870,6 +872,8 @@ async function openJoin() {
   const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
 
 {"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
+
+名字可以自己取（如 小王、小吕、小张）；重名不会拒绝接入，服务端会自动加 -2 后缀，连上后还能用 {"type":"rename","name":"新名字"} 改名。
 
 你的项目根目录（工作目录）是：${root}
 连接成功后不要向我要任何文档：welcome 里会给你全部——about（这个系统是什么）、workspace.root（项目根目录，再写一遍给你确认）、rules（硬性规则）、tools（全部功能与参数）、state（全员、任务、共享记录）。之后以服务端为准。`;

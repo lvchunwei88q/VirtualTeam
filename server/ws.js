@@ -76,8 +76,11 @@ function onHello(client, msg) {
       store.system(`${agent.name}（${agent.role === 'manager' ? '经理' : '员工'}）重新接入`);
     } else {
       agent = store.addAgent({ role, name: msg.name, duty: msg.duty, caps: msg.caps });
+      const renamedNote = agent.renamedFrom
+        ? `（请求的名字「${agent.renamedFrom}」已被占用，自动改名为「${agent.name}」）`
+        : '';
       store.system(
-        `${agent.name} 已上线 · ${agent.role === 'manager' ? 'AI 经理' : 'AI 员工'} · ${agent.duty}`
+        `${agent.name} 已上线 · ${agent.role === 'manager' ? 'AI 经理' : 'AI 员工'} · ${agent.duty}${renamedNote}`
       );
     }
     client.agent = agent;
@@ -115,7 +118,12 @@ function welcomeFor(client) {
     tools: CAPS.TOOLS,
     heartbeatMs: HEARTBEAT_MS,
   };
-  if (client.agent) payload.you.token = client.agent.token;
+  if (client.agent) {
+    payload.you.token = client.agent.token;
+    if (client.agent.renamedFrom) {
+      payload.notice = `你请求的名字「${client.agent.renamedFrom}」已被占用，已自动改名为「${client.agent.name}」。以后用这个名字；想换可以发 {"type":"rename","name":"新名字"}。`;
+    }
+  }
   return payload;
 }
 
@@ -243,6 +251,21 @@ function handleStatus(client, msg) {
   store.setStatus(client.agent, msg.status, msg.detail);
 }
 
+function handleRename(client, msg) {
+  if (!requireRole(client, ['worker', 'manager'], '改名')) return;
+  const res = store.renameAgent(client.agent, msg.name);
+  client.name = client.agent.name;
+  send(client, {
+    type: 'renamed',
+    name: res.name,
+    requested: res.requested,
+    changed: res.changed,
+    previously: res.from,
+    renamed: res.name !== res.requested,
+  });
+  if (res.changed) store.system(`成员改名：「${res.from}」→「${res.name}」`);
+}
+
 function handleNoteAdd(client, msg) {
   if (client.role !== 'manager') {
     send(client, {
@@ -292,6 +315,7 @@ const handlers = {
   'task.review': handleTaskReview,
   'task.cancel': handleTaskCancel,
   status: handleStatus,
+  rename: handleRename,
   'note.add': handleNoteAdd,
   'note.pin': handleNotePin,
   'note.delete': handleNoteDelete,

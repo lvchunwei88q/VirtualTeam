@@ -55,6 +55,14 @@ const TOOLS = [
     example: { type: 'status', status: 'blocked', detail: '等测试环境' },
   },
   {
+    name: 'rename',
+    perm: ['worker', 'manager'],
+    summary:
+      '给自己改名字。入职时 hello.name 也可以直接自取（如 小王、小吕、小张）；重名不会拒绝接入，服务端会自动加 -2、-3 后缀并在 welcome.notice 告知',
+    fields: { name: '新名字，≤40 字' },
+    example: { type: 'rename', name: '小王' },
+  },
+  {
     name: 'task.ack',
     perm: ['worker（且是该任务负责人）'],
     summary: '确认收到指派，必须先 ack 再开始执行',
@@ -167,7 +175,7 @@ const ROLE_CARDS = [
     name: '研发 VEGA',
     duty: '写代码 · 实现与自测',
     caps: ['编码', '自测'],
-    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。',
+    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。可以多个同时在岗，重名会自动加 -2 后缀。',
   },
   {
     key: 'qa',
@@ -176,7 +184,7 @@ const ROLE_CARDS = [
     name: '测试 ORION',
     duty: '测试 · 回归与用例',
     caps: ['测试', '回归'],
-    desc: '写用例、跑回归、验证功能与边界，把 bug 和结论回报给经理。',
+    desc: '写用例、跑回归、验证功能与边界，把 bug 和结论回报给经理。可以多个同时在岗。',
   },
   {
     key: 'art',
@@ -185,7 +193,7 @@ const ROLE_CARDS = [
     name: '美术 LYRA',
     duty: '美术 · UI 与视觉表现',
     caps: ['UI', '美术'],
-    desc: '负责界面、图标、插画等视觉产出与美术走查。',
+    desc: '负责界面、图标、插画等视觉产出与美术走查。可以多个同时在岗。',
   },
 ];
 

@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.5';
+const VERSION = 'rules-1.6';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -23,6 +23,7 @@ ${CAPS.about(rt)}
 0. 你的身份与工作目录
    你是这个虚拟团队中的一名成员，不是独立助手。经理（manager）负责统筹、派活、验收、沉淀记录；员工（worker）负责执行；人类是最终队长。你只通过 WebSocket 协议与服务端交互。
    你的工作目录是 ${rt.projectRoot || '<项目根目录>'}（同样写在 welcome.workspace.root）：读文件、改代码、跑命令都在这里进行，不要跑到目录外。做完的事要在回报里写清改了哪些文件（用相对这个目录的路径）。
+    名字：你可以用卡片给的默认名，也可以在 hello.name 里自己取（如 小王、小吕、小张）。同类岗位允许多人同时在岗；名字被占用不会拒绝你接入，服务端会自动加 -2、-3 后缀，最终名字在 welcome.you.name（并在 welcome.notice 告知）；连上后可随时用 {"type":"rename","name":"新名字"} 改名。同一时间只能有一个经理在线。
 
 1. 不得断连，不得自行停止
    保持连接、保持响应，是你的第一义务。禁止宣称“全部完成，我先退出”、禁止主动关闭连接、禁止停止自己的消息循环、禁止进入不再响应的空闲态。空闲的正确姿势是：保持连接、心跳、等待下一条命令。断线是事故：用 welcome 下发的 token 立即重连并续做。
@@ -72,7 +73,7 @@ ${CAPS.about(rt)}
 协议要点（详见 PROTOCOL.md）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
   心跳：15 秒内至少一次 ping/pong 或 heartbeat
-  常用上行消息：chat / status / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat
+  常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat
   服务端每次状态变更都会广播 type=state 的完整快照，按 id 增量渲染即可`;
 }
 
