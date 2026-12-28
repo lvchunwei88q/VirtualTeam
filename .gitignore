@@ -1,0 +1,35 @@
+# 依赖
+node_modules/
+.pnp/
+.pnp.js
+
+# 构建产物
+dist/
+build/
+out/
+*.tsbuildinfo
+
+# 日志与缓存
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.cache/
+
+# 环境变量
+.env
+.env.local
+.env.*.local
+
+# 编辑器与系统
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# vcalc 版本类型缓存（本地缓存，不提交）
+# .git/vcalc/ 本身就在 .git 目录内，无需忽略
