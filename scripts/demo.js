@@ -258,14 +258,15 @@ async function main() {
   await sleep(1600);
 
   tester.send({ type: 'task.report', taskId: t2, status: 'blocked', note: '协议文档还没落地，用例只能按猜测写' });
-  tester.send({ type: 'note.add', title: '阻塞点：用例需要确定的消息表', body: 'PROTOCOL.md 未落地前，测试用例只能覆盖握手与错误返回；状态流转用例等文档。', tags: ['测试', '阻塞'] });
+  tester.send({ type: 'chat', text: '卡在协议文档：消息表和错误码没定，用例只能覆盖握手。' });
   await sleep(1400);
 
   manager.send({ type: 'chat', text: '研发先把 PROTOCOL.md 与错误码表放出来，测试按表补用例；评审同步看文档。' });
+  manager.send({ type: 'note.add', title: '阻塞点：用例需要确定的消息表', body: 'PROTOCOL.md 未落地前，测试用例只能覆盖握手与错误返回；状态流转用例等文档。', tags: ['测试', '阻塞'] });
   await sleep(1400);
 
   coder.send({ type: 'chat', text: '文档已写入仓库 PROTOCOL.md，错误码沿用 code 字段。' });
-  coder.send({ type: 'note.add', title: '协议约定：所有下行状态变更用 state 全量快照', body: '服务端每次变更广播 {type:"state", state}，客户端按 id 增量渲染，不做局部 patch，保证重连后一致。', tags: ['协议', '约定'] });
+  manager.send({ type: 'note.add', title: '协议约定：所有下行状态变更用 state 全量快照', body: '服务端每次变更广播 {type:"state", state}，客户端按 id 增量渲染，不做局部 patch，保证重连后一致。', tags: ['协议', '约定'] });
   await sleep(1400);
 
   tester.send({ type: 'task.report', taskId: t2, status: 'in_progress', note: '解除阻塞，按消息表补用例' });
@@ -276,8 +277,8 @@ async function main() {
   await sleep(1400);
 
   reviewer.send({ type: 'chat', text: '两个意见：① 员工断线后任务应保留 assignee 而不是回收；② 重复 ack 应返回 bad_transition 而不是静默成功。' });
-  reviewer.send({ type: 'note.add', title: '评审意见：断线与重复 ack', body: '断线保留 assignee，重连可直接续做；重复 ack 返回 bad_transition，避免任务被反复推进。', tags: ['评审', '协议'] });
-  reviewer.send({ type: 'task.report', taskId: t3, status: 'review', note: '审完，2 条意见已记录' });
+  manager.send({ type: 'note.add', title: '评审意见：断线与重复 ack', body: '断线保留 assignee，重连可直接续做；重复 ack 返回 bad_transition，避免任务被反复推进。', tags: ['评审', '协议'] });
+  reviewer.send({ type: 'task.report', taskId: t3, status: 'review', note: '审完，2 条意见已由经理记录' });
   await sleep(1600);
 
   tester.send({ type: 'task.report', taskId: t2, status: 'review', note: '18 条用例全绿，含越权与非法跳转' });
