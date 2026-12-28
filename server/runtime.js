@@ -24,6 +24,8 @@ function detectPackaged() {
 
 const packaged = detectPackaged();
 const projectRoot = packaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
+/** 本软件在项目目录里的唯一文件夹：接入器、存档、接入器运行数据都放这里 */
+const vtDir = path.join(projectRoot, 'vt-agent');
 
 const ctx = {
   packaged,
@@ -55,7 +57,7 @@ function wsUrl() {
 /** VirtualTeam 自身的运行文件：属于工具，不属于用户的项目，绝不进 Git */
 const GITIGNORE_BEGIN = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
 const GITIGNORE_END = '# <<< VirtualTeam <<<';
-const VT_IGNORE_ENTRIES = ['/VirtualTeam.exe', '/dist/', '/data/snapshots/', '/data/agents/', '/logs/', '/agent/', '/server/embedded.cjs'];
+const VT_IGNORE_ENTRIES = ['/VirtualTeam.exe', '/vt-agent/'];
 
 /**
  * 打包运行（exe 放进用户项目文件夹）时，保证项目根目录的 .gitignore 里排除了本软件自身的文件。
@@ -86,4 +88,4 @@ function ensureGitignore() {
   return cur ? 'updated' : 'created';
 }
 
-module.exports = { ctx, packaged, projectRoot, setEndpoint, httpUrl, wsUrl, ensureGitignore };
+module.exports = { ctx, packaged, projectRoot, vtDir, setEndpoint, httpUrl, wsUrl, ensureGitignore };

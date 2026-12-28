@@ -86,6 +86,7 @@ const app = {
   taskFilter: 'all',
   msgNodes: new Map(),
   renderedQuestionAnswer: new Map(),
+  chatLastTs: null,
   pendingQuestion: null,
   noteFilter: { q: '', tag: null },
   rulesCache: null,
@@ -116,6 +117,33 @@ function since(ts) {
   if (diff < 60000) return `${Math.floor(diff / 1000)}s 前`;
   if (diff < 3600000) return `${Math.floor(diff / 60000)}m 前`;
   return `${Math.floor(diff / 3600000)}h 前`;
+}
+
+/* 聊天时间分隔（微信风格）：今天只显示 HH:MM，其余带日期 */
+const CHAT_TIME_GAP = 3 * 60 * 1000;
+function chatTimeLabel(ts) {
+  const d = new Date(ts || Date.now());
+  const now = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diffDays = Math.round((day(now) - day(d)) / 86400000);
+  if (diffDays <= 0) return hm;
+  if (diffDays === 1) return `昨天 ${hm}`;
+  if (diffDays < 7) return `星期${'日一二三四五六'[d.getDay()]} ${hm}`;
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`;
+}
+
+function resetChatView() {
+  app.msgNodes.clear();
+  app.renderedQuestionAnswer.clear();
+  app.chatLastTs = null;
+  for (const node of [...el.chatScroll.children]) {
+    if (node !== el.chatEmpty && !node.classList.contains('chat-empty')) node.remove();
+  }
+  const empty = el.chatScroll.querySelector('.chat-empty');
+  if (empty) empty.style.display = '';
 }
 
 function initials(name) {
@@ -207,6 +235,7 @@ function handleServerMessage(msg) {
       app.me = msg.you;
       app.rulesCache = msg.rules;
       app.data = msg.state;
+      resetChatView();
       renderAll();
       break;
     case 'state':
@@ -221,6 +250,7 @@ function handleServerMessage(msg) {
       if (isDrawerOpen('snapshots')) openSnapshots();
       break;
     case 'snapshot.loaded':
+      resetChatView();
       toast(`已载入存档：${msg.snapshot.label}`, 'ok');
       closeDrawer();
       break;
@@ -384,10 +414,22 @@ function renderChat(data) {
       }
       continue;
     }
+    // 时间跨度较大（≥3 分钟或跨天）时插入微信风格居中时间分隔
+    if (
+      app.chatLastTs == null ||
+      msg.ts - app.chatLastTs >= CHAT_TIME_GAP ||
+      new Date(msg.ts).toDateString() !== new Date(app.chatLastTs).toDateString()
+    ) {
+      const sep = document.createElement('div');
+      sep.className = 'time-sep';
+      sep.textContent = chatTimeLabel(msg.ts);
+      scroll.appendChild(sep);
+    }
     const node = messageNode(msg);
     app.msgNodes.set(msg.id, node);
     if (msg.kind === 'question') app.renderedQuestionAnswer.set(msg.id, msg.answer ? msg.answer.text : null);
     scroll.appendChild(node);
+    app.chatLastTs = msg.ts;
     added += 1;
   }
 
@@ -862,7 +904,7 @@ async function openJoin() {
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
 
   const vtStart = (c) =>
-    `node agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --url ${wsUrl} --detach`;
+    `node vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --url ${wsUrl} --detach`;
 
   const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
@@ -871,12 +913,12 @@ async function openJoin() {
 1) 启动接入器（后台常驻，自动重连、保存 token，事件在内存里排队）：
    ${vtStart(c)}
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked）：
-   node agent/vt.js wait --timeout 25
+   node vt-agent/vt.js wait --timeout 25
 
 循环规则：
-- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node agent/vt.js wait --timeout 25；
+- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node vt-agent/vt.js wait --timeout 25；
 - 返回 NO_EVENT → 立刻再运行 wait；
-- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node agent/vt.js state；
+- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
 
 名字可以自己起（如 小王、小吕、小张），把 --name 改成你喜欢的即可；同类岗位可多个同时在岗，重名不会拒绝，服务端自动加 -2/-3 后缀，最终名字见第一次 wait 返回的 you.name。`;
@@ -884,7 +926,7 @@ async function openJoin() {
   const cards = (caps && caps.cards) || [];
   const cardsHtml = cards.length
     ? `<h4>角色卡片 <span class="caps-count">${cards.length} 张</span></h4>
-       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
+       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 vt-agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
        <div class="card-grid">${cards
          .map(
            (c) => `<button class="role-card" type="button" data-card="${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
@@ -903,14 +945,14 @@ async function openJoin() {
 项目根目录（工作目录）：${root}
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token）：
-   node agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ${wsUrl} --detach
+   node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ${wsUrl} --detach
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked）：
-   node agent/vt.js wait --timeout 25
+   node vt-agent/vt.js wait --timeout 25
 
 循环规则：
-- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node agent/vt.js wait --timeout 25；
+- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node vt-agent/vt.js wait --timeout 25；
 - 返回 NO_EVENT → 立刻再运行 wait；
-- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node agent/vt.js state；
+- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
 
 名字可以自己取（如 小王、小吕、小张），把 --name 改成你喜欢的即可；重名不会拒绝接入，服务端自动加 -2 后缀，最终名字见第一次 wait 返回的 you.name。`;
@@ -987,7 +1029,7 @@ async function openSnapshots() {
         .map(
           (s) => `<div class="snap">
         <b>${esc(s.label)}</b>
-        <div class="snap-meta">${new Date(s.createdAt).toLocaleString('zh-CN')} · ${s.noteCount} 条记录 · ${s.agentCount} 位成员</div>
+        <div class="snap-meta">${new Date(s.createdAt).toLocaleString('zh-CN')} · 聊天 ${s.messageCount ?? 0} · 任务 ${s.taskCount ?? 0} · 记录 ${s.noteCount} · 成员 ${s.agentCount}</div>
         ${s.directive ? `<div class="snap-meta">方向：${esc(s.directive)}</div>` : ''}
         <div class="snap-actions">
           <button class="soft-btn" data-snap-load="${s.id}" data-tone="accent">载入</button>
@@ -996,7 +1038,7 @@ async function openSnapshots() {
       </div>`
         )
         .join('')
-    : '<div class="empty-box">还没有存档。存档只记录重要记录与成员索引，不含 AI 本体。</div>';
+    : '<div class="empty-box">还没有存档。存档保存当前全部状态：方向、聊天记录、任务列表、共享记录与成员；载入即整场恢复。</div>';
 
   el.drawerBody.innerHTML = `
     <h4>生成新存档</h4>
@@ -1005,7 +1047,7 @@ async function openSnapshots() {
       <input id="snapLabel" placeholder="例如：M1 协议定稿" />
     </div>
     <button class="primary sm" id="snapSave">立即存档</button>
-    <p style="font-size:11px;color:var(--text-faint);margin:10px 0 0">存档写入 <code>data/snapshots/</code>，包含当前方向、全部重要记录、成员索引（姓名/职责/能力标签）。</p>
+    <p style="font-size:11px;color:var(--text-faint);margin:10px 0 0">存档写入 <code>vt-agent/snapshots/</code>，保存当前全部状态：方向、全部聊天记录、任务与流转日志、共享记录、成员（含 token）。载入会整体替换当前内存状态。</p>
     <h4>已有存档</h4>
     <div class="snap-list">${list}</div>`;
 
@@ -1016,6 +1058,7 @@ async function openSnapshots() {
 
   $$('[data-snap-load]', el.drawerBody).forEach((btn) =>
     btn.addEventListener('click', () => {
+      if (!confirm('载入存档会整体替换当前全部状态（聊天/任务/记录/成员），继续？')) return;
       send({ type: 'snapshot.load', snapshotId: btn.dataset.snapLoad });
     })
   );

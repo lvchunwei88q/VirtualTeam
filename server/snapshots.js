@@ -6,8 +6,8 @@ const crypto = require('node:crypto');
 const store = require('./store');
 const runtime = require('./runtime');
 
-// 存档放在项目根目录的 data/snapshots（exe 形态下就是 exe 所在目录）
-const DIR = path.join(runtime.projectRoot, 'data', 'snapshots');
+// 存档与接入器运行文件统一收在项目根目录的 vt-agent/ 里（exe 形态下就是 exe 所在目录）
+const DIR = path.join(runtime.vtDir, 'snapshots');
 
 function ensureDir() {
   fs.mkdirSync(DIR, { recursive: true });
@@ -17,21 +17,28 @@ function safeId(id) {
   return /^[A-Za-z0-9_-]{4,64}$/.test(String(id || ''));
 }
 
+function metaOf(raw) {
+  return {
+    id: raw.id,
+    label: raw.label,
+    createdAt: raw.createdAt,
+    savedBy: raw.savedBy || null,
+    format: raw.format || 1,
+    directive: raw.directive ? raw.directive.text : null,
+    messageCount: (raw.messages || []).length,
+    taskCount: (raw.tasks || []).length,
+    noteCount: (raw.notes || []).length,
+    agentCount: (raw.agents || []).length,
+  };
+}
+
 function list() {
   ensureDir();
   const files = fs.readdirSync(DIR).filter((f) => f.endsWith('.json'));
   return files
     .map((file) => {
       try {
-        const raw = JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8'));
-        return {
-          id: raw.id,
-          label: raw.label,
-          createdAt: raw.createdAt,
-          noteCount: (raw.notes || []).length,
-          agentCount: (raw.agents || []).length,
-          directive: raw.directive ? raw.directive.text : null,
-        };
+        return metaOf(JSON.parse(fs.readFileSync(path.join(DIR, file), 'utf8')));
       } catch {
         return null;
       }
@@ -44,24 +51,16 @@ function save({ label, by }) {
   ensureDir();
   const stamp = new Date();
   const id = `${stamp.toISOString().replace(/[-:]/g, '').replace(/\..+/, '')}-${crypto.randomBytes(3).toString('hex')}`;
-  const s = store.state;
+  const full = store.exportSnapshot();
   const payload = {
     id,
     label: String(label || '').trim() || `存档 ${stamp.toLocaleString('zh-CN')}`,
     createdAt: Date.now(),
     savedBy: by ? { id: by.id, name: by.name, role: by.role } : null,
-    directive: s.directive,
-    notes: s.notes,
-    agents: s.agents.map((a) => ({
-      name: a.name,
-      role: a.role,
-      duty: a.duty,
-      caps: a.caps,
-      doneCount: a.doneCount,
-    })),
+    ...full,
   };
   fs.writeFileSync(path.join(DIR, `${id}.json`), JSON.stringify(payload, null, 2), 'utf8');
-  return { id: payload.id, label: payload.label, createdAt: payload.createdAt, noteCount: payload.notes.length, agentCount: payload.agents.length };
+  return metaOf(payload);
 }
 
 function read(id) {

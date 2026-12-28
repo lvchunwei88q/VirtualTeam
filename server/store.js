@@ -8,6 +8,7 @@ const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
 /** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
 const LISTEN_STALE_MS = 60000;
+const MAX_MESSAGES = 500;
 
 /** 全内存状态：进程退出即清零，重启是全新会话 */
 const state = {
@@ -60,7 +61,7 @@ function pushMessage({ from, kind = 'text', text, options, answer, taskId, menti
     mentions: Array.isArray(mentions) ? mentions.slice(0, 6).map(String) : [],
   };
   state.messages.push(msg);
-  if (state.messages.length > 500) state.messages.splice(0, state.messages.length - 500);
+  if (state.messages.length > MAX_MESSAGES) state.messages.splice(0, state.messages.length - MAX_MESSAGES);
   return msg;
 }
 
@@ -153,7 +154,7 @@ function touch(agent) {
   agent.lastSeen = now();
 }
 
-/** AI 上报“我正在 wait 等待”（由官方接入器 agent/vt.js 自动发送） */
+/** AI 上报“我正在 wait 等待”（由官方接入器 vt-agent/vt.js 自动发送） */
 function markWait(agent) {
   agent.lastWaitAt = now();
   agent.lastSeen = now();
@@ -371,12 +372,56 @@ function deleteNote(noteId, by) {
 
 /* ------------------------------------------------------------------ 快照 */
 
+function idSuffix(id, prefix) {
+  const m = String(id || '').match(new RegExp(`^${prefix}_(\\d+)$`));
+  return m ? Number(m[1]) : 0;
+}
+
+/** 导出当前内存里的全部状态（存档用，深拷贝）。 */
+function exportSnapshot() {
+  return JSON.parse(
+    JSON.stringify({
+      format: 2,
+      counters: { ...counters },
+      directive: state.directive,
+      agents: state.agents.map((a) => ({
+        id: a.id,
+        token: a.token,
+        role: a.role,
+        name: a.name,
+        duty: a.duty,
+        caps: a.caps,
+        status: a.status,
+        detail: a.detail || null,
+        taskId: a.taskId || null,
+        connectedAt: a.connectedAt,
+        lastSeen: a.lastSeen,
+        doneCount: a.doneCount,
+        archived: !!a.archived,
+      })),
+      messages: state.messages,
+      tasks: state.tasks,
+      notes: state.notes,
+    })
+  );
+}
+
+/** 用存档整体替换当前内存状态（全量恢复：聊天、任务、记录、成员、方向）。 */
 function loadSnapshot(snapshot) {
+  const inCounters = snapshot.counters || {};
+  const maxOf = (arr, prefix) => (arr || []).reduce((m, x) => Math.max(m, idSuffix(x && x.id, prefix)), 0);
+  counters.agent = Math.max(Number(inCounters.agent) || 0, maxOf(snapshot.agents, 'agent'));
+  counters.msg = Math.max(Number(inCounters.msg) || 0, maxOf(snapshot.messages, 'msg'));
+  counters.task = Math.max(Number(inCounters.task) || 0, maxOf(snapshot.tasks, 'task'));
+  counters.note = Math.max(Number(inCounters.note) || 0, maxOf(snapshot.notes, 'note'));
+
   state.directive = snapshot.directive
-    ? { text: snapshot.directive.text, by: snapshot.directive.by || { id: 'snapshot', name: '存档', role: 'system' }, at: now() }
+    ? { text: snapshot.directive.text, by: snapshot.directive.by || { id: 'snapshot', name: '存档', role: 'system' }, at: snapshot.directive.at || now() }
     : null;
+  state.messages = (snapshot.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
+  state.tasks = (snapshot.tasks || []).map((t) => ({ ...t, log: Array.isArray(t.log) ? t.log : [] }));
   state.notes = (snapshot.notes || []).map((n) => ({
-    id: nextId('note'),
+    id: n.id || nextId('note'),
     title: n.title,
     body: n.body || '',
     tags: n.tags || [],
@@ -384,32 +429,26 @@ function loadSnapshot(snapshot) {
     createdAt: n.createdAt || now(),
     pinned: !!n.pinned,
   }));
-  state.tasks = [];
-  for (const item of snapshot.agents || []) {
-    const exists = state.agents.find((a) => a.name === item.name && a.role === item.role);
-    if (exists) {
-      exists.archived = true;
-      exists.duty = item.duty || exists.duty;
-      continue;
-    }
-    state.agents.push({
-      id: nextId('agent'),
-      token: crypto.randomBytes(12).toString('hex'),
-      role: item.role === 'manager' ? 'manager' : 'worker',
-      name: item.name,
-      duty: item.duty || '（存档索引）',
-      caps: item.caps || [],
-      online: false,
-      status: 'offline',
-      taskId: null,
-      connectedAt: null,
-      lastSeen: null,
-      lastWaitAt: 0,
-      doneCount: item.doneCount || 0,
-      archived: true,
-    });
-  }
-  system(`已载入存档「${snapshot.label}」：${state.notes.length} 条重要记录、${(snapshot.agents || []).length} 位成员索引。任务与聊天记录已清空。`);
+  state.agents = (snapshot.agents || []).map((item) => ({
+    id: item.id || nextId('agent'),
+    token: item.token || crypto.randomBytes(12).toString('hex'),
+    role: item.role === 'manager' ? 'manager' : 'worker',
+    name: item.name,
+    duty: item.duty || '（存档成员）',
+    caps: item.caps || [],
+    online: false,
+    status: 'offline',
+    detail: null,
+    taskId: item.taskId || null,
+    connectedAt: null,
+    lastSeen: item.lastSeen || null,
+    lastWaitAt: 0,
+    doneCount: item.doneCount || 0,
+    archived: !!item.archived,
+  }));
+  system(
+    `已载入存档「${snapshot.label}」：${state.messages.length} 条聊天、${state.tasks.length} 个任务、${state.notes.length} 条记录、${state.agents.length} 位成员已全部恢复。`
+  );
 }
 
 /* ------------------------------------------------------------------ 对外快照 */
@@ -481,6 +520,7 @@ module.exports = {
   addNote,
   pinNote,
   deleteNote,
+  exportSnapshot,
   loadSnapshot,
   publicState,
   PRIORITIES,

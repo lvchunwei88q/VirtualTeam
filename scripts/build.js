@@ -6,13 +6,14 @@
  *   npm run build:exe   →  dist/VirtualTeam.exe
  *
  * 流程：
- *   1. 把 public/ 下的静态资源 + VERSION 生成内嵌表 server/embedded.cjs
+ *   1. 把 public/ 下的静态资源 + VERSION + agent/vt.js 生成内嵌表 server/embedded.cjs
  *   2. esbuild 把 server/index.js 连同依赖（ws 等）打成单文件 dist/vt.cjs
  *   3. 用 node --experimental-sea-config 生成 SEA blob
  *   4. 复制当前 node.exe 为 dist/VirtualTeam.exe，用 postject 注入 blob
+ *   5. 用 rcedit 把 assets/icon.ico 与产品版本信息写进 exe（替换 Node 默认图标）
  * 产物是独立的可执行文件，放到任意项目文件夹里双击即可：
  *   - 项目根目录 = exe 所在目录（AI 会从 welcome.workspace.root 拿到这个路径）
- *   - 端口不固定：从 8787 起自动找空闲端口，并自动打开浏览器
+ *   - 端口不固定：从 8787 起自动找空闲端口，并以独立应用窗口（无地址栏/标签页）打开控制台
  */
 
 const fs = require('node:fs');
@@ -46,7 +47,7 @@ function buildEmbedded() {
     const rel = '/' + path.relative(PUBLIC, full).split(path.sep).join('/');
     files[rel] = fs.readFileSync(full).toString('base64');
   }
-  // 官方接入器：打包时内嵌，exe 启动时释放到 <项目根目录>/agent/vt.js
+  // 官方接入器：打包时内嵌，exe 启动时释放到 <项目根目录>/vt-agent/vt.js
   const vtPath = path.join(ROOT, 'agent', 'vt.js');
   if (fs.existsSync(vtPath)) files['/agent/vt.js'] = fs.readFileSync(vtPath).toString('base64');
   const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
@@ -93,8 +94,32 @@ async function main() {
   execFileSync(process.execPath, ['--experimental-sea-config', SEA_CONFIG], { stdio: 'inherit' });
   console.log(`[build] SEA blob  ${(fs.statSync(BLOB).size / 1024).toFixed(0)} KB`);
 
-  // 4. 复制 node.exe 并注入 blob
+  // 4. 复制 node.exe，先替换图标（Node 默认图标 → 项目自己的 V 标）并写入产品信息
+  //    注意：必须在 postject 注入之前做——postject 注入后的 exe 用 rcedit 改资源会卡死
   fs.copyFileSync(process.execPath, OUT_EXE);
+  const iconPath = path.join(ROOT, 'assets', 'icon.ico');
+  if (fs.existsSync(iconPath)) {
+    const { rcedit } = require('rcedit');
+    // rcedit 的版本号要求 4 段数字
+    const ver4 = /^\d+\.\d+\.\d+\.\d+$/.test(embedded.version) ? embedded.version : `${embedded.version}.0`;
+    await rcedit(OUT_EXE, {
+      icon: iconPath,
+      'file-version': ver4,
+      'product-version': ver4,
+      'version-string': {
+        ProductName: 'VirtualTeam',
+        FileDescription: 'VirtualTeam · AI 虚拟团队指挥台',
+        CompanyName: 'VirtualTeam',
+        InternalName: 'VirtualTeam',
+        OriginalFilename: 'VirtualTeam.exe',
+      },
+    });
+    console.log('[build] 已写入 exe 图标与版本信息');
+  } else {
+    console.log('[build] 未找到 assets/icon.ico，跳过图标写入');
+  }
+
+  // 5. 注入 SEA blob（postject 只追加 NODE_SEA_BLOB 资源，保留已有图标资源）
   const { inject } = require('postject');
   await inject(OUT_EXE, 'NODE_SEA_BLOB', fs.readFileSync(BLOB), {
     sentinelFuse: FUSE,

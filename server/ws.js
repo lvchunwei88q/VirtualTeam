@@ -294,8 +294,35 @@ function handleNoteDelete(client, msg) {
 function handleSnapshotSave(client, msg) {
   if (!requireRole(client, ['human'], '存档')) return;
   const meta = snapshots.save({ label: msg.label, by: actor(client) });
-  store.system(`已生成存档「${meta.label}」：${meta.noteCount} 条记录、${meta.agentCount} 位成员索引`);
+  store.system(`已生成全量存档「${meta.label}」：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
   send(client, { type: 'snapshot.saved', snapshot: meta });
+}
+
+/** 全量替换内存状态后，把仍在线的 AI 连接按 token 挂回新状态里的同名成员；存档里没有的连接要求重新 hello。 */
+function rebindAfterSnapshot() {
+  let rebound = 0;
+  for (const c of clients) {
+    if (!c.agent || !c.ws || c.ws.readyState !== c.ws.OPEN) continue;
+    const token = c.agent.token;
+    const next = store.state.agents.find((a) => a.token === token && !a.archived);
+    if (next) {
+      c.agent = next;
+      c.name = next.name;
+      c.id = next.id;
+      store.reviveAgent(next);
+      rebound++;
+    } else {
+      c.agent = null;
+      c.kicked = true;
+      try {
+        send(c, { type: 'error', code: 'snapshot_replaced', message: '队长载入了存档，当前成员已被替换。请用原 token 重新 hello。' });
+        c.ws.close(4002, 'snapshot loaded');
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return rebound;
 }
 
 function handleSnapshotLoad(client, msg) {
@@ -303,7 +330,8 @@ function handleSnapshotLoad(client, msg) {
   const snapshot = snapshots.read(msg.snapshotId);
   if (!snapshot) return error(client, 'no_snapshot', '找不到该存档');
   store.loadSnapshot(snapshot);
-  send(client, { type: 'snapshot.loaded', snapshot: { id: snapshot.id, label: snapshot.label } });
+  const rebound = rebindAfterSnapshot();
+  send(client, { type: 'snapshot.loaded', snapshot: { id: snapshot.id, label: snapshot.label }, rebound });
 }
 
 function handleAgentKick(client, msg) {
@@ -435,4 +463,4 @@ function attach(server) {
   return wss;
 }
 
-module.exports = { attach, broadcastState, broadcast };
+module.exports = { attach, broadcastState, broadcast, rebindAfterSnapshot };

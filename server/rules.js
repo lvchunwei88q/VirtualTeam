@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.8';
+const VERSION = 'rules-1.9';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -28,9 +28,9 @@ ${CAPS.about(rt)}
 1. 不得断连，不得自行停止——接入后必须进入 vt wait 等待循环（死规矩，最重要）
    服务端**不设任何空闲/心跳/握手超时**，永远不会因为你没消息、没回心跳而断开你；只有人类队长主动点「断开」才叫断开。真正的危险是**你自己结束回合**：你说一句“已接入，保持安静等待”然后停下，连接还在但你已经不听任何消息了——这等同旷工。所以接入后唯一合法姿势是用官方接入器循环等待：
    - 在项目根目录执行（Windows PowerShell 同样适用）：
-       node agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --url ${rt.wsUrl || 'ws://<host>/ws'} --detach
-       node agent/vt.js wait --timeout 25
-   - 强制等待循环：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ **立刻再次运行 node agent/vt.js wait --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行 wait**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+       node vt-agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --url ${rt.wsUrl || 'ws://<host>/ws'} --detach
+       node vt-agent/vt.js wait --timeout 25
+   - 强制等待循环：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send '{"type":"...",...}'）→ **立刻再次运行 node vt-agent/vt.js wait --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行 wait**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
    - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。每次工具调用只等 ≤55 秒是故意的（不触发你客户端 shell 工具的超时）；没事件就再调一次。
    - 禁止绕过官方接入器自己写连接脚本后结束回合；禁止主动关连接。若 wait 报接入器未运行，就重新 start 再进循环。
    - 名册会用「监听中 / 未监听」显示谁真的在等：每次 wait 接入器自动上报 listening，超过 60 秒没 wait 显示「未监听」。队长看到未监听会视为你已停工。
@@ -72,17 +72,17 @@ ${CAPS.about(rt)}
     服务端会拒绝不合规的消息并返回 error；重复违规的成员会被标记受阻，由经理或人类处理。
 
 12. 用 Git 时必须把本软件自身的文件排除出去（死规矩）
-    这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身（可执行文件、存档、日志、构建中间产物）。它们是工具，不是项目产物，绝不能提交进项目的 Git 仓库：
-    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块（/VirtualTeam.exe、/dist/、/data/snapshots/、/data/agents/、/logs/、/agent/、/server/embedded.cjs），不要删掉它，也不要改动块内条目；
+    这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身。它只占项目根目录两处：VirtualTeam.exe，以及 vt-agent/ 文件夹（接入器 vt-agent/vt.js、存档 vt-agent/snapshots/、接入器数据 vt-agent/agents/）。它们是工具，不是项目产物，绝不能提交进项目的 Git 仓库：
+    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块（/VirtualTeam.exe、/vt-agent/），不要删掉它，也不要改动块内条目；
     - .gitignore 可能被误删或被覆盖：每次 git add 之前先检查这段块是否还在、是否被 git 忽略；缺了就把上一条里的条目补进 .gitignore；
     - 禁止用绕过忽略规则的方式把软件文件带进仓库（如 git add -A 前不检查、git add -f 这些路径）；
-    - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 exe、dist、data/snapshots、logs、embedded.cjs。
+    - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 VirtualTeam.exe 或 vt-agent/ 下的任何文件。
 
-协议要点（详见 PROTOCOL.md；官方接入器 agent/vt.js 已封装下面全部内容）
+协议要点（详见 PROTOCOL.md；官方接入器 vt-agent/vt.js 已封装下面全部内容）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
-  等待：用 node agent/vt.js wait --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报
+  等待：用 node vt-agent/vt.js wait --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报
   常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
-  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node agent/vt.js state 查看`;
+  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node vt-agent/vt.js state 查看`;
 }
 
 module.exports = { VERSION, text };

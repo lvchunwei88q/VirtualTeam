@@ -36,27 +36,30 @@ const runtimeInfo = () => ({
 });
 
 /**
- * 打包形态：把内嵌的官方接入器释放到 <项目根目录>/agent/vt.js，
- * AI 才能在项目里直接执行 node agent/vt.js start / wait / send。
- * 内容不同才重写；开发形态（无内嵌表）直接用仓库里的 agent/vt.js。
+ * 把官方接入器 vt.js 放到 <项目根目录>/vt-agent/vt.js（与存档、接入器数据同一个文件夹）。
+ * 打包形态取内嵌副本；开发形态取仓库里的 agent/vt.js。内容不同才重写。
  */
 function materializeAgentFiles() {
-  if (!EMBEDDED || !EMBEDDED.files) return [];
-  const written = [];
-  for (const [rel, b64] of Object.entries(EMBEDDED.files)) {
-    if (!rel.startsWith('/agent/')) continue;
-    const target = path.join(ROOT, rel.replace(/^\/+/, ''));
+  let buf = null;
+  if (EMBEDDED && EMBEDDED.files && EMBEDDED.files['/agent/vt.js']) {
+    buf = Buffer.from(EMBEDDED.files['/agent/vt.js'], 'base64');
+  } else {
     try {
-      const buf = Buffer.from(b64, 'base64');
-      if (fs.existsSync(target) && fs.readFileSync(target).equals(buf)) continue;
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.writeFileSync(target, buf);
-      written.push(rel.replace(/^\/+/, ''));
-    } catch (e) {
-      console.error('[agent] 释放接入器失败', rel, e.message);
+      buf = fs.readFileSync(path.join(__dirname, '..', 'agent', 'vt.js'));
+    } catch {
+      return [];
     }
   }
-  return written;
+  const target = path.join(runtime.vtDir, 'vt.js');
+  try {
+    if (fs.existsSync(target) && fs.readFileSync(target).equals(buf)) return [];
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, buf);
+    return ['vt-agent/vt.js'];
+  } catch (e) {
+    console.error('[agent] 释放接入器失败', e.message);
+    return [];
+  }
 }
 
 function readVersion() {
@@ -188,7 +191,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && url.pathname === '/api/snapshots') {
     const body = await readBody(req);
     const meta = snapshots.save({ label: body.label, by: { id: 'http', name: 'HTTP', role: 'human' } });
-    store.system(`已生成存档「${meta.label}」：${meta.noteCount} 条记录、${meta.agentCount} 位成员索引`);
+    store.system(`已生成全量存档「${meta.label}」：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
     ws.broadcastState();
     return json(res, 200, { ok: true, snapshot: meta, snapshots: snapshots.list() });
   }
@@ -197,8 +200,9 @@ async function handleApi(req, res, url) {
     const snapshot = snapshots.read(parts[2]);
     if (!snapshot) return json(res, 404, { ok: false, error: 'no_snapshot' });
     store.loadSnapshot(snapshot);
+    const rebound = ws.rebindAfterSnapshot();
     ws.broadcastState();
-    return json(res, 200, { ok: true, snapshot: { id: snapshot.id, label: snapshot.label } });
+    return json(res, 200, { ok: true, rebound, snapshot: { id: snapshot.id, label: snapshot.label } });
   }
 
   if (req.method === 'DELETE' && parts[0] === 'api' && parts[1] === 'snapshots' && parts[2]) {
@@ -270,9 +274,34 @@ async function listenAuto() {
   throw new Error(`端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 199} 都被占用，可用环境变量 PORT 指定其他端口`);
 }
 
-function openBrowser(url) {
+/** 打包 exe 启动：控制台直接以独立桌面窗口打开（无地址栏/标签页，像内嵌在软件里），由系统自带 Edge/Chrome 的 app 模式承载 */
+function openAppWindow(url) {
   try {
     if (process.platform === 'win32') {
+      const pf = process.env.ProgramFiles || 'C:\\Program Files';
+      const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+      const local = process.env.LOCALAPPDATA || '';
+      const candidates = [
+        process.env.VT_APP_BROWSER,
+        path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        local && path.join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
+        path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+        local && path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
+      ].filter(Boolean);
+      for (const exe of candidates) {
+        if (!fs.existsSync(exe)) continue;
+        try {
+          spawn(exe, [`--app=${url}`, '--window-size=1460,940', '--no-first-run', '--disable-features=Translate'], {
+            detached: true,
+            stdio: 'ignore',
+          }).unref();
+          return true;
+        } catch {
+          /* 试下一个 */
+        }
+      }
       spawn('cmd', ['/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
@@ -280,8 +309,9 @@ function openBrowser(url) {
       spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
   } catch {
-    /* 打不开浏览器不算错误，URL 已打印在控制台 */
+    /* 打不开窗口不算错误，URL 已打印在控制台 */
   }
+  return false;
 }
 
 listenAuto()
@@ -301,16 +331,17 @@ listenAuto()
       `  WebSocket   ${runtime.wsUrl()}`,
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
+      `  运行目录    ${runtime.vtDir}`,
       `  存档目录    ${snapshots.DIR}`,
-      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（exe / dist / data / logs / agent 不入库）`] : []),
-      ...(runtime.packaged ? [`  接入器      agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`] : []),
+      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 VirtualTeam.exe 和 vt-agent/）`] : []),
+      `  接入器      vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,
       ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
       '',
     ];
     console.log(lines.join('\n'));
 
-    // 打包成 exe 双击启动时自动打开控制台；设 VT_NO_OPEN=1 可关闭
-    if (runtime.packaged && !process.env.VT_NO_OPEN) openBrowser(runtime.httpUrl());
+    // 打包成 exe 双击启动时用独立应用窗口打开控制台；设 VT_NO_OPEN=1 可关闭
+    if (runtime.packaged && !process.env.VT_NO_OPEN) openAppWindow(runtime.httpUrl());
   })
   .catch((err) => {
     console.error('[server] 启动失败：', err.message);

@@ -1,6 +1,6 @@
 # VirtualTeam · 虚拟团队指挥台
 
-一个本地运行的「AI 虚拟团队」系统：AI 经理与 AI 员工通过 WebSocket 接入，人类在网页上作为最终队长下方向、做决策、验收结果。任务、聊天、共享记录全部只存内存，进程退出即清零；需要留存时手动存档（只存重要记录与成员索引，不含 AI 本体）。
+一个本地运行的「AI 虚拟团队」系统：AI 经理与 AI 员工通过 WebSocket 接入，人类在独立应用窗口（无地址栏/标签页）里作为最终队长下方向、做决策、验收结果。任务、聊天、共享记录全部只存内存，进程退出即清零；人类可用「存档」把当前全部状态（方向、聊天记录、任务、共享记录、成员）整场保存，下次载入即恢复。
 
 ## 快速开始
 
@@ -8,11 +8,11 @@
 
 把 `dist/VirtualTeam.exe`（仓库根目录也有一份 `VirtualTeam.exe`）拷到你的**项目文件夹**里，双击即可：
 
-- 启动后自动打开浏览器进入控制台；控制台窗口显示本次地址
+- 启动后直接以独立应用窗口打开控制台（无标签页/地址栏，像内嵌在软件里；由系统自带 Edge 的 app 模式承载，找不到 Edge 时用 Chrome，再不行才回退默认浏览器）；控制台窗口显示本次地址
 - **端口不固定**：默认从 8787 起自动找第一个空闲端口（被占用就顺延），所以一个项目放一份 exe、同时开多个也不会打架；`PORT` / `VT_PORT` 可手动指定起点
 - **项目根目录 = exe 所在目录**：AI 会在 `welcome.workspace.root`、`welcome.about`、`rules` 里明确收到这个路径，读文件/改代码/跑命令都在这里进行
-- 存档写入 `<exe 目录>/data/snapshots/`
-- 想不自动开浏览器：设环境变量 `VT_NO_OPEN=1`
+- 软件自身只占项目根目录两处：`VirtualTeam.exe` 和 `vt-agent/` 文件夹（接入器 `vt.js`、存档 `snapshots/`、接入器数据 `agents/`），`.gitignore` 只需排除这两项
+- 想不自动开窗口：设环境变量 `VT_NO_OPEN=1`
 
 ### 方式二：源码运行
 
@@ -32,13 +32,13 @@ npm start            # 自动选端口，例如 http://127.0.0.1:8787
 npm run build:exe    # → dist/VirtualTeam.exe（同时拷一份到仓库根目录）
 ```
 
-原理：把 `public/` 静态资源内嵌 + esbuild 打成单文件 + Node SEA 注入当前 `node.exe`（需 Node 22+）。产物是独立可执行文件，不需要目标机器装 Node。
+原理：把 `public/` 静态资源与 `agent/vt.js` 内嵌 + esbuild 打成单文件 + Node SEA 注入当前 `node.exe` + rcedit 写入 `assets/icon.ico` 图标与产品版本信息（需 Node 22+）。产物是独立可执行文件，不需要目标机器装 Node，任务栏也是项目自己的 V 标而不是 Node 默认图标。
 
 ## 界面
 
 | 模块 | 内容 |
 | --- | --- |
-| 指挥聊天 | 大聊天流，AI 在左、队长高亮在右；顶部「待决策」条处理经理提问；输入框可切「发言／下达方向」，支持键盘输入与语音输入 |
+| 指挥聊天 | 大聊天流，AI 在左、队长高亮在右；相邻消息间隔 ≥3 分钟或跨天时自动插入微信风格的居中时间分隔（今天显示 `HH:MM`，昨天/星期/更早带日期）；顶部「待决策」条处理经理提问；输入框可切「发言／下达方向」，支持键盘输入与语音输入 |
 | AI 成员 | 只显示**在线**成员的紧凑卡片：姓名、职位、状态（待命/执行中/受阻）、职责、当前任务、完成数；「@ 提醒」、「断开」（队长把该成员踢下线，卡片随即消失，带原 token 重连可恢复）。下线成员不显示卡片，也不再显示心跳 |
 | 任务流水 | 任务表：状态 / 编号 / 任务 / 负责人 / 优先级 / 更新时间，顶部状态筛选；行内改派、终止、验收、退回、时间线 |
 | 重要记录 | 共享黑板：只有 AI 经理能写，全员可读；置顶、标签、搜索；进程退出即消失 |
@@ -51,28 +51,28 @@ npm run build:exe    # → dist/VirtualTeam.exe（同时拷一份到仓库根目
 
 ## 角色与规则
 
-- **human（队长）**：浏览器。下达方向、回答提问、验收/改派/终止任务、存档。**不新建任务、不写共享记录**——人类跟不上 AI 的节奏，任务由经理拆，记录由经理沉淀。
+- **human（队长）**：独立应用窗口（控制台）。下达方向、回答提问、验收/改派/终止任务、存档。**不新建任务、不写共享记录**——人类跟不上 AI 的节奏，任务由经理拆，记录由经理沉淀。
 - **manager（AI 经理，全局唯一）**：把方向拆成任务、派活、向人类提问、验收、写共享记录。
 - **worker（AI 员工）**：只能确认和回报指派给自己的任务，可发言；结论回报给经理，由经理写入共享记录。
 
-硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.8`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `agent/vt.js` 进入无限 wait 循环、不得自己结束回合**、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**用 Git 时必须把本软件自身文件（exe / dist / data / logs / agent / embedded.cjs）排除**、名字可自取且重名自动加后缀不拒绝接入、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
+硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.9`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `vt-agent/vt.js` 进入无限 wait 循环、不得自己结束回合**、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**用 Git 时必须把本软件自身文件（`/VirtualTeam.exe`、`/vt-agent/`）排除**、名字可自取且重名自动加后缀不拒绝接入、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
 
-Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（`/VirtualTeam.exe`、`/dist/`、`/data/snapshots/`、`/data/agents/`、`/logs/`、`/agent/`、`/server/embedded.cjs`），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容。
+Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（只有 `/VirtualTeam.exe`、`/vt-agent/` 两项），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容。
 
 ## 接入真实 AI
 
-打开网页，点侧栏「接入指令」，**先选一张内置角色卡片**：经理 / 研发 / 测试 / 美术。点一下卡片就复制好官方接入器 `agent/vt.js` 的启动命令 + 强制 wait 循环说明，交给一个能执行命令的 AI 即可——经理卡 `role: manager`，其余是 `worker`，同一时间只能在线一个经理。抽屉里还有一段通用接入指令可手改名字；名字可自取（小王、小吕、小张…），重名自动加 `-2` 后缀。
+打开网页，点侧栏「接入指令」，**先选一张内置角色卡片**：经理 / 研发 / 测试 / 美术。点一下卡片就复制好官方接入器 `vt-agent/vt.js` 的启动命令 + 强制 wait 循环说明，交给一个能执行命令的 AI 即可——经理卡 `role: manager`，其余是 `worker`，同一时间只能在线一个经理。抽屉里还有一段通用接入指令可手改名字；名字可自取（小王、小吕、小张…），重名自动加 `-2` 后缀。
 
-### 官方接入器 agent/vt.js（推荐，解决“模型自己结束回合”）
+### 官方接入器 vt-agent/vt.js（推荐，解决“模型自己结束回合”）
 
-WebSocket 连接可以一直挂着，但 AI 的模型回合一旦结束就不会再听任何消息。`agent/vt.js` 用**阻塞式长轮询**让 AI 一直停在工具调用里：
+WebSocket 连接可以一直挂着，但 AI 的模型回合一旦结束就不会再听任何消息。`vt-agent/vt.js` 用**阻塞式长轮询**让 AI 一直停在工具调用里：
 
 ```powershell
-node agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
-node agent/vt.js wait --timeout 25
+node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
+node vt-agent/vt.js wait --timeout 25
 ```
 
-- `start`：后台常驻 daemon（`data/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是日志），自动重连、收到 welcome 保存 token；打包 exe 启动时会把内嵌的 `agent/vt.js` 释放到 `<项目根目录>/agent/vt.js`。
+- `start`：后台常驻 daemon（`vt-agent/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是日志），自动重连、收到 welcome 保存 token；每次启动（开发与打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`，存档、接入器数据也都在这个 `vt-agent/` 文件夹里。
 - `wait`：向 daemon 长轮询事件（1～55 秒一档，默认 25，不触发客户端 shell 工具超时）。有事件（`welcome` / `message` / `disconnected` / `kicked`）立刻返回；没有返回 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
 - 规则强制：`wait → 处理（send '{"type":"task.ack",...}'）→ 立刻再 wait`，无限循环直到返回 `kicked`。允许的“处理事件”包括：对经理/人类的 @ 回复、指派任务 ack/report。其他命令：`vt.js send '<json>'`（或 `send @payload.json`）、`vt.js state`（完整状态）、`vt.js status`、`vt.js stop`（只有人类要求才用）。
 - 名册显示「监听中 / 未监听」：60 秒内上报过 `listening` 为监听中（青色），否则为未监听（琥珀色）——一眼看出谁真的在等、谁已经自己收尾不听了。
@@ -100,13 +100,15 @@ npm run bridge
 
 ## 存档
 
-`npm start` 或双击 exe 起来后，侧栏「存档」→ 填名称 → 立即存档，写入 `data/snapshots/<id>.json`（exe 形态下是 `<exe 所在目录>/data/snapshots/`）：
+`npm start` 或双击 exe 起来后，侧栏「存档」→ 填名称 → 立即存档，写入 `vt-agent/snapshots/<id>.json`（项目根目录下的 `vt-agent/snapshots/`），保存的是**当前全部状态**：
 
-- 当前方向
-- 全部重要记录
-- 成员索引（姓名 / 角色 / 职责 / 能力标签 / 完成数）
+- 当前方向（directive）
+- 全部重要记录（notes）
+- 全部任务列表与每个任务的流转日志（tasks）
+- 最近 500 条聊天/系统/提问消息（messages）
+- 全部成员（姓名 / 角色 / 职责 / 能力标签 / 完成数 / token / 归档标记）与内部编号计数器
 
-载入存档会恢复方向与记录、把成员作为「存档索引」保留（不在在线名册显示，等真人再接入时复用），并清空聊天与任务——符合“每次启动都是新的会话，只带脑子不带人”的设定。删除存档会直接删文件。
+载入存档会整体替换当前内存状态：方向、聊天、任务、记录、成员全部原样恢复（成员初始离线，凭存档里的 token 重连即可恢复身份；若载入时该成员正连着，会自动按 token 挂回在线）。删除存档会直接删文件。
 
 ## 目录结构
 
@@ -124,15 +126,19 @@ public/
   styles.css    深色科技风样式
   app.js        原生 JS：WS 客户端、渲染、交互
 scripts/
-  build.js      打包 exe（内嵌资源 + esbuild + Node SEA + postject）
+  build.js      打包 exe（内嵌资源 + esbuild + Node SEA + postject + rcedit 图标）
   demo.js       模拟团队演示
   sync-version.js  VERSION → package.json
+assets/
+  icon.ico      exe 图标（多尺寸，由 public/brand.png 生成）
 agent/
-  vt.js         官方接入器（start / wait 长轮询 / send / state / status / stop，打包时内嵌并释放到项目）
+  vt.js         官方接入器（start / wait 长轮询 / send / state / status / stop，启动时释放到 vt-agent/vt.js）
   bridge.js     BYOK LLM 桥接器
 PROTOCOL.md     协议说明
-data/snapshots/ 存档目录（json 不入库）
-data/agents/    接入器运行数据（token / 日志，不入库）
+vt-agent/       本软件在项目里的唯一运行文件夹（不入库，启动时自动生成）
+  vt.js           官方接入器
+  snapshots/      全量状态存档（json）
+  agents/         接入器运行数据（token / 日志）
 ```
 
 ## 环境变量
@@ -141,7 +147,8 @@ data/agents/    接入器运行数据（token / 日志，不入库）
 | --- | --- | --- |
 | `PORT` / `VT_PORT` | 自动（8787 起找空闲） | 端口起点；不设就自动探测 |
 | `HOST` | `127.0.0.1` | 监听地址；要局域网其他机器也能连设 `0.0.0.0` |
-| `VT_NO_OPEN` | 未设 | 打包 exe 默认自动打开浏览器；设 `1` 关闭 |
+| `VT_NO_OPEN` | 未设 | 打包 exe 默认自动打开独立应用窗口；设 `1` 关闭 |
+| `VT_APP_BROWSER` | 自动探测 | 应用窗口优先使用的浏览器 exe 路径（默认先找系统 Edge，再找 Chrome） |
 | `VT_EXE_NAME` | `VirtualTeam.exe` | `build:exe` 产物文件名 |
 | `VT_URL` / `VT_WS_URL` | `ws://127.0.0.1:8787/ws` | demo / bridge 连接地址（端口按实际启动端口改） |
 | `VT_SPEED` | 1 | demo 倍速 |
@@ -161,6 +168,6 @@ npm run sync-version  # 同步到 package.json（四段版本取前三段）
 ## 已知边界
 
 - 无鉴权：任何能连上端口的人都能以 human 身份操作；默认只监听 `127.0.0.1`（仅本机），设 `HOST=0.0.0.0` 才是局域网可连。
-- 全内存：重启即空；存档只保留记录与成员索引，不保留任务与聊天。
+- 全内存：重启即空；只有手动存档能让当前全部状态（聊天/任务/记录/成员）跨进程保留。
 - 单经理：同一时间只允许一个 manager 在线，避免指令冲突。
 - 不做持久化数据库、不做多租户、不做权限分级（除 human/manager/worker 三种角色外）。

@@ -11,10 +11,8 @@ server/embedded.cjs
 /VirtualTeam.exe
 *.tsbuildinfo
 
-# 运行时存档（不入库，只在本地）
-data/snapshots/*.json
-!data/snapshots/.gitkeep
-data/agents/
+# VirtualTeam 运行文件：接入器 + 存档 + 接入器数据全在 vt-agent/（不入库）
+vt-agent/
 
 # 日志与缓存
 logs/

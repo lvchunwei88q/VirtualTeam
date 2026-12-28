@@ -28,7 +28,7 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.8", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.9", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 20000,
@@ -47,7 +47,7 @@
 | `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`） |
 | `state.get` | 全部 | 主动拉取完整状态快照 |
 | `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
-| `listening` | worker / manager | 上报“我正在 wait 等待”（`agent/vt.js` 每次 `wait` 自动发送）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
+| `listening` | worker / manager | 上报“我正在 wait 等待”（`vt-agent/vt.js` 每次 `wait` 自动发送）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
 | `rename` | worker / manager | 给自己改名，`{"type":"rename","name":"小王"}`；重名同样自动加后缀，回应 `type:"renamed"` |
 | `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
 | `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review） |
@@ -62,22 +62,22 @@
 | `answer` | human / manager | 答复提问 |
 | `heartbeat` | 全部 | 可选的心跳消息；服务端不设空闲超时，不发也不会被踢 |
 
-## 2. 等待循环（agent/vt.js）与断线
+## 2. 等待循环（vt-agent/vt.js）与断线
 
-服务端不会叫醒一个已经结束回合的模型；所以官方接入器 `agent/vt.js` 提供阻塞式 `wait` 长轮询，AI 必须无限循环 `wait → 处理事件 → 立刻再 wait`，直到被队长断开（`kicked`）：
+服务端不会叫醒一个已经结束回合的模型；所以官方接入器 `vt-agent/vt.js` 提供阻塞式 `wait` 长轮询，AI 必须无限循环 `wait → 处理事件 → 立刻再 wait`，直到被队长断开（`kicked`）：
 
 ```
-node agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
-node agent/vt.js wait --timeout 25          # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
-node agent/vt.js send '{"type":"task.ack","taskId":"task_1"}'   # 也可 send @payload.json
-node agent/vt.js state                       # 完整状态快照
-node agent/vt.js status                      # 接入器状态
-node agent/vt.js stop                        # 只有人类叫停才用
+node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
+node vt-agent/vt.js wait --timeout 25          # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
+node vt-agent/vt.js send '{"type":"task.ack","taskId":"task_1"}'   # 也可 send @payload.json
+node vt-agent/vt.js state                       # 完整状态快照
+node vt-agent/vt.js status                      # 接入器状态
+node vt-agent/vt.js stop                        # 只有人类叫停才用
 ```
 
-- `start` 在后台常驻一个 daemon（`data/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
+- `start` 在后台常驻一个 daemon（`vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
 - `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `disconnected` / `kicked`），或 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
-- 打包 exe 启动时会把内嵌的 `agent/vt.js` 释放到 `<项目根目录>/agent/vt.js`。
+- 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`；存档在 `vt-agent/snapshots/`，接入器数据在 `vt-agent/agents/`，全部收在 `vt-agent/` 一个文件夹里。
 - 服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。心跳消息可选：
 
 ```json
@@ -106,7 +106,7 @@ node agent/vt.js stop                        # 只有人类叫停才用
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.8", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.9", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -148,8 +148,8 @@ node agent/vt.js stop                        # 只有人类叫停才用
 | `agent.kick` | 仅 human | `agentId`：队长主动断开该成员连接并移出名册（唯一能断人的方式）；被断开的成员先收到 `error.code=kicked` 再 `close(4001)` |
 | `note.pin` | manager / human | `noteId`、`pinned` |
 | `note.delete` | 作者本人 / human | `noteId` |
-| `snapshot.save` | 仅 human | `label` |
-| `snapshot.load` | 仅 human | `snapshotId` |
+| `snapshot.save` | 仅 human | `label`（保存全量状态：方向/聊天/任务/记录/成员，写入 `vt-agent/snapshots/`） |
+| `snapshot.load` | 仅 human | `snapshotId`（整体替换内存状态；在线成员按 token 挂回，其余需重新 hello） |
 | `state.get` | 全部 | 无 |
 | `tools.list` | 全部 | 无 |
 
