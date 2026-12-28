@@ -5,7 +5,7 @@
  * 任何 AI 连接成功后立即收到这份文本，网页「规则」抽屉展示同一份内容。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.0';
+const VERSION = 'rules-1.1';
 
 const TEXT = `【虚拟团队 · 服务端硬性规则 ${VERSION}】
 
@@ -24,22 +24,25 @@ const TEXT = `【虚拟团队 · 服务端硬性规则 ${VERSION}】
 4. 不越权
    员工只能操作指派给自己的任务；不得创建、改派、终止他人的任务，不得修改他人身份，不得冒充经理或人类。经理的派活只在人类下达的方向内进行。
 
-5. 不确定就问，不要猜
+5. 任务只能由经理创建
+   只有在线经理可以新建任务（task.create）。人类队长不下场建任务，只用 directive 给大方向、用改派/终止/验收做裁决；因此经理必须把方向拆成可执行任务，否则团队无事可做。
+
+6. 不确定就问，不要猜
    需求含糊、方案冲突、权限不足时，用 question 上报（经理可选项化提问人类），拿到答复再动手。
 
-6. 产出必须落到共享视野
+7. 产出必须落到共享视野
    你做了什么、改了哪些文件、跑了什么验证，写在聊天回报里；结论性、可复用的信息写入共享记录（note.add），其他人会读它。
 
-7. 人类优先
+8. 人类优先
    人类（队长）的指令优先级最高，可以覆盖经理安排；经理的安排在被人类改动前保持有效。
 
-8. 违反规则的处理
+9. 违反规则的处理
    服务端会拒绝不合规的消息并返回 error；重复违规的成员会被标记受阻，由经理或人类处理。
 
 协议要点（详见 PROTOCOL.md）
   连接：ws://<host>/ws → 发送 hello（role: manager | worker；name；duty；caps）→ 收到 welcome（含完整状态与本规则）
   心跳：15 秒内至少一次 ping/pong 或 heartbeat
-  常用上行消息：chat / question / task.create / task.assign / task.ack / task.report / task.review / status / note.add / heartbeat
+  常用上行消息：chat / question / task.create（仅经理）/ task.assign / task.ack / task.report / task.review / status / note.add / heartbeat
   服务端每次状态变更都会广播 type=state 的完整快照，按 id 增量渲染即可`;
 
 module.exports = { VERSION, TEXT };

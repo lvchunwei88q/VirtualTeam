@@ -25,7 +25,9 @@ const el = {
   decision: $('#decision'),
   rosterList: $('#rosterList'),
   rosterStats: $('#rosterStats'),
-  kanban: $('#kanban'),
+  taskList: $('#taskList'),
+  taskFilter: $('#taskFilter'),
+  taskTotal: $('#taskTotal'),
   noteList: $('#noteList'),
   noteSearch: $('#noteSearch'),
   tagBar: $('#tagBar'),
@@ -41,7 +43,7 @@ const el = {
 const VIEW_META = {
   chat: { title: '指挥聊天', sub: '人类下达方向，经理统筹，员工执行' },
   roster: { title: 'AI 成员', sub: '连接即登记，断线保留名册' },
-  tasks: { title: '任务流水', sub: '派活 → 确认 → 回报 → 验收' },
+  tasks: { title: '任务流水', sub: '经理派活与验收；队长只做改派、终止与裁决' },
   memory: { title: '重要记录', sub: '全员共享黑板，仅存内存' },
 };
 
@@ -54,12 +56,22 @@ const STATUS_TEXT = {
 
 const PRIORITY_TEXT = { low: '低', normal: '中', high: '高' };
 
-const COLUMNS = [
-  { key: 'backlog', title: '待派', statuses: ['backlog'] },
-  { key: 'in_progress', title: '进行中', statuses: ['assigned', 'in_progress'] },
-  { key: 'blocked', title: '受阻', statuses: ['blocked'] },
-  { key: 'review', title: '待验收', statuses: ['review'] },
-  { key: 'done', title: '已完成', statuses: ['done', 'cancelled'] },
+const TASK_STATUS_TEXT = {
+  backlog: '待派',
+  assigned: '已派',
+  in_progress: '进行中',
+  blocked: '受阻',
+  review: '待验收',
+  done: '已完成',
+  cancelled: '已终止',
+};
+
+const TASK_FILTERS = [
+  { key: 'all', label: '全部' },
+  { key: 'active', label: '进行中', statuses: ['assigned', 'in_progress'] },
+  { key: 'blocked', label: '受阻', statuses: ['blocked'] },
+  { key: 'review', label: '待验收', statuses: ['review'] },
+  { key: 'done', label: '已完成', statuses: ['done', 'cancelled'] },
 ];
 
 const app = {
@@ -69,12 +81,13 @@ const app = {
   data: null,
   view: 'chat',
   mode: 'chat', // chat | directive
+  taskFilter: 'all',
   msgNodes: new Map(),
   renderedQuestionAnswer: new Map(),
   pendingQuestion: null,
   noteFilter: { q: '', tag: null },
   rulesCache: null,
-  sig: { roster: '', kanban: '', notes: '', badges: '', directive: '' },
+  sig: { roster: '', tasks: '', notes: '', badges: '', directive: '' },
 };
 
 /* --------------------------------------------------------- 工具 */
@@ -239,7 +252,7 @@ function renderAll() {
   if (!data) return;
   renderDirective(data.directive);
   renderRoster(data);
-  renderKanban(data);
+  renderTasks(data);
   renderNotes(data);
   renderBadges(data);
   renderChat(data);
@@ -451,26 +464,26 @@ function renderRoster(data) {
   el.rosterList.innerHTML = sorted
     .map((a) => {
       const task = data.tasks.find((t) => t.id === a.taskId);
+      const caps = (a.caps || []).join(' · ');
       return `<article class="agent" data-role="${a.role}" data-offline="${a.online ? 0 : 1}">
         <div class="agent-top">
           <div class="avatar" data-tone="${a.role === 'manager' ? 'manager' : /测|test|qa/i.test(a.duty) ? 'test' : 'worker'}">${esc(initials(a.name))}</div>
           <div class="who">
-            <b>${esc(a.name)}</b>
-            <span class="role">${a.role === 'manager' ? 'AI 经理 · 统筹调度' : 'AI 员工'}${a.archived ? ' · 存档索引' : ''}</span>
+            <b title="${esc(a.name)}">${esc(a.name)}</b>
+            <span class="role">${a.role === 'manager' ? 'AI 经理' : 'AI 员工'}${a.archived ? ' · 存档索引' : ''}${caps ? ' · ' + esc(caps) : ''}</span>
           </div>
           <i class="dot" data-s="${a.status}"></i>
         </div>
-        <p class="agent-duty">${esc(a.duty)}</p>
-        <div class="agent-meta">
-          <div class="row"><span class="k">状态</span><span class="v">${STATUS_TEXT[a.status] || a.status}${a.detail ? ' · ' + esc(a.detail) : ''}</span></div>
-          <div class="row"><span class="k">当前</span><span class="v">${task ? `<em>${esc(task.title)}</em>` : '无任务'}</span></div>
-          <div class="row"><span class="k">心跳</span><span class="v">${a.lastSeen ? since(a.lastSeen) : '—'}</span></div>
-          <div class="row"><span class="k">完成</span><span class="v">${a.doneCount} 项</span></div>
+        <div class="agent-rows">
+          <div class="r"><span class="k">职责</span><span class="v" title="${esc(a.duty)}">${esc(a.duty)}</span></div>
+          <div class="r"><span class="k">当前</span><span class="v">${task ? `<em title="${esc(task.title)}">${esc(task.title)}</em>` : '无任务'}</span></div>
         </div>
-        ${a.caps?.length ? `<div class="caps">${a.caps.map((c) => `<span class="cap">${esc(c)}</span>`).join('')}</div>` : ''}
         <div class="agent-foot">
-          <button class="soft-btn" data-act="task" data-id="${a.id}" data-tone="accent" ${a.role !== 'worker' || a.archived ? 'disabled' : ''}>派任务</button>
-          <button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
+          <span class="micro">${STATUS_TEXT[a.status] || a.status}</span>
+          <span class="micro">心跳 ${a.lastSeen ? since(a.lastSeen) : '—'}</span>
+          <span class="micro">完成 ${a.doneCount}</span>
+          <span class="spacer"></span>
+          ${a.archived ? '' : `<button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>`}
         </div>
       </article>`;
     })
@@ -480,35 +493,60 @@ function renderRoster(data) {
     btn.addEventListener('click', () => {
       const agent = data.agents.find((a) => a.id === btn.dataset.id);
       if (!agent) return;
-      if (btn.dataset.act === 'task') openTaskModal(agent.id);
-      if (btn.dataset.act === 'ping') {
-        setView('chat');
-        el.chatInput.value = `@${agent.name} `;
-        el.chatInput.focus();
-        autoGrow();
-      }
+      setView('chat');
+      el.chatInput.value = `@${agent.name} `;
+      el.chatInput.focus();
+      autoGrow();
     });
   });
 }
 
-/* --------------------------------------------------------- 看板 */
+/* --------------------------------------------------------- 任务表 */
 
-function renderKanban(data) {
-  const sig = JSON.stringify(data.tasks);
-  if (sig === app.sig.kanban) return;
-  app.sig.kanban = sig;
+function renderTasks(data) {
+  const sig = JSON.stringify([data.tasks, app.taskFilter]);
+  if (sig === app.sig.tasks) return;
+  app.sig.tasks = sig;
 
-  el.kanban.innerHTML = COLUMNS.map((col) => {
-    const tasks = data.tasks.filter((t) => col.statuses.includes(t.status));
-    return `<div class="col" data-col="${col.key}">
-      <div class="col-head"><h4>${col.title}</h4><span class="count">${tasks.length}</span></div>
-      <div class="col-body">
-        ${tasks.length ? tasks.map((t) => taskCard(t, data)).join('') : '<div class="task-id" style="padding:6px 2px">空</div>'}
-      </div>
+  const all = [...data.tasks].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+  const current = TASK_FILTERS.find((f) => f.key === app.taskFilter) || TASK_FILTERS[0];
+  const rows = current.statuses ? all.filter((t) => current.statuses.includes(t.status)) : all;
+  const countOf = (f) => (f.statuses ? all.filter((t) => f.statuses.includes(t.status)).length : all.length);
+
+  el.taskFilter.innerHTML = TASK_FILTERS.map(
+    (f) =>
+      `<button data-f="${f.key}" class="${f.key === current.key ? 'is-on' : ''}">${f.label}<span class="n">${countOf(f)}</span></button>`
+  ).join('');
+
+  $$('[data-f]', el.taskFilter).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      app.taskFilter = btn.dataset.f;
+      renderTasks(app.data);
+    })
+  );
+
+  el.taskTotal.textContent = `${rows.length} / ${all.length} 条`;
+  el.taskList.innerHTML = `
+    <div class="tbl-head">
+      <span>状态</span>
+      <span class="col-tid">编号</span>
+      <span>任务</span>
+      <span class="col-assignee">负责人</span>
+      <span class="col-prio">优先级</span>
+      <span class="col-time">更新</span>
+      <span>操作</span>
+    </div>
+    <div class="tbl-body">
+      ${
+        rows.length
+          ? rows.map(taskRow).join('')
+          : `<div class="empty-box" style="margin:18px;border-style:dashed">${
+              all.length ? '这个状态下没有任务' : '还没有任务。经理接入后，由它派活；队长只负责方向、改派、终止与验收。'
+            }</div>`
+      }
     </div>`;
-  }).join('');
 
-  $$('[data-tact]', el.kanban).forEach((btn) => {
+  $$('[data-tact]', el.taskList).forEach((btn) => {
     btn.addEventListener('click', () => {
       const task = data.tasks.find((t) => t.id === btn.dataset.task);
       if (!task) return;
@@ -522,38 +560,37 @@ function renderKanban(data) {
   });
 }
 
-function taskCard(task, data) {
-  const actions = [];
-  if (['backlog', 'assigned', 'blocked'].includes(task.status)) actions.push(`<button class="soft-btn" data-tact="assign" data-task="${task.id}">改派</button>`);
-  if (['assigned', 'in_progress', 'blocked'].includes(task.status)) actions.push(`<button class="soft-btn" data-tact="cancel" data-task="${task.id}" data-tone="danger">终止</button>`);
+function taskRow(task) {
+  const acts = [];
   if (task.status === 'review') {
-    actions.push(`<button class="soft-btn" data-tact="approve" data-task="${task.id}" data-tone="accent">通过</button>`);
-    actions.push(`<button class="soft-btn" data-tact="reject" data-task="${task.id}" data-tone="danger">退回</button>`);
+    acts.push(`<button class="soft-btn" data-tact="approve" data-task="${task.id}" data-tone="accent">通过</button>`);
+    acts.push(`<button class="soft-btn" data-tact="reject" data-task="${task.id}" data-tone="danger">退回</button>`);
+  } else if (!['done', 'cancelled'].includes(task.status)) {
+    acts.push(`<button class="soft-btn" data-tact="assign" data-task="${task.id}">改派</button>`);
+    acts.push(`<button class="soft-btn" data-tact="cancel" data-task="${task.id}" data-tone="danger">终止</button>`);
   }
-  actions.push(`<button class="soft-btn" data-tact="detail" data-task="${task.id}">详情</button>`);
+  acts.push(`<button class="soft-btn" data-tact="detail" data-task="${task.id}">详情</button>`);
 
-  return `<article class="task" data-priority="${task.priority}" data-task="${task.id}">
-    <div class="task-title">${esc(task.title)}</div>
-    ${task.desc ? `<div class="task-desc">${esc(task.desc)}</div>` : ''}
-    <div class="task-meta">
-      <span class="task-id">#${task.id.replace('task_', 'T')}</span>
-      <span>${esc(task.assigneeName || '待指派')}</span>
-      <span>· ${PRIORITY_TEXT[task.priority] || task.priority}</span>
-      ${task.status === 'cancelled' ? '<span>· 已终止</span>' : ''}
+  return `<div class="row" data-st="${task.status}" data-task="${task.id}">
+    <div class="cell-status" data-st="${task.status}"><i></i>${TASK_STATUS_TEXT[task.status] || task.status}</div>
+    <div class="tid">#${task.id.replace('task_', 'T')}</div>
+    <div class="cell-main">
+      <div class="t" title="${esc(task.title)}">${esc(task.title)}</div>
+      ${task.desc ? `<div class="d" title="${esc(task.desc)}">${esc(task.desc)}</div>` : ''}
     </div>
-    <div class="task-actions">${actions.join('')}</div>
-  </article>`;
+    <div class="cell-assignee">${task.assigneeName ? esc(task.assigneeName) : '<span class="none">未指派</span>'}</div>
+    <div class="cell-prio" data-p="${task.priority}">${PRIORITY_TEXT[task.priority] || task.priority}</div>
+    <div class="cell-time">${since(task.updatedAt || task.createdAt)}</div>
+    <div class="cell-act">${acts.join('')}</div>
+  </div>`;
 }
 
 function highlightTask(taskId) {
-  const node = el.kanban.querySelector(`[data-task="${taskId}"]`);
+  const node = el.taskList.querySelector(`[data-task="${taskId}"]`);
   if (!node) return;
   node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-  node.style.transition = 'box-shadow .3s ease';
-  node.style.boxShadow = '0 0 0 1px rgba(47,227,194,.6), 0 0 22px rgba(47,227,194,.25)';
-  setTimeout(() => {
-    node.style.boxShadow = '';
-  }, 1600);
+  node.classList.add('is-flash');
+  setTimeout(() => node.classList.remove('is-flash'), 1600);
 }
 
 /* --------------------------------------------------------- 记录 */
@@ -695,48 +732,6 @@ function closeModal() {
 el.modal.addEventListener('click', (ev) => {
   if (ev.target === el.modal) closeModal();
 });
-
-function openTaskModal(assigneeId) {
-  const workers = (app.data?.agents || []).filter((a) => a.role === 'worker' && !a.archived);
-  if (!workers.length) {
-    toast('还没有可指派的员工在线', 'warn');
-    return;
-  }
-  openModal({
-    title: '新建任务',
-    fields: [
-      { name: 'title', label: '任务标题', placeholder: '例如：实现战术地图的图层切换' },
-      { name: 'desc', label: '任务描述', type: 'textarea', rows: 3, placeholder: '验收标准、边界、参考文件…' },
-      {
-        name: 'assigneeId',
-        label: '指派给',
-        type: 'select',
-        value: assigneeId || workers[0].id,
-        options: workers.map((w) => ({ value: w.id, label: `${w.name} · ${w.duty}` })),
-      },
-      {
-        name: 'priority',
-        label: '优先级',
-        type: 'select',
-        value: 'normal',
-        options: [
-          { value: 'low', label: '低' },
-          { value: 'normal', label: '中' },
-          { value: 'high', label: '高' },
-        ],
-      },
-    ],
-    submitText: '下发',
-    onSubmit: (v) => {
-      if (!v.title.trim()) {
-        toast('标题不能为空', 'warn');
-        return false;
-      }
-      send({ type: 'task.create', title: v.title, desc: v.desc, assigneeId: v.assigneeId, priority: v.priority });
-      return true;
-    },
-  });
-}
 
 function openAssignModal(taskId) {
   const workers = (app.data?.agents || []).filter((a) => a.role === 'worker' && !a.archived);
@@ -1033,7 +1028,6 @@ function bindUi() {
   $('#btn-snapshots').addEventListener('click', openSnapshots);
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
-  $('#btnNewTask').addEventListener('click', () => openTaskModal());
   $('#btnNewNote').addEventListener('click', openNoteModal);
 
   el.noteSearch.addEventListener('input', (ev) => {
@@ -1079,6 +1073,7 @@ async function loadVersion() {
 
 bindUi();
 setView(location.hash.slice(1) || 'chat');
+autoGrow();
 window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
 loadVersion();
 connect();

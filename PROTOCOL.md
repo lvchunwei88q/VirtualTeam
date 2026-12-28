@@ -25,7 +25,7 @@
   "type": "welcome",
   "you": { "id": "agent_1", "role": "worker", "name": "研发 VEGA", "token": "…" },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.0", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.1", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "heartbeatMs": 15000
 }
 ```
@@ -58,7 +58,7 @@
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.0" },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.1" },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -84,7 +84,7 @@
 
 | type | 权限 | 字段 |
 | --- | --- | --- |
-| `task.create` | manager / human | `title`、`desc`、`assigneeId`、`priority`（low/normal/high） |
+| `task.create` | 仅 manager | `title`、`desc`、`assigneeId`、`priority`（low/normal/high）。human 调用会被 `forbidden` 拒绝：队长只下方向、只做裁决 |
 | `task.assign` | manager / human | `taskId`、`assigneeId` |
 | `task.ack` | 仅被指派的 worker | `taskId` |
 | `task.report` | 仅负责人 | `taskId`、`status`（`in_progress`/`blocked`/`review`）、`note` |

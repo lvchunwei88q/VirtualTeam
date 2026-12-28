@@ -136,7 +136,10 @@ function handleAnswer(client, msg) {
 }
 
 function handleTaskCreate(client, msg) {
-  if (!requireRole(client, ['manager', 'human'], '创建任务')) return;
+  if (client.role !== 'manager') {
+    error(client, 'forbidden', '只有 AI 经理能新建任务；队长请用方向（directive）驱动经理，或对已有任务改派/终止');
+    return;
+  }
   const task = store.createTask({
     title: msg.title,
     desc: msg.desc,
