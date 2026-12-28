@@ -263,6 +263,7 @@ function openBrowser(url) {
 listenAuto()
   .then((port) => {
     runtime.setEndpoint(HOST, port);
+    const gi = runtime.ensureGitignore();
     const version = readVersion();
     const lines = [
       '',
@@ -276,6 +277,7 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  存档目录    ${snapshots.DIR}`,
+      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（exe / dist / data/snapshots / logs 不入库）`] : []),
       ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
       '',
     ];
