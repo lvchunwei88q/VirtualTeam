@@ -35,6 +35,30 @@ const runtimeInfo = () => ({
   httpUrl: runtime.httpUrl(),
 });
 
+/**
+ * 打包形态：把内嵌的官方接入器释放到 <项目根目录>/agent/vt.js，
+ * AI 才能在项目里直接执行 node agent/vt.js start / wait / send。
+ * 内容不同才重写；开发形态（无内嵌表）直接用仓库里的 agent/vt.js。
+ */
+function materializeAgentFiles() {
+  if (!EMBEDDED || !EMBEDDED.files) return [];
+  const written = [];
+  for (const [rel, b64] of Object.entries(EMBEDDED.files)) {
+    if (!rel.startsWith('/agent/')) continue;
+    const target = path.join(ROOT, rel.replace(/^\/+/, ''));
+    try {
+      const buf = Buffer.from(b64, 'base64');
+      if (fs.existsSync(target) && fs.readFileSync(target).equals(buf)) continue;
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, buf);
+      written.push(rel.replace(/^\/+/, ''));
+    } catch (e) {
+      console.error('[agent] 释放接入器失败', rel, e.message);
+    }
+  }
+  return written;
+}
+
 function readVersion() {
   if (EMBEDDED && EMBEDDED.version) return EMBEDDED.version;
   try {
@@ -264,6 +288,7 @@ listenAuto()
   .then((port) => {
     runtime.setEndpoint(HOST, port);
     const gi = runtime.ensureGitignore();
+    const agentFiles = materializeAgentFiles();
     const version = readVersion();
     const lines = [
       '',
@@ -277,7 +302,8 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  存档目录    ${snapshots.DIR}`,
-      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（exe / dist / data/snapshots / logs 不入库）`] : []),
+      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（exe / dist / data / logs / agent 不入库）`] : []),
+      ...(runtime.packaged ? [`  接入器      agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`] : []),
       ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
       '',
     ];

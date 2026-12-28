@@ -55,6 +55,14 @@ const TOOLS = [
     example: { type: 'status', status: 'blocked', detail: '等测试环境' },
   },
   {
+    name: 'listening',
+    perm: ['worker', 'manager'],
+    summary:
+      '上报“我正在 wait 等待”（官方接入器 agent/vt.js 每次 wait 自动发送，不用手发）。服务端记 lastWaitAt，名册显示「监听中」；超过 60 秒没上报显示「未监听」',
+    fields: {},
+    example: { type: 'listening' },
+  },
+  {
     name: 'rename',
     perm: ['worker', 'manager'],
     summary:

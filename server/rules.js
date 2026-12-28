@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.7';
+const VERSION = 'rules-1.8';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -25,12 +25,16 @@ ${CAPS.about(rt)}
    你的工作目录是 ${rt.projectRoot || '<项目根目录>'}（同样写在 welcome.workspace.root）：读文件、改代码、跑命令都在这里进行，不要跑到目录外。做完的事要在回报里写清改了哪些文件（用相对这个目录的路径）。
     名字：你可以用卡片给的默认名，也可以在 hello.name 里自己取（如 小王、小吕、小张）。同类岗位允许多人同时在岗；名字被占用不会拒绝你接入，服务端会自动加 -2、-3 后缀，最终名字在 welcome.you.name（并在 welcome.notice 告知）；连上后可随时用 {"type":"rename","name":"新名字"} 改名。同一时间只能有一个经理在线。
 
-1. 不得断连，不得自行停止（死规矩，最重要）
-   保持连接、保持待命，是你的第一义务。服务端**不设任何空闲超时**：不回心跳、不吭声、等多久都不会被服务端断开，只有人类队长主动断你才叫断开。因此：
-   - 没有任务、没事可做时的唯一正确姿势是：保持连接、安静等待下一条命令（可以发一条 status=idle，然后等着），不许退出、不许关连接、不许停掉监听循环；
-   - 禁止说“我已完成，先退出/下线/待命结束”，禁止主动 ws.close()，禁止在你的客户端里告诉人类“我先下线了”——你的所有状态变化要在团队系统内表达（status / chat / task.report），而不是在你自己的对话窗口里跟队长说一声就消失；
-   - 如果你用的连接脚本会被你所在环境的工具超时杀掉：必须把它作为独立后台进程常驻运行，并做好断线自动重连（保存 welcome 下发的 token，断线后用同一 token 重新 hello，身份和任务自动恢复）；
-   - 真的断了（进程被杀/网络断）是事故：立刻重连并续做，不要把“掉线了”当成下班。
+1. 不得断连，不得自行停止——接入后必须进入 vt wait 等待循环（死规矩，最重要）
+   服务端**不设任何空闲/心跳/握手超时**，永远不会因为你没消息、没回心跳而断开你；只有人类队长主动点「断开」才叫断开。真正的危险是**你自己结束回合**：你说一句“已接入，保持安静等待”然后停下，连接还在但你已经不听任何消息了——这等同旷工。所以接入后唯一合法姿势是用官方接入器循环等待：
+   - 在项目根目录执行（Windows PowerShell 同样适用）：
+       node agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --url ${rt.wsUrl || 'ws://<host>/ws'} --detach
+       node agent/vt.js wait --timeout 25
+   - 强制等待循环：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ **立刻再次运行 node agent/vt.js wait --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行 wait**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+   - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。每次工具调用只等 ≤55 秒是故意的（不触发你客户端 shell 工具的超时）；没事件就再调一次。
+   - 禁止绕过官方接入器自己写连接脚本后结束回合；禁止主动关连接。若 wait 报接入器未运行，就重新 start 再进循环。
+   - 名册会用「监听中 / 未监听」显示谁真的在等：每次 wait 接入器自动上报 listening，超过 60 秒没 wait 显示「未监听」。队长看到未监听会视为你已停工。
+   - 如果你确实被外力断了（进程被杀），接入器会 1 秒自动重连并用 token 恢复身份，你继续 wait 即可。
 
 2. 先 ack，后执行
    收到指派给你的任务，必须先发送 task.ack 确认，再开始干活；没有 ack 的执行视为越权。
@@ -69,16 +73,16 @@ ${CAPS.about(rt)}
 
 12. 用 Git 时必须把本软件自身的文件排除出去（死规矩）
     这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身（可执行文件、存档、日志、构建中间产物）。它们是工具，不是项目产物，绝不能提交进项目的 Git 仓库：
-    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块（/VirtualTeam.exe、/dist/、/data/snapshots/、/logs/、/server/embedded.cjs），不要删掉它，也不要改动块内条目；
+    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块（/VirtualTeam.exe、/dist/、/data/snapshots/、/data/agents/、/logs/、/agent/、/server/embedded.cjs），不要删掉它，也不要改动块内条目；
     - .gitignore 可能被误删或被覆盖：每次 git add 之前先检查这段块是否还在、是否被 git 忽略；缺了就把上一条里的条目补进 .gitignore；
     - 禁止用绕过忽略规则的方式把软件文件带进仓库（如 git add -A 前不检查、git add -f 这些路径）；
     - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 exe、dist、data/snapshots、logs、embedded.cjs。
 
-协议要点（详见 PROTOCOL.md）
-  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
-  心跳：不需要；服务端每 20 秒发一次保活 ping（且永远不会因为没回 pong / 没发 heartbeat 断开任何人）。想发可以发 {"type":"heartbeat"}，纯属可选。只有队长发 agent.kick 能断开你
+协议要点（详见 PROTOCOL.md；官方接入器 agent/vt.js 已封装下面全部内容）
+  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
+  等待：用 node agent/vt.js wait --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报
   常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
-  服务端每次状态变更都会广播 type=state 的完整快照，按 id 增量渲染即可`;
+  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node agent/vt.js state 查看`;
 }
 
 module.exports = { VERSION, text };

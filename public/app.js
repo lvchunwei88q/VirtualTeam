@@ -440,8 +440,16 @@ function renderDecision(data) {
 
 /* --------------------------------------------------------- 名册 */
 
+const LISTEN_STALE_MS = 60000;
+/** 在线且在 60 秒内上报过 listening（在 wait 等待）= 监听中；否则在线但没在听 */
+const isListening = (a) => !!(a.online && a.lastWaitAt && Date.now() - a.lastWaitAt < LISTEN_STALE_MS);
+
 function renderRoster(data) {
-  const sig = JSON.stringify([data.agents, data.tasks.map((t) => [t.id, t.status, t.title])]);
+  const sig = JSON.stringify([
+    data.agents,
+    data.tasks.map((t) => [t.id, t.status, t.title]),
+    data.agents.map((a) => isListening(a)),
+  ]);
   if (sig === app.sig.roster) return;
   app.sig.roster = sig;
 
@@ -450,9 +458,11 @@ function renderRoster(data) {
   const online = agents.length;
   const working = agents.filter((a) => a.status === 'working').length;
   const blocked = agents.filter((a) => a.status === 'blocked').length;
+  const listening = agents.filter(isListening).length;
 
   el.rosterStats.innerHTML = `
     <div class="stat"><b>${online}</b><span>在线</span></div>
+    <div class="stat"><b>${listening}</b><span>监听中</span></div>
     <div class="stat"><b>${working}</b><span>执行中</span></div>
     <div class="stat"><b>${blocked}</b><span>受阻</span></div>`;
 
@@ -468,6 +478,7 @@ function renderRoster(data) {
     .map((a) => {
       const task = data.tasks.find((t) => t.id === a.taskId);
       const caps = (a.caps || []).join(' · ');
+      const listen = isListening(a);
       return `<article class="agent" data-role="${a.role}">
         <div class="agent-top">
           <div class="avatar" data-tone="${a.role === 'manager' ? 'manager' : /测|test|qa/i.test(a.duty) ? 'test' : 'worker'}">${esc(initials(a.name))}</div>
@@ -483,6 +494,7 @@ function renderRoster(data) {
         </div>
         <div class="agent-foot">
           <span class="micro">${STATUS_TEXT[a.status] || a.status}</span>
+          <span class="micro listen" data-on="${listen ? 1 : 0}" title="${listen ? '正在 vt wait 长轮询等待事件' : '在线但 60 秒内没有 wait 上报（AI 可能已结束回合）'}">${listen ? '监听中' : '未监听'}</span>
           <span class="micro">完成 ${a.doneCount}</span>
           <span class="spacer"></span>
           <button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
@@ -849,19 +861,30 @@ async function openJoin() {
   const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
 
-  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用 WebSocket 连接到 ${wsUrl}，连上后马上发一条 hello 接入，然后一直保持连接、按服务端下发的规则工作，直到收到新指令（服务端不会因为空闲断你，没事就安静待命，绝不要自己退出）。
+  const vtStart = (c) =>
+    `node agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --url ${wsUrl} --detach`;
 
-{"type":"hello","role":"${c.role}","name":${JSON.stringify(c.name)},"duty":${JSON.stringify(c.duty)},"caps":${JSON.stringify(c.caps || [])}}
+  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}），名字是「${c.name}」。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
-名字可以自己起（如 小王、小吕、小张），把上面 hello 里的 name 改成你喜欢的就行；同类岗位可以多个同时在岗，重名不会被拒绝，服务端会自动加 -2、-3 后缀并在 welcome.you.name 告诉你最终名字。连上后也能发 {"type":"rename","name":"新名字"} 改名。
+项目根目录（工作目录）：${root}
+在项目根目录依次执行：
+1) 启动接入器（后台常驻，自动重连、保存 token，事件在内存里排队）：
+   ${vtStart(c)}
+2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked）：
+   node agent/vt.js wait --timeout 25
 
-你的项目根目录（工作目录）是：${root}
-连接成功后不要向我要任何文档：welcome 里会给你全部——about、workspace.root、rules、tools、state。`;
+循环规则：
+- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node agent/vt.js wait --timeout 25；
+- 返回 NO_EVENT → 立刻再运行 wait；
+- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node agent/vt.js state；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
+
+名字可以自己起（如 小王、小吕、小张），把 --name 改成你喜欢的即可；同类岗位可多个同时在岗，重名不会拒绝，服务端自动加 -2/-3 后缀，最终名字见第一次 wait 返回的 you.name。`;
 
   const cards = (caps && caps.cards) || [];
   const cardsHtml = cards.length
     ? `<h4>角色卡片 <span class="caps-count">${cards.length} 张</span></h4>
-       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：名字、职责、角色都写在指令里，AI 连上后就是这个人。</p>
+       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
        <div class="card-grid">${cards
          .map(
            (c) => `<button class="role-card" type="button" data-card="${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
@@ -875,14 +898,22 @@ async function openJoin() {
          .join('')}</div>`
     : '';
 
-  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，连上后马上发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令（服务端不会因为空闲断你，没事就安静待命，绝不要自己退出）。
+  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
-{"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
+项目根目录（工作目录）：${root}
+在项目根目录依次执行：
+1) 启动接入器（后台常驻，自动重连、保存 token）：
+   node agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ${wsUrl} --detach
+2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked）：
+   node agent/vt.js wait --timeout 25
 
-名字可以自己取（如 小王、小吕、小张）；重名不会拒绝接入，服务端会自动加 -2 后缀，连上后还能用 {"type":"rename","name":"新名字"} 改名。
+循环规则：
+- wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node agent/vt.js send '{"type":"...",...}'）→ 立刻再运行 node agent/vt.js wait --timeout 25；
+- 返回 NO_EVENT → 立刻再运行 wait；
+- 第一次 wait 会返回 welcome（你的身份、rules 全文、tools、state 摘要）；完整状态用 node agent/vt.js state；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
 
-你的项目根目录（工作目录）是：${root}
-连接成功后不要向我要任何文档：welcome 里会给你全部——about（这个系统是什么）、workspace.root（项目根目录，再写一遍给你确认）、rules（硬性规则）、tools（全部功能与参数）、state（全员、任务、共享记录）。之后以服务端为准。`;
+名字可以自己取（如 小王、小吕、小张），把 --name 改成你喜欢的即可；重名不会拒绝接入，服务端自动加 -2 后缀，最终名字见第一次 wait 返回的 you.name。`;
 
   const toolList = caps
     ? `<h4>内置能力 <span class="caps-count">${caps.tools.length} 项</span></h4>
@@ -900,7 +931,7 @@ async function openJoin() {
   el.drawerBody.innerHTML = `
     ${cardsHtml}
     <h4>通用接入指令</h4>
-    <p class="drawer-note">不想用卡片时用这段：只有地址、握手、项目根目录和一句“看服务端下发的规则”。功能与规则都内置在服务端，AI 连上就拿到。</p>
+    <p class="drawer-note">不想用卡片时用这段：启动官方接入器 + 进入 wait 等待循环。规则、能力、项目根目录都内置在服务端，第一次 wait 就拿到。</p>
     <button class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
     <pre>${esc(text)}</pre>
     <h4>本次运行</h4>
@@ -1174,6 +1205,8 @@ function bindUi() {
 
   setInterval(() => {
     el.clock.textContent = hhmmss(Date.now());
+    // 监听态依赖时间（60 秒无 wait 自动变“未监听”），名册页每秒刷新一次
+    if (app.data && app.view === 'roster') renderRoster(app.data);
   }, 1000);
 }
 

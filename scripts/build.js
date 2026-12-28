@@ -46,6 +46,9 @@ function buildEmbedded() {
     const rel = '/' + path.relative(PUBLIC, full).split(path.sep).join('/');
     files[rel] = fs.readFileSync(full).toString('base64');
   }
+  // 官方接入器：打包时内嵌，exe 启动时释放到 <项目根目录>/agent/vt.js
+  const vtPath = path.join(ROOT, 'agent', 'vt.js');
+  if (fs.existsSync(vtPath)) files['/agent/vt.js'] = fs.readFileSync(vtPath).toString('base64');
   const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
   fs.writeFileSync(EMBEDDED, `module.exports = ${JSON.stringify({ version, files })};\n`, 'utf8');
   return { count: Object.keys(files).length, version };

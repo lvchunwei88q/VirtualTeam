@@ -119,6 +119,7 @@ function welcomeFor(client) {
     // 服务端只做保活 ping，不对空闲/心跳做任何超时断开；只有队长能主动断开成员
     heartbeatMs: HEARTBEAT_MS,
     neverKickIdle: true,
+    listenStaleMs: store.LISTEN_STALE_MS,
   };
   if (client.agent) {
     payload.you.token = client.agent.token;
@@ -378,6 +379,14 @@ function attach(server) {
         if (msg.type === 'hello') return onHello(client, msg);
         if (msg.type === 'heartbeat' || msg.type === 'pong') {
           if (client.agent) store.touch(client.agent);
+          return;
+        }
+        // 监听上报：官方接入器每次开始 wait 时发送，名册据此显示“监听中 / 未监听”
+        if (msg.type === 'listening') {
+          if (!client.agent) return;
+          const was = store.isListening(client.agent);
+          store.markWait(client.agent);
+          if (!was) broadcastState();
           return;
         }
         if (!client.role) return error(client, 'not_joined', '请先发送 hello');

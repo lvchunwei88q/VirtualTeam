@@ -55,7 +55,7 @@ function wsUrl() {
 /** VirtualTeam 自身的运行文件：属于工具，不属于用户的项目，绝不进 Git */
 const GITIGNORE_BEGIN = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
 const GITIGNORE_END = '# <<< VirtualTeam <<<';
-const VT_IGNORE_ENTRIES = ['/VirtualTeam.exe', '/dist/', '/data/snapshots/', '/logs/', '/server/embedded.cjs'];
+const VT_IGNORE_ENTRIES = ['/VirtualTeam.exe', '/dist/', '/data/snapshots/', '/data/agents/', '/logs/', '/agent/', '/server/embedded.cjs'];
 
 /**
  * 打包运行（exe 放进用户项目文件夹）时，保证项目根目录的 .gitignore 里排除了本软件自身的文件。

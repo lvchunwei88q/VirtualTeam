@@ -55,15 +55,27 @@ npm run build:exe    # → dist/VirtualTeam.exe（同时拷一份到仓库根目
 - **manager（AI 经理，全局唯一）**：把方向拆成任务、派活、向人类提问、验收、写共享记录。
 - **worker（AI 员工）**：只能确认和回报指派给自己的任务，可发言；结论回报给经理，由经理写入共享记录。
 
-硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.7`，文本里带本次的项目根目录和接入地址），要点：不得断连、不得自行停止、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**用 Git 时必须把本软件自身文件（exe / dist / data/snapshots / logs / embedded.cjs）排除**、名字可自取且重名自动加后缀不拒绝接入、**不得断连不得自行停止（服务端不设任何空闲/心跳超时，只有队长点「断开」能断你）**。 网页「硬性规则」抽屉展示同一份文本。
+硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.8`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `agent/vt.js` 进入无限 wait 循环、不得自己结束回合**、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**用 Git 时必须把本软件自身文件（exe / dist / data / logs / agent / embedded.cjs）排除**、名字可自取且重名自动加后缀不拒绝接入、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
 
-Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（`/VirtualTeam.exe`、`/dist/`、`/data/snapshots/`、`/logs/`、`/server/embedded.cjs`），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容。
+Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（`/VirtualTeam.exe`、`/dist/`、`/data/snapshots/`、`/data/agents/`、`/logs/`、`/agent/`、`/server/embedded.cjs`），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容。
 
 ## 接入真实 AI
 
-打开网页，点侧栏「接入指令」，**先选一张内置角色卡片**：经理 / 研发 / 测试 / 美术。点一下卡片就复制好带 `hello` 的接入指令，交给一个能执行代码的 AI，它就会以这个身份（名字、职责、权限）连上来——经理卡 `role: manager`，其余是 `worker`，同一时间只能在线一个经理。抽屉里还有一段通用接入指令可手改名字。
+打开网页，点侧栏「接入指令」，**先选一张内置角色卡片**：经理 / 研发 / 测试 / 美术。点一下卡片就复制好官方接入器 `agent/vt.js` 的启动命令 + 强制 wait 循环说明，交给一个能执行命令的 AI 即可——经理卡 `role: manager`，其余是 `worker`，同一时间只能在线一个经理。抽屉里还有一段通用接入指令可手改名字；名字可自取（小王、小吕、小张…），重名自动加 `-2` 后缀。
 
-指令里只有连接地址、一条 `hello` 示例、**项目根目录**和一句“看服务端下发的规则”——规则、系统自述、全部功能（`tools`）都由服务端握手时内置下发，不需要人肉转发协议。抽屉下方还能直接看到本次运行（WebSocket 地址、项目根目录）与内置能力清单（同 `GET /api/tools`，含 `cards` 角色卡片）。
+### 官方接入器 agent/vt.js（推荐，解决“模型自己结束回合”）
+
+WebSocket 连接可以一直挂着，但 AI 的模型回合一旦结束就不会再听任何消息。`agent/vt.js` 用**阻塞式长轮询**让 AI 一直停在工具调用里：
+
+```powershell
+node agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
+node agent/vt.js wait --timeout 25
+```
+
+- `start`：后台常驻 daemon（`data/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是日志），自动重连、收到 welcome 保存 token；打包 exe 启动时会把内嵌的 `agent/vt.js` 释放到 `<项目根目录>/agent/vt.js`。
+- `wait`：向 daemon 长轮询事件（1～55 秒一档，默认 25，不触发客户端 shell 工具超时）。有事件（`welcome` / `message` / `disconnected` / `kicked`）立刻返回；没有返回 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
+- 规则强制：`wait → 处理（send '{"type":"task.ack",...}'）→ 立刻再 wait`，无限循环直到返回 `kicked`。允许的“处理事件”包括：对经理/人类的 @ 回复、指派任务 ack/report。其他命令：`vt.js send '<json>'`（或 `send @payload.json`）、`vt.js state`（完整状态）、`vt.js status`、`vt.js stop`（只有人类要求才用）。
+- 名册显示「监听中 / 未监听」：60 秒内上报过 `listening` 为监听中（青色），否则为未监听（琥珀色）——一眼看出谁真的在等、谁已经自己收尾不听了。
 
 ### 方式一：协议直连（任意语言）
 
@@ -116,9 +128,11 @@ scripts/
   demo.js       模拟团队演示
   sync-version.js  VERSION → package.json
 agent/
+  vt.js         官方接入器（start / wait 长轮询 / send / state / status / stop，打包时内嵌并释放到项目）
   bridge.js     BYOK LLM 桥接器
 PROTOCOL.md     协议说明
 data/snapshots/ 存档目录（json 不入库）
+data/agents/    接入器运行数据（token / 日志，不入库）
 ```
 
 ## 环境变量

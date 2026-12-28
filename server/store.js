@@ -6,6 +6,8 @@ const runtime = require('./runtime');
 
 const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
+/** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
+const LISTEN_STALE_MS = 60000;
 
 /** 全内存状态：进程退出即清零，重启是全新会话 */
 const state = {
@@ -113,6 +115,7 @@ function addAgent({ role, name, duty, caps, token }) {
     taskId: null,
     connectedAt: now(),
     lastSeen: now(),
+    lastWaitAt: 0,
     doneCount: 0,
     archived: false,
   };
@@ -136,6 +139,7 @@ function reviveAgent(agent) {
   agent.archived = false;
   agent.connectedAt = now();
   agent.lastSeen = now();
+  agent.lastWaitAt = 0;
   agent.status = agent.status === 'offline' ? 'idle' : agent.status;
 }
 
@@ -147,6 +151,16 @@ function markOffline(agent) {
 
 function touch(agent) {
   agent.lastSeen = now();
+}
+
+/** AI 上报“我正在 wait 等待”（由官方接入器 agent/vt.js 自动发送） */
+function markWait(agent) {
+  agent.lastWaitAt = now();
+  agent.lastSeen = now();
+}
+
+function isListening(agent) {
+  return !!(agent && agent.online && agent.lastWaitAt && now() - agent.lastWaitAt < LISTEN_STALE_MS);
 }
 
 function setStatus(agent, status, detail) {
@@ -390,6 +404,7 @@ function loadSnapshot(snapshot) {
       taskId: null,
       connectedAt: null,
       lastSeen: null,
+      lastWaitAt: 0,
       doneCount: item.doneCount || 0,
       archived: true,
     });
@@ -422,6 +437,9 @@ function publicState() {
       taskId: a.taskId,
       connectedAt: a.connectedAt,
       lastSeen: a.lastSeen,
+      lastWaitAt: a.lastWaitAt || 0,
+      listening: isListening(a),
+      listenStaleMs: LISTEN_STALE_MS,
       doneCount: a.doneCount,
       archived: a.archived,
     })),
@@ -446,6 +464,8 @@ module.exports = {
   reviveAgent,
   markOffline,
   touch,
+  markWait,
+  isListening,
   setStatus,
   setDirective,
   askQuestion,
@@ -465,4 +485,5 @@ module.exports = {
   publicState,
   PRIORITIES,
   TASK_STATUS,
+  LISTEN_STALE_MS,
 };
