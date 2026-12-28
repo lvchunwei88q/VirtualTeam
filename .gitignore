@@ -9,8 +9,13 @@ build/
 out/
 *.tsbuildinfo
 
+# 运行时存档（不入库，只在本地）
+data/snapshots/*.json
+!data/snapshots/.gitkeep
+
 # 日志与缓存
 logs/
+*.out
 *.log
 npm-debug.log*
 yarn-debug.log*

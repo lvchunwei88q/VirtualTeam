@@ -1,0 +1,346 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { WebSocketServer } = require('ws');
+const store = require('./store');
+const snapshots = require('./snapshots');
+const RULES = require('./rules');
+
+const HEARTBEAT_MS = 15000;
+
+/** @type {Set<{ws: import('ws').WebSocket, role: string|null, name: string|null, id: string|null, agent: object|null, alive: boolean}>} */
+const clients = new Set();
+
+let humanAnnounced = false;
+
+function send(client, payload) {
+  if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(payload));
+}
+
+function broadcast(payload) {
+  const raw = JSON.stringify(payload);
+  for (const client of clients) {
+    if (client.ws.readyState === client.ws.OPEN) client.ws.send(raw);
+  }
+}
+
+function broadcastState() {
+  broadcast({ type: 'state', state: store.publicState() });
+}
+
+function error(client, code, message, ref) {
+  send(client, { type: 'error', code, message, ref: ref || null });
+}
+
+const isManager = (c) => c.role === 'manager' || c.role === 'human';
+const actor = (client) => ({ id: client.id, name: client.name, role: client.role });
+
+function requireRole(client, roles, action) {
+  if (!roles.includes(client.role)) {
+    error(client, 'forbidden', `当前身份（${client.role || '未登录'}）不能执行 ${action}`);
+    return false;
+  }
+  return true;
+}
+
+/* ------------------------------------------------------------------ 会话 */
+
+function onHello(client, msg) {
+  if (client.role) return error(client, 'already_joined', '已经加入过了');
+  const role = String(msg.role || '');
+
+  if (role === 'human') {
+    client.role = 'human';
+    client.id = 'human_' + crypto.randomBytes(3).toString('hex');
+    client.name = String(msg.name || '队长').slice(0, 40).trim() || '队长';
+    send(client, welcomeFor(client));
+    if (!humanAnnounced) {
+      humanAnnounced = true;
+      store.system(`队长「${client.name}」已接入指挥台`);
+    }
+    broadcastState();
+    return;
+  }
+
+  if (role !== 'manager' && role !== 'worker') {
+    error(client, 'bad_role', 'role 只能是 human / manager / worker');
+    return client.ws.close();
+  }
+
+  try {
+    let agent = store.findAgentByToken(msg.token);
+    if (agent && agent.role !== role) {
+      error(client, 'bad_role', `该 token 属于 ${agent.role}，不能以 ${role} 身份接入`);
+      return client.ws.close();
+    }
+    if (agent) {
+      store.reviveAgent(agent);
+      agent.name = agent.name || msg.name;
+      store.system(`${agent.name}（${agent.role === 'manager' ? '经理' : '员工'}）重新接入`);
+    } else {
+      agent = store.addAgent({ role, name: msg.name, duty: msg.duty, caps: msg.caps });
+      store.system(
+        `${agent.name} 已上线 · ${agent.role === 'manager' ? 'AI 经理' : 'AI 员工'} · ${agent.duty}`
+      );
+    }
+    client.agent = agent;
+    client.id = agent.id;
+    client.name = agent.name;
+    client.role = agent.role;
+    send(client, welcomeFor(client));
+    broadcastState();
+  } catch (err) {
+    if (err instanceof store.RuleError) return error(client, err.code, err.message);
+    throw err;
+  }
+}
+
+function welcomeFor(client) {
+  const payload = {
+    type: 'welcome',
+    you: { id: client.id, role: client.role, name: client.name },
+    state: store.publicState(),
+    rules: { version: RULES.VERSION, text: RULES.TEXT },
+    heartbeatMs: HEARTBEAT_MS,
+  };
+  if (client.agent) payload.you.token = client.agent.token;
+  return payload;
+}
+
+/* ------------------------------------------------------------------ 指令 */
+
+function handleChat(client, msg) {
+  const text = store.cleanText(msg.text, 4000);
+  store.pushMessage({ from: actor(client), kind: 'text', text, mentions: msg.mentions });
+}
+
+function handleDirective(client, msg) {
+  if (!requireRole(client, ['human'], '下达方向')) return;
+  store.setDirective(msg.text, actor(client));
+  store.system('方向已更新，经理据此重新拆解任务');
+}
+
+function handleQuestion(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '发起提问')) return;
+  const q = store.askQuestion(actor(client), msg.text, msg.options);
+  send(client, { type: 'question.created', id: q.id });
+}
+
+function handleAnswer(client, msg) {
+  if (!requireRole(client, ['human', 'manager'], '回答提问')) return;
+  const question = store.answerQuestion(msg.questionId, actor(client), msg.text ?? msg.choice);
+  const target = question.from && question.from.id && store.state.agents.find((a) => a.id === question.from.id);
+  if (target) {
+    store.system(`答复已回传给 ${target.name}`);
+  }
+}
+
+function handleTaskCreate(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '创建任务')) return;
+  const task = store.createTask({
+    title: msg.title,
+    desc: msg.desc,
+    assigneeId: msg.assigneeId,
+    priority: msg.priority,
+    creator: actor(client),
+  });
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: task.assigneeName
+      ? `下发任务「${task.title}」→ @${task.assigneeName}${task.desc ? '：' + task.desc : ''}`
+      : `登记任务「${task.title}」（待指派）${task.desc ? '：' + task.desc : ''}`,
+    taskId: task.id,
+  });
+  send(client, { type: 'task.created', id: task.id });
+  const assignee = task.assigneeId && store.state.agents.find((a) => a.id === task.assigneeId);
+  if (assignee) store.setStatus(assignee, 'working', task.title);
+}
+
+function handleTaskAssign(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '指派任务')) return;
+  const task = store.assignTask(msg.taskId, msg.assigneeId, actor(client));
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: `任务「${task.title}」改派给 @${task.assigneeName}`,
+    taskId: task.id,
+  });
+}
+
+function handleTaskAck(client, msg) {
+  if (!requireRole(client, ['worker'], '确认任务')) return;
+  const task = store.ackTask(msg.taskId, client.agent);
+  store.pushMessage({ from: actor(client), kind: 'task', text: `已确认任务「${task.title}」，开始执行`, taskId: task.id });
+}
+
+function handleTaskReport(client, msg) {
+  if (!requireRole(client, ['worker'], '回报任务')) return;
+  const task = store.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note });
+  const text =
+    task.status === 'review'
+      ? `任务「${task.title}」完成，已提交验收`
+      : task.status === 'blocked'
+        ? `任务「${task.title}」受阻：${msg.note || '需要支援'}`
+        : `任务「${task.title}」进展：${msg.note || '进行中'}`;
+  store.pushMessage({ from: actor(client), kind: 'task', text, taskId: task.id });
+}
+
+function handleTaskReview(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '验收任务')) return;
+  const approve = msg.decision !== 'reject';
+  const task = store.reviewTask(msg.taskId, actor(client), approve, msg.note);
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: approve ? `验收通过「${task.title}」` : `退回返工「${task.title}」${msg.note ? '：' + msg.note : ''}`,
+    taskId: task.id,
+  });
+}
+
+function handleTaskCancel(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '终止任务')) return;
+  const task = store.cancelTask(msg.taskId, actor(client), msg.note);
+  store.pushMessage({ from: actor(client), kind: 'task', text: `终止任务「${task.title}」`, taskId: task.id });
+}
+
+function handleStatus(client, msg) {
+  if (!requireRole(client, ['worker', 'manager'], '更新状态')) return;
+  store.setStatus(client.agent, msg.status, msg.detail);
+}
+
+function handleNoteAdd(client, msg) {
+  const note = store.addNote({ title: msg.title, body: msg.body, tags: msg.tags, author: actor(client) });
+  send(client, { type: 'note.created', id: note.id });
+}
+
+function handleNotePin(client, msg) {
+  if (!requireRole(client, ['human', 'manager'], '置顶记录')) return;
+  store.pinNote(msg.noteId, msg.pinned !== false);
+}
+
+function handleNoteDelete(client, msg) {
+  store.deleteNote(msg.noteId, actor(client));
+}
+
+function handleSnapshotSave(client, msg) {
+  if (!requireRole(client, ['human'], '存档')) return;
+  const meta = snapshots.save({ label: msg.label, by: actor(client) });
+  store.system(`已生成存档「${meta.label}」：${meta.noteCount} 条记录、${meta.agentCount} 位成员索引`);
+  send(client, { type: 'snapshot.saved', snapshot: meta });
+}
+
+function handleSnapshotLoad(client, msg) {
+  if (!requireRole(client, ['human'], '载入存档')) return;
+  const snapshot = snapshots.read(msg.snapshotId);
+  if (!snapshot) return error(client, 'no_snapshot', '找不到该存档');
+  store.loadSnapshot(snapshot);
+  send(client, { type: 'snapshot.loaded', snapshot: { id: snapshot.id, label: snapshot.label } });
+}
+
+const handlers = {
+  chat: handleChat,
+  directive: handleDirective,
+  question: handleQuestion,
+  answer: handleAnswer,
+  'task.create': handleTaskCreate,
+  'task.assign': handleTaskAssign,
+  'task.ack': handleTaskAck,
+  'task.report': handleTaskReport,
+  'task.review': handleTaskReview,
+  'task.cancel': handleTaskCancel,
+  status: handleStatus,
+  'note.add': handleNoteAdd,
+  'note.pin': handleNotePin,
+  'note.delete': handleNoteDelete,
+  'snapshot.save': handleSnapshotSave,
+  'snapshot.load': handleSnapshotLoad,
+};
+
+/* ------------------------------------------------------------------ 入口 */
+
+function attach(server) {
+  const wss = new WebSocketServer({ server, path: '/ws' });
+
+  wss.on('connection', (ws) => {
+    const client = { ws, role: null, name: null, id: null, agent: null, alive: true };
+    clients.add(client);
+
+    const helloTimer = setTimeout(() => {
+      if (!client.role) {
+        send(client, { type: 'error', code: 'hello_timeout', message: '8 秒内未发送 hello，连接关闭' });
+        ws.close();
+      }
+    }, 8000);
+
+    ws.on('pong', () => {
+      client.alive = true;
+      if (client.agent) store.touch(client.agent);
+    });
+
+    ws.on('message', (raw) => {
+      let msg;
+      try {
+        msg = JSON.parse(raw.toString());
+      } catch {
+        return error(client, 'bad_json', '消息必须是 JSON');
+      }
+      if (!msg || typeof msg.type !== 'string') return error(client, 'bad_message', '缺少 type 字段');
+
+      try {
+        if (msg.type === 'hello') return onHello(client, msg);
+        if (msg.type === 'heartbeat') {
+          if (client.agent) store.touch(client.agent);
+          return;
+        }
+        if (!client.role) return error(client, 'not_joined', '请先发送 hello');
+        if (msg.type === 'state.get') return send(client, { type: 'state', state: store.publicState() });
+
+        const handler = handlers[msg.type];
+        if (!handler) return error(client, 'unknown_type', `未知消息类型：${msg.type}`);
+        handler(client, msg);
+        broadcastState();
+      } catch (err) {
+        if (err instanceof store.RuleError) return error(client, err.code, err.message, msg.type);
+        console.error('[ws] 处理消息失败', msg.type, err);
+        error(client, 'internal', '服务端处理失败：' + err.message);
+      }
+    });
+
+    ws.on('close', () => {
+      clearTimeout(helloTimer);
+      clients.delete(client);
+      if (client.agent) {
+        store.markOffline(client.agent);
+        store.system(`${client.agent.name} 连接断开，标记为离线（保留名册）`);
+        broadcastState();
+      } else if (client.role === 'human') {
+        store.system(`队长「${client.name}」离开指挥台`);
+        broadcastState();
+      }
+    });
+
+    ws.on('error', (err) => console.error('[ws] socket error', err.message));
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const client of clients) {
+      if (!client.alive) {
+        client.ws.terminate();
+        continue;
+      }
+      client.alive = false;
+      try {
+        client.ws.ping();
+      } catch {
+        /* ignore */
+      }
+    }
+  }, HEARTBEAT_MS);
+
+  wss.on('close', () => clearInterval(heartbeat));
+
+  return wss;
+}
+
+module.exports = { attach, broadcastState, broadcast };

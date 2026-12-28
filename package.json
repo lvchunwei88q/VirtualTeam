@@ -1,0 +1,21 @@
+{
+  "name": "virtual-team",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI 虚拟团队指挥系统：WebSocket 连接 AI 经理与 AI 员工，网页作为人类队长的指挥台",
+  "main": "server/index.js",
+  "scripts": {
+    "start": "node server/index.js",
+    "demo": "node scripts/demo.js",
+    "bridge": "node agent/bridge.js",
+    "sync-version": "node scripts/sync-version.js",
+    "version:list": "vcalc list",
+    "version:write": "vcalc write && node scripts/sync-version.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
