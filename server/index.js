@@ -10,6 +10,7 @@ const ws = require('./ws');
 const store = require('./store');
 const snapshots = require('./snapshots');
 const RULES = require('./rules');
+const CAPS = require('./capabilities');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -110,6 +111,9 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && url.pathname === '/api/rules')
     return json(res, 200, { version: RULES.VERSION, text: RULES.TEXT });
+
+  if (req.method === 'GET' && url.pathname === '/api/tools')
+    return json(res, 200, { about: CAPS.ABOUT, tools: CAPS.TOOLS, rulesVersion: RULES.VERSION });
 
   if (req.method === 'GET' && url.pathname === '/api/snapshots') return json(res, 200, { snapshots: snapshots.list() });
 

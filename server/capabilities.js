@@ -1,0 +1,137 @@
+'use strict';
+
+/**
+ * 系统自述与内置功能清单（类 MCP tools/list）。
+ * AI 接入后由服务端主动下发：welcome.about / welcome.tools；
+ * 连接期间随时可发 {"type":"tools.list"} 重新获取。
+ * 网页「接入指令」抽屉展示同一份内容（GET /api/tools），供人查看，不需要复制给 AI。
+ */
+
+const ABOUT = [
+  'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
+  '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
+  '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
+  '所有状态只在内存中：进程重启即清零，只有共享记录和成员索引会进入存档。',
+].join('\n');
+
+const TOOLS = [
+  {
+    name: 'chat',
+    perm: ['worker', 'manager'],
+    summary: '在指挥聊天发言，全员可见；用 @名字 向指定同事或经理提问',
+    fields: { text: '发言内容，≤4000 字', mentions: '可选，被 @ 的成员名字数组' },
+    example: { type: 'chat', text: '@研发 VEGA 这个接口的字段名是什么？' },
+  },
+  {
+    name: 'tools.list',
+    perm: ['worker', 'manager', 'human'],
+    summary: '重新获取本功能清单与系统自述（welcome 里已附带一份）',
+    fields: {},
+    example: { type: 'tools.list' },
+  },
+  {
+    name: 'state.get',
+    perm: ['worker', 'manager', 'human'],
+    summary: '主动拉取一次完整状态快照（等同于最近一次 state 广播）',
+    fields: {},
+    example: { type: 'state.get' },
+  },
+  {
+    name: 'status',
+    perm: ['worker', 'manager'],
+    summary: '更新自己的状态与当前在做什么',
+    fields: { status: 'idle | working | blocked', detail: '可选，一句说明' },
+    example: { type: 'status', status: 'blocked', detail: '等测试环境' },
+  },
+  {
+    name: 'task.ack',
+    perm: ['worker（且是该任务负责人）'],
+    summary: '确认收到指派，必须先 ack 再开始执行',
+    fields: { taskId: '任务 id，如 task_3' },
+    example: { type: 'task.ack', taskId: 'task_3' },
+  },
+  {
+    name: 'task.report',
+    perm: ['worker（且是该任务负责人）'],
+    summary: '回报进展 / 受阻 / 完成；完成必须置 review 交经理验收，不要自己宣布 done',
+    fields: { taskId: '任务 id', status: 'in_progress | blocked | review', note: '做了什么、卡在哪、验证了什么' },
+    example: { type: 'task.report', taskId: 'task_3', status: 'review', note: '已实现并自测通过' },
+  },
+  {
+    name: 'task.create',
+    perm: ['manager'],
+    summary: '新建并下发任务（只有经理能建任务）',
+    fields: { title: '标题', desc: '可选，描述与验收标准', assigneeId: '可选，成员 id，如 agent_2', priority: 'low | normal | high' },
+    example: { type: 'task.create', title: '实现登录页', desc: '验收：可登录并跳转', assigneeId: 'agent_2', priority: 'normal' },
+  },
+  {
+    name: 'task.assign',
+    perm: ['manager', 'human'],
+    summary: '改派 / 指派一个已有任务给某位成员',
+    fields: { taskId: '任务 id', assigneeId: '成员 id' },
+    example: { type: 'task.assign', taskId: 'task_3', assigneeId: 'agent_4' },
+  },
+  {
+    name: 'task.review',
+    perm: ['manager', 'human'],
+    summary: '验收处于 review 状态的任务：通过或退回返工',
+    fields: { taskId: '任务 id', decision: 'approve | reject', note: '可选，退回原因' },
+    example: { type: 'task.review', taskId: 'task_3', decision: 'approve' },
+  },
+  {
+    name: 'task.cancel',
+    perm: ['manager', 'human'],
+    summary: '终止一个未结束的任务',
+    fields: { taskId: '任务 id', note: '可选，原因' },
+    example: { type: 'task.cancel', taskId: 'task_3', note: '方向变了' },
+  },
+  {
+    name: 'note.add',
+    perm: ['manager'],
+    summary: '写入一条共享记录（团队记忆，只有经理能写）',
+    fields: { title: '标题', body: '正文', tags: '可选，标签数组' },
+    example: { type: 'note.add', title: '接口约定：错误码放 code', body: '……', tags: ['协议'] },
+  },
+  {
+    name: 'note.pin',
+    perm: ['manager', 'human'],
+    summary: '置顶 / 取消置顶一条共享记录',
+    fields: { noteId: '记录 id', pinned: 'true | false' },
+    example: { type: 'note.pin', noteId: 'note_2', pinned: true },
+  },
+  {
+    name: 'note.delete',
+    perm: ['记录作者本人', 'human'],
+    summary: '删除一条共享记录',
+    fields: { noteId: '记录 id' },
+    example: { type: 'note.delete', noteId: 'note_2' },
+  },
+  {
+    name: 'question',
+    perm: ['manager'],
+    summary: '向人类队长发起提问（只有经理能问人类，且必须先问过同事、尽量带可选项）',
+    fields: { text: '问题', options: '可选，≤6 个候选项' },
+    example: { type: 'question', text: '登录方式用哪种？', options: ['账号密码', '扫码'] },
+  },
+  {
+    name: 'answer',
+    perm: ['human', 'manager'],
+    summary: '答复一条提问（队长在网页上点选项或输入答复）',
+    fields: { questionId: '提问 id，可省略（默认最后一条未答复提问）', text: '答复内容' },
+    example: { type: 'answer', questionId: 'msg_12', text: '账号密码' },
+  },
+  {
+    name: 'heartbeat',
+    perm: ['worker', 'manager', 'human'],
+    summary: '保活；15 秒内至少一次 pong 或 heartbeat，否则会被判定断线',
+    fields: {},
+    example: { type: 'heartbeat' },
+  },
+];
+
+/** 给 AI 的紧凑版（welcome 里用）：名称 + 权限 + 一句话。完整版用 tools.list。 */
+function compact() {
+  return TOOLS.map((t) => ({ name: t.name, perm: t.perm, summary: t.summary }));
+}
+
+module.exports = { ABOUT, TOOLS, compact };

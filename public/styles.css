@@ -4,16 +4,16 @@
    ========================================================= */
 
 :root {
-  --bg: #05070a;
-  --bg-soft: #070b10;
-  --panel: rgba(13, 18, 24, 0.78);
-  --panel-solid: #0c1117;
-  --panel-2: #0f151c;
-  --line: rgba(255, 255, 255, 0.055);
-  --line-strong: rgba(255, 255, 255, 0.11);
-  --text: #e7eef6;
-  --text-dim: #97a5b4;
-  --text-faint: #5b6877;
+  --bg: #000000;
+  --bg-soft: #050506;
+  --panel: rgba(9, 10, 12, 0.82);
+  --panel-solid: #07080a;
+  --panel-2: #0b0c0e;
+  --line: rgba(255, 255, 255, 0.06);
+  --line-strong: rgba(255, 255, 255, 0.115);
+  --text: #e9edf2;
+  --text-dim: #949ba5;
+  --text-faint: #5c626b;
   --accent: #2fe3c2;
   --accent-soft: rgba(47, 227, 194, 0.1);
   --accent-2: #4aa8ff;
@@ -28,7 +28,7 @@
   --sans: "Inter", "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", "Consolas", ui-monospace, monospace;
   --rail-w: 218px;
-  --shadow: 0 14px 34px rgba(0, 0, 0, 0.5);
+  --shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
 }
 
 * { box-sizing: border-box; }
@@ -40,8 +40,8 @@ html, body { height: 100%; }
 body {
   margin: 0;
   background:
-    radial-gradient(1000px 460px at 12% -10%, rgba(47, 227, 194, 0.055), transparent 60%),
-    radial-gradient(820px 460px at 94% 110%, rgba(74, 168, 255, 0.04), transparent 58%),
+    radial-gradient(1000px 460px at 12% -10%, rgba(47, 227, 194, 0.032), transparent 60%),
+    radial-gradient(820px 460px at 94% 110%, rgba(74, 168, 255, 0.02), transparent 58%),
     var(--bg);
   color: var(--text);
   font-family: var(--sans);
@@ -58,8 +58,8 @@ body::before {
   pointer-events: none;
   z-index: 0;
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px);
+    linear-gradient(rgba(255, 255, 255, 0.016) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.016) 1px, transparent 1px);
   background-size: 44px 44px;
   mask-image: radial-gradient(circle at 30% 20%, rgba(0, 0, 0, 0.9), transparent 78%);
 }
@@ -113,7 +113,7 @@ code {
   flex-direction: column;
   gap: 12px;
   padding: 14px 10px 12px;
-  background: linear-gradient(180deg, rgba(15, 20, 26, 0.9), rgba(6, 9, 13, 0.94));
+  background: linear-gradient(180deg, rgba(10, 11, 13, 0.92), rgba(2, 3, 4, 0.96));
   border-right: 1px solid var(--line);
   position: relative;
 }
@@ -267,7 +267,7 @@ code {
   height: 54px;
   padding: 0 16px;
   border-bottom: 1px solid var(--line);
-  background: rgba(9, 13, 18, 0.94);
+  background: rgba(3, 4, 6, 0.95);
   flex: none;
 }
 
@@ -473,7 +473,7 @@ code {
   margin: auto;
   text-align: center;
   color: var(--text-faint);
-  max-width: 460px;
+  max-width: 520px;
   padding: 40px 0;
 }
 .chat-empty .empty-mark {
@@ -485,7 +485,7 @@ code {
   opacity: 0.85;
 }
 .chat-empty p { margin: 0 0 6px; color: var(--text-dim); font-size: 14px; }
-.chat-empty span { font-size: 12px; line-height: 1.7; }
+.chat-empty span { display: block; max-width: 420px; margin: 0 auto; font-size: 12px; line-height: 1.7; }
 
 .msg { display: flex; gap: 9px; max-width: 78%; animation: rise 0.2s ease both; }
 @keyframes rise { from { transform: translateY(6px); } to { transform: none; } }
@@ -707,6 +707,41 @@ code {
 .composer-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 2px; }
 .composer-note { font-size: 10px; color: var(--text-faint); }
 
+.send-group { display: flex; align-items: center; gap: 6px; flex: none; }
+
+.mic-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.mic-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mic-btn:hover { color: var(--accent); border-color: rgba(47, 227, 194, 0.34); background: rgba(47, 227, 194, 0.08); }
+.mic-btn.is-live {
+  color: #ff8577;
+  border-color: rgba(255, 133, 119, 0.5);
+  background: rgba(255, 133, 119, 0.12);
+  animation: micPulse 1.5s ease-in-out infinite;
+}
+@keyframes micPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 133, 119, 0.32); }
+  55% { box-shadow: 0 0 0 5px rgba(255, 133, 119, 0); }
+}
+
+.voice-state { display: inline-flex; align-items: center; gap: 5px; font-size: 10.5px; color: #ffb6ab; white-space: nowrap; }
+.voice-state[hidden] { display: none; }
+.voice-state i { width: 6px; height: 6px; border-radius: 50%; background: #ff8577; animation: voiceBlink 1.1s ease-in-out infinite; }
+@keyframes voiceBlink { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+.chat-empty .soft-btn { display: inline-block; margin-top: 14px; }
+
 /* ========================================================= 名册 */
 
 .stat-row { display: flex; gap: 6px; flex: none; }
@@ -802,8 +837,12 @@ code {
 .empty-box {
   border: 1px dashed var(--line-strong);
   border-radius: var(--radius);
-  padding: 32px 20px;
+  min-height: 84px;
+  padding: 16px 20px;
+  display: grid;
+  place-items: center;
   text-align: center;
+  line-height: 1.7;
   color: var(--text-faint);
   font-size: 11.5px;
   grid-column: 1 / -1;
@@ -928,7 +967,7 @@ code {
 .memory-hint {
   margin-left: auto;
   font-size: 11px;
-  color: var(--ink-3);
+  color: var(--text-faint);
   letter-spacing: 0.02em;
   white-space: nowrap;
 }
@@ -1032,7 +1071,7 @@ code {
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, rgba(14, 20, 27, 0.98), rgba(7, 10, 14, 0.99));
+  background: linear-gradient(180deg, rgba(6, 7, 9, 0.98), rgba(2, 3, 4, 0.99));
   border-left: 1px solid var(--line-strong);
   box-shadow: var(--shadow);
   transform: translateX(102%);
@@ -1054,6 +1093,20 @@ code {
 
 .drawer-body h4 { margin: 18px 0 8px; font-size: 12px; color: var(--text); letter-spacing: 0.04em; }
 .drawer-body h4:first-child { margin-top: 0; }
+.drawer-body h4 .caps-count { font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--text-faint); margin-left: 6px; }
+.drawer-body .drawer-note { margin: 0 0 10px; font-size: 11.5px; line-height: 1.65; color: var(--text-faint); }
+
+.tool-list { display: flex; flex-direction: column; gap: 6px; }
+.tool {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.02);
+  padding: 7px 10px 8px;
+}
+.tool-top { display: flex; align-items: center; gap: 8px; }
+.tool-top code { font-size: 11px; padding: 0 5px; }
+.tool-perm { font-size: 10px; color: var(--text-faint); white-space: nowrap; }
+.tool-desc { margin-top: 4px; font-size: 11.5px; line-height: 1.55; color: var(--text-dim); }
 .drawer-body pre {
   white-space: pre-wrap;
   word-break: break-word;

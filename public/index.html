@@ -83,8 +83,9 @@
           <div class="chat-scroll" id="chatScroll">
             <div class="chat-empty" id="chatEmpty">
               <img class="empty-mark" src="/brand.png" alt="" />
-              <p>等待 AI 接入</p>
-              <span>启动 <code>npm run demo</code> 可拉起一个虚拟团队演示，或让真实 AI 连接 <code>ws://localhost:8787/ws</code></span>
+              <p>还没有成员接入</p>
+              <span>让 AI 连上 <code>ws://localhost:8787/ws</code> 就会出现在这里。左下角「接入指令」只有几句话，复制给任意能执行代码的 AI 即可。</span>
+              <button class="soft-btn" id="btnJoinHint">查看接入指令</button>
             </div>
           </div>
 
@@ -101,7 +102,17 @@
               <textarea id="chatInput" rows="1" placeholder="向团队发言，或切到「下达方向」给经理一个新目标…"></textarea>
               <div class="composer-foot">
                 <span class="composer-note" id="composerNote">以「队长」身份发言，所有成员可见</span>
-                <button class="primary" id="chatSend">发送</button>
+                <div class="send-group">
+                  <span class="voice-state" id="voiceState" hidden><i></i>正在听写</span>
+                  <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="9" y="3.4" width="6" height="10.2" rx="3"/>
+                      <path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0"/>
+                      <path d="M12 17.8V20.4"/>
+                    </svg>
+                  </button>
+                  <button class="primary" id="chatSend">发送</button>
+                </div>
               </div>
             </div>
           </div>

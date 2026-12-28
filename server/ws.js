@@ -5,13 +5,12 @@ const { WebSocketServer } = require('ws');
 const store = require('./store');
 const snapshots = require('./snapshots');
 const RULES = require('./rules');
+const CAPS = require('./capabilities');
 
 const HEARTBEAT_MS = 15000;
 
 /** @type {Set<{ws: import('ws').WebSocket, role: string|null, name: string|null, id: string|null, agent: object|null, alive: boolean}>} */
 const clients = new Set();
-
-let humanAnnounced = false;
 
 function send(client, payload) {
   if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(payload));
@@ -54,10 +53,7 @@ function onHello(client, msg) {
     client.id = 'human_' + crypto.randomBytes(3).toString('hex');
     client.name = String(msg.name || '队长').slice(0, 40).trim() || '队长';
     send(client, welcomeFor(client));
-    if (!humanAnnounced) {
-      humanAnnounced = true;
-      store.system(`队长「${client.name}」已接入指挥台`);
-    }
+    // 队长接入不写聊天流：连接态由网页顶栏指示，空台应保持干净
     broadcastState();
     return;
   }
@@ -99,12 +95,18 @@ function welcomeFor(client) {
   const payload = {
     type: 'welcome',
     you: { id: client.id, role: client.role, name: client.name },
+    about: CAPS.ABOUT,
     state: store.publicState(),
     rules: { version: RULES.VERSION, text: RULES.TEXT },
+    tools: CAPS.TOOLS,
     heartbeatMs: HEARTBEAT_MS,
   };
   if (client.agent) payload.you.token = client.agent.token;
   return payload;
+}
+
+function handleToolsList(client) {
+  send(client, { type: 'tools', about: CAPS.ABOUT, tools: CAPS.TOOLS, rulesVersion: RULES.VERSION });
 }
 
 /* ------------------------------------------------------------------ 指令 */
@@ -121,7 +123,14 @@ function handleDirective(client, msg) {
 }
 
 function handleQuestion(client, msg) {
-  if (!requireRole(client, ['manager', 'human'], '发起提问')) return;
+  if (client.role !== 'manager') {
+    error(
+      client,
+      'forbidden',
+      '只有 AI 经理能向人类提问。先在 chat 里 @同事 或 @经理 把问题在团队内解决；员工不得直接找队长'
+    );
+    return;
+  }
   const q = store.askQuestion(actor(client), msg.text, msg.options);
   send(client, { type: 'question.created', id: q.id });
 }
@@ -266,6 +275,7 @@ const handlers = {
   'note.delete': handleNoteDelete,
   'snapshot.save': handleSnapshotSave,
   'snapshot.load': handleSnapshotLoad,
+  'tools.list': handleToolsList,
 };
 
 /* ------------------------------------------------------------------ 入口 */

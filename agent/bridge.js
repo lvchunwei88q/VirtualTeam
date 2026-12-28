@@ -40,6 +40,8 @@ const ctx = {
   token: process.env.VT_TOKEN || null,
   me: null,
   rules: '',
+  about: '',
+  tools: [],
   state: null,
   seen: new Set(),
   tasksHandled: new Set(),
@@ -69,8 +71,10 @@ function connect() {
       ctx.me = msg.you;
       ctx.token = msg.you.token || ctx.token;
       ctx.rules = msg.rules?.text || '';
+      ctx.about = msg.about || '';
+      ctx.tools = msg.tools || [];
       ctx.state = msg.state;
-      log(`已接入，身份 ${msg.you.id}，规则 ${msg.rules?.version}`);
+      log(`已接入，身份 ${msg.you.id}，规则 ${msg.rules?.version}，内置能力 ${ctx.tools.length} 项`);
       schedule(1500);
       return;
     }
@@ -161,7 +165,14 @@ function snapshotForPrompt() {
 }
 
 function buildMessages() {
+  const toolLines = ctx.tools
+    .map((t) => `- ${t.name}（${(t.perm || []).join(' / ')}）：${t.summary}`)
+    .join('\n');
   const system = `${ctx.rules}
+
+【系统自述】\n${ctx.about || '（未收到）'}
+
+【内置能力 welcome.tools（完整字段与示例可发 {"type":"tools.list"} 再查）】\n${toolLines || '（未收到）'}
 
 你现在以「${NAME}」的身份接入（${ROLE === 'manager' ? 'AI 经理' : 'AI 员工'}，职责：${DUTY}${CAPS.length ? '，能力：' + CAPS.join('/') : ''}）。
 
@@ -170,11 +181,10 @@ function buildMessages() {
 {"action":"chat","text":"..."}
 {"action":"task.ack","taskId":"task_1"}
 {"action":"task.report","taskId":"task_1","status":"in_progress|blocked|review","note":"..."}
-{"action":"note.add","title":"...","body":"...","tags":["..."]}
 {"action":"status","status":"idle|working|blocked","detail":"..."}
-${ROLE === 'manager' ? '{"action":"task.create","title":"...","desc":"...","assigneeId":"agent_x","priority":"low|normal|high"}\n{"action":"task.assign","taskId":"task_1","assigneeId":"agent_x"}\n{"action":"task.review","taskId":"task_1","decision":"approve|reject","note":"..."}\n{"action":"question","text":"...","options":["...","..."]}' : ''}
+${ROLE === 'manager' ? '{"action":"task.create","title":"...","desc":"...","assigneeId":"agent_x","priority":"low|normal|high"}\n{"action":"task.assign","taskId":"task_1","assigneeId":"agent_x"}\n{"action":"task.review","taskId":"task_1","decision":"approve|reject","note":"..."}\n{"action":"note.add","title":"...","body":"...","tags":["..."]}\n{"action":"question","text":"...","options":["...","..."]}' : ''}
 
-约束：不得自行停止；任务要先 ack；完成用 review 交经理验收；不确定就 question（经理）或 chat 说明受阻（员工）。`;
+约束：不得断连、不得自行停止；任务要先 ack；完成用 review 交经理验收；不确定先在 chat 里 @同事 问，同事解决不了 @经理，不要直接找人类。`;
 
   const user = `${snapshotForPrompt()}
 

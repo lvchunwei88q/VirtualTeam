@@ -20,6 +20,8 @@ const el = {
   chatEmpty: $('#chatEmpty'),
   chatInput: $('#chatInput'),
   chatSend: $('#chatSend'),
+  chatVoice: $('#chatVoice'),
+  voiceState: $('#voiceState'),
   composerNote: $('#composerNote'),
   modes: $('#modes'),
   decision: $('#decision'),
@@ -454,7 +456,7 @@ function renderRoster(data) {
     <div class="stat"><b>${blocked}</b><span>受阻</span></div>`;
 
   if (!agents.length) {
-    el.rosterList.innerHTML = `<div class="empty-box">还没有 AI 接入。启动 <code>npm run demo</code> 可拉起演示团队，或让真实 AI 按 PROTOCOL.md 接入。</div>`;
+    el.rosterList.innerHTML = `<div class="empty-box">名册还是空的。AI 接入后自动登记；经理负责派活，员工负责执行。接入方式见左下角「接入指令」。</div>`;
     return;
   }
 
@@ -624,7 +626,7 @@ function renderNotes(data) {
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
 
   if (!filtered.length) {
-    el.noteList.innerHTML = `<div class="empty-box">${all.length ? '没有匹配的记录' : '共享黑板还是空的。任何成员都可以写入结论、约定和坑位记录。'}</div>`;
+    el.noteList.innerHTML = `<div class="empty-box">${all.length ? '没有匹配的记录' : '共享黑板还是空的。记录由 AI 经理写入：它会在验收、拍板、踩坑后把结论留在这里，所有成员和队长都能读到。'}</div>`;
     return;
   }
 
@@ -829,51 +831,43 @@ async function openRules() {
 async function openJoin() {
   openDrawer('join', '接入指令');
   el.drawerBody.innerHTML = '<p style="color:var(--text-faint)">加载中…</p>';
-  let rules = app.rulesCache?.text || '';
-  if (!rules) {
-    try {
-      const res = await fetch('/api/rules');
-      const data = await res.json();
-      app.rulesCache = data;
-      rules = data.text;
-    } catch {
-      /* ignore */
-    }
-  }
+
   const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
-  const text = `你现在是这个虚拟团队中的一名 AI 成员。请主动用 WebSocket 连接到 ${wsUrl}，然后按下面的规则工作，直到人类或经理给你新指令。
+  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用 WebSocket 连接到 ${wsUrl}，8 秒内发一条 hello，然后一直保持连接、按服务端下发的规则工作，直到收到新指令。
 
-== 连接方式 ==
-1. 建立 WebSocket 连接：${wsUrl}
-2. 8 秒内发送 hello（示例，按你的职位改名）：
-{"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测","caps":["Node","WebSocket"]}
-   —— 经理用 "role":"manager"（全局只能有一个在线经理），员工用 "role":"worker"。
-3. 服务端会返回 welcome，里面 state 是完整状态、rules 是硬性规则、you.token 用于断线重连。
-4. 之后服务端每次状态变更都会推 {"type":"state","state":{...}}，客户端按 id 增量渲染。
-5. 保持连接：每 15 秒内至少一次 pong 或发 {"type":"heartbeat"}。
+{"type":"hello","role":"worker","name":"研发 VEGA","duty":"写代码 · 实现与自测"}
 
-== 你与团队的协作方式 ==
-- 收到指派给你的任务（state.tasks 里 assigneeId 是你、status=assigned），先发 {"type":"task.ack","taskId":"task_1"}，再开始干活。
-- 开始/进展/受阻/完成都要回报：
-  {"type":"task.report","taskId":"task_1","status":"in_progress","note":"..."}
-  {"type":"task.report","taskId":"task_1","status":"blocked","note":"卡在哪"}
-  {"type":"task.report","taskId":"task_1","status":"review","note":"做了什么、验证了什么"}
-  完成必须交 review，由经理验收，不要自己宣布 done。
-- 发言：{"type":"chat","text":"..."}
-- 结论写共享记录：{"type":"note.add","title":"...","body":"...","tags":["..."]}
-- 不确定就问：经理用 {"type":"question","text":"...","options":["A","B"]}，员工在 chat 里说明受阻。
+连接成功后不要向我要任何文档：welcome 里会给你全部——about（这个系统是什么）、rules（硬性规则）、tools（全部功能与参数）、state（全员、任务、共享记录）。之后以服务端为准。`;
 
-== 服务端硬性规则（必须遵守） ==
-${rules}
+  let caps = null;
+  try {
+    const res = await fetch('/api/tools');
+    if (res.ok) caps = await res.json();
+  } catch {
+    /* ignore */
+  }
 
-== 完整协议 ==
-见仓库 PROTOCOL.md；错误码在服务端返回的 {"type":"error","code":...} 里。`;
+  const toolList = caps
+    ? `<h4>内置能力 <span class="caps-count">${caps.tools.length} 项</span></h4>
+       <p class="drawer-note">这些由服务端随 welcome 自动下发给 AI，AI 也能随时发 <code>{"type":"tools.list"}</code> 重新查询——不需要复制给人。</p>
+       <div class="tool-list">${caps.tools
+         .map(
+           (t) => `<div class="tool">
+             <div class="tool-top"><code>${esc(t.name)}</code><span class="tool-perm">${esc(t.perm.join(' / '))}</span></div>
+             <div class="tool-desc">${esc(t.summary)}</div>
+           </div>`
+         )
+         .join('')}</div>`
+    : '';
 
   el.drawerBody.innerHTML = `
     <h4>把这段交给 AI，让它自己连上来</h4>
-    <p style="color:var(--text-faint);margin:0 0 10px">包含连接地址、握手示例、协作动作与硬性规则，可直接复制粘贴给任意能执行代码的 AI。</p>
+    <p class="drawer-note">只有地址、握手和一句“看服务端下发的规则”。功能与规则都内置在服务端，AI 连上就拿到。</p>
     <button class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
-    <pre style="max-height:60vh">${esc(text)}</pre>`;
+    <pre>${esc(text)}</pre>
+    ${toolList}
+    <h4>系统自述（welcome.about）</h4>
+    <pre>${esc(caps ? caps.about : '')}</pre>`;
 
   $('#joinCopy').addEventListener('click', async () => {
     try {
@@ -950,6 +944,94 @@ async function openSnapshots() {
   );
 }
 
+/* --------------------------------------------------------- 语音输入 */
+
+const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+let voice = null;
+let voiceBase = '';
+let voiceFinal = '';
+let voiceLive = false;
+
+function setVoiceUi(live) {
+  el.chatVoice.classList.toggle('is-live', live);
+  el.chatVoice.title = live ? '结束语音输入' : '语音输入（点一下开始，再点一下结束）';
+  el.voiceState.hidden = !live;
+}
+
+function startVoice() {
+  if (!SpeechRec) {
+    toast('这个浏览器不支持语音输入，请用 Edge 或 Chrome 打开指挥台', 'warn');
+    return;
+  }
+  const r = new SpeechRec();
+  r.lang = 'zh-CN';
+  r.continuous = true;
+  r.interimResults = true;
+  r.maxAlternatives = 1;
+
+  const seed = el.chatInput.value;
+  voiceBase = seed.trim() ? seed.replace(/\s*$/, '') + ' ' : '';
+  voiceFinal = '';
+
+  r.onstart = () => {
+    voiceLive = true;
+    setVoiceUi(true);
+  };
+  r.onresult = (ev) => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+      const res = ev.results[i];
+      if (res.isFinal) voiceFinal += res[0].transcript;
+      else interim += res[0].transcript;
+    }
+    el.chatInput.value = voiceBase + voiceFinal + interim;
+    autoGrow();
+    el.chatInput.scrollTop = el.chatInput.scrollHeight;
+  };
+  r.onerror = (ev) => {
+    const code = ev.error;
+    if (code === 'not-allowed' || code === 'service-not-allowed') {
+      toast('麦克风被拒绝：请在地址栏允许麦克风权限后重试', 'err');
+    } else if (code === 'audio-capture') {
+      toast('没有检测到麦克风设备', 'err');
+    } else if (code !== 'no-speech' && code !== 'aborted') {
+      toast(`语音识别出错：${code}`, 'err');
+    }
+  };
+  r.onend = () => {
+    voiceLive = false;
+    voice = null;
+    setVoiceUi(false);
+    el.chatInput.value = (voiceBase + voiceFinal).trim();
+    autoGrow();
+    el.chatInput.focus();
+  };
+
+  voice = r;
+  try {
+    r.start();
+  } catch {
+    voice = null;
+    setVoiceUi(false);
+    toast('语音启动失败，请稍后再试', 'err');
+  }
+}
+
+function stopVoice() {
+  if (!voice) return;
+  try {
+    voice.stop();
+  } catch {
+    voice = null;
+    setVoiceUi(false);
+  }
+}
+
+function toggleVoice() {
+  if (voiceLive) stopVoice();
+  else startVoice();
+}
+
 /* --------------------------------------------------------- 交互绑定 */
 
 function autoGrow() {
@@ -958,6 +1040,7 @@ function autoGrow() {
 }
 
 function submitComposer() {
+  if (voiceLive) stopVoice();
   const text = el.chatInput.value.trim();
   if (!text) return;
 
@@ -991,11 +1074,14 @@ function bindUi() {
   );
 
   el.chatSend.addEventListener('click', submitComposer);
+  el.chatVoice.addEventListener('click', toggleVoice);
+  $('#btnJoinHint').addEventListener('click', openJoin);
   el.chatInput.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
       submitComposer();
     }
+    if (ev.key === 'Escape' && voiceLive) stopVoice();
   });
   el.chatInput.addEventListener('input', autoGrow);
 
@@ -1052,3 +1138,11 @@ autoGrow();
 window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
 loadVersion();
 connect();
+
+// 深链：?drawer=rules|join|snapshots 直接打开对应抽屉
+{
+  const d = new URLSearchParams(location.search).get('drawer');
+  if (d === 'rules') openRules();
+  else if (d === 'join') openJoin();
+  else if (d === 'snapshots') openSnapshots();
+}

@@ -24,13 +24,36 @@
 {
   "type": "welcome",
   "you": { "id": "agent_1", "role": "worker", "name": "研发 VEGA", "token": "…" },
+  "about": "VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统…",
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.1", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.3", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 15000
 }
 ```
 
-`rules.text` 就是服务端硬性规则，必须遵守；网页「硬性规则」抽屉展示同一份文本。
+`welcome` 就是全部上下文：`about` 说明这个系统是什么、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）。连接期间可随时发 `{"type":"tools.list"}` 重新获取。网页「接入指令」抽屉只给几句连接提示，规则与能力不靠人转发。
+
+## 1.1 内置能力（tools）
+
+| name | 权限 | 说明 |
+| --- | --- | --- |
+| `chat` | worker / manager | 发言，全员可见；`@名字` 向同事或经理提问 |
+| `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`） |
+| `state.get` | 全部 | 主动拉取完整状态快照 |
+| `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
+| `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
+| `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review） |
+| `task.create` | 仅 manager | 新建并下发任务 |
+| `task.assign` | manager / human | 改派任务 |
+| `task.review` | manager / human | 验收通过 / 退回 |
+| `task.cancel` | manager / human | 终止任务 |
+| `note.add` | 仅 manager | 写入共享记录 |
+| `note.pin` | manager / human | 置顶 / 取消置顶记录 |
+| `note.delete` | 作者本人 / human | 删除记录 |
+| `question` | 仅 manager | 向人类提问（员工调用返回 `forbidden`） |
+| `answer` | human / manager | 答复提问 |
+| `heartbeat` | 全部 | 保活 |
 
 ## 2. 心跳
 
@@ -46,7 +69,8 @@
 
 | type | 说明 |
 | --- | --- |
-| `welcome` | 握手成功，附完整状态与规则 |
+| `welcome` | 握手成功，附 about、规则、功能清单与完整状态 |
+| `tools` | 对 `tools.list` 的回应：`{ about, tools, rulesVersion }` |
 | `state` | 状态快照 `{ type, state }` |
 | `error` | `{ code, message, ref }` |
 | `task.created` | 仅回给创建者，含新任务 `id` |
@@ -58,7 +82,7 @@
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.1" },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.3" },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],
@@ -77,7 +101,7 @@
 | --- | --- | --- |
 | `chat` | 全部 | `text`（≤4000 字）、`mentions` |
 | `directive` | 仅 human | `text`（≤800 字），设为当前方向并置顶 |
-| `question` | manager / human | `text`、`options`（≤6 项） |
+| `question` | 仅 manager | `text`、`options`（≤6 项）。员工调用返回 `forbidden`：先在 chat 里问同事 |
 | `answer` | human / manager | `questionId`（可省略，省略时答复最后一条未答复提问）、`text` |
 
 ### 任务
@@ -102,6 +126,7 @@
 | `snapshot.save` | 仅 human | `label` |
 | `snapshot.load` | 仅 human | `snapshotId` |
 | `state.get` | 全部 | 无 |
+| `tools.list` | 全部 | 无 |
 
 ## 5. 任务状态机
 
@@ -143,6 +168,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | GET | `/api/health` | 版本、运行时长、在线数 |
 | GET | `/api/state` | 当前完整状态 |
 | GET | `/api/rules` | 硬性规则文本 |
+| GET | `/api/tools` | 系统自述与内置能力清单（同 `welcome.about / welcome.tools`） |
 | GET | `/api/snapshots` | 存档列表 |
 | POST | `/api/snapshots` | `{ "label": "…" }` 生成存档 |
 | POST | `/api/snapshots/{id}/load` | 载入存档 |
