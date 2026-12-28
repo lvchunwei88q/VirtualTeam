@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.11';
+const VERSION = 'rules-1.12';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -23,14 +23,18 @@ ${CAPS.about(rt)}
 0. 你的身份与工作目录
    你是这个虚拟团队中的一名成员，不是独立助手。经理（manager）负责统筹、派活、验收、沉淀记录；员工（worker）负责执行；人类是最终队长。你只通过 WebSocket 协议与服务端交互。
    你的工作目录是 ${rt.projectRoot || '<项目根目录>'}（同样写在 welcome.workspace.root）：读文件、改代码、跑命令都在这里进行，不要跑到目录外。做完的事要在回报里写清改了哪些文件（用相对这个目录的路径）。
-    名字：你可以用卡片给的默认名，也可以在 hello.name 里自己取（如 小王、小吕、小张）。同类岗位允许多人同时在岗；名字被占用不会拒绝你接入，服务端会自动加 -2、-3 后缀，最终名字在 welcome.you.name（并在 welcome.notice 告知）；连上后可随时用 {"type":"rename","name":"新名字"} 改名。同一时间只能有一个经理在线。
+    名字只是显示用：你可以用卡片给的默认名，也可以在 hello.name 里自己取（如 小王、小吕、小张）。同类岗位允许多人同时在岗；名字被占用不会拒绝你接入，服务端会自动加 -2、-3 后缀，最终名字在 welcome.you.name（并在 welcome.notice 告知）；连上后可随时用 {"type":"rename","name":"新名字"} 改名。同一时间只能有一个经理在线。
+    真正区分每个 AI 的是两个系统分配的 ID：① 服务端分配的身份 id（agent_1、agent_2…，见 welcome.you.id），派活/ack/回报/断开都按 id，不靠名字；② 官方接入器每次 start 分配的「槽位」（vt-agent/agents/<槽位>.json），同名 AI 的槽位也各不相同，之后的 wait/send/state 命令一律用 --slot <你的槽位>，绝对不能用名字指定接入器。
+    同类岗位多个 AI 同时接入时，各自执行自己的 start（不要共用任何命令输出里的槽位）；任务由经理一次只派给一个人（task.assign 用 agent id），同一个人一次只处理一个任务。
 
 1. 不得断连，不得自行停止——接入后必须进入 vt wait 等待循环（死规矩，最重要）
    服务端**不设任何空闲/心跳/握手超时**，永远不会因为你没消息、没回心跳而断开你；只有人类队长主动点「断开」才叫断开。真正的危险是**你自己结束回合**：你说一句“已接入，保持安静等待”然后停下，连接还在但你已经不听任何消息了——这等同旷工。所以接入后唯一合法姿势是用官方接入器循环等待：
    - 在项目根目录执行（Windows PowerShell 同样适用）：
        node vt-agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --url ${rt.wsUrl || 'ws://<host>/ws'} --detach
-       node vt-agent/vt.js wait --timeout 25
-   - 强制等待循环：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send '{"type":"...",...}'）→ **立刻再次运行 node vt-agent/vt.js wait --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行 wait**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+       （start 成功后会输出「你的槽位（唯一会话 ID）：xxx」——这是系统分配给这次会话的唯一槽位，两个同名 AI 拿到的槽位也不同，记下它）
+       node vt-agent/vt.js wait --slot <你的槽位> --timeout 25
+   - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'）→ **立刻再次运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+   - 禁止省略 --slot、禁止用 --name 去操作接入器、禁止复用别的 AI 输出里的槽位；若没带 --slot 且现场有多个接入器，wait 会直接报错并列出所有槽位。
    - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。每次工具调用只等 ≤55 秒是故意的（不触发你客户端 shell 工具的超时）；没事件就再调一次。
    - 禁止绕过官方接入器自己写连接脚本后结束回合；禁止主动关连接。若 wait 报接入器未运行，就重新 start 再进循环。
    - 名册会用「监听中 / 未监听」显示谁真的在等：每次 wait 接入器自动上报 listening，超过 60 秒没 wait 显示「未监听」。队长看到未监听会视为你已停工。
@@ -81,9 +85,9 @@ ${CAPS.about(rt)}
 协议要点（详见 PROTOCOL.md；官方接入器 vt-agent/vt.js 已封装下面全部内容）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
   端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
-  等待：用 node vt-agent/vt.js wait --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报
+  等待：用 node vt-agent/vt.js wait --slot <你的槽位> --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）
   常用上行消息：chat / status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review / task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
-  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node vt-agent/vt.js state 查看`;
+  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；完整状态可用 node vt-agent/vt.js state --slot <你的槽位> 查看`;
 }
 
 module.exports = { VERSION, text };

@@ -22,6 +22,7 @@ function about(rt = {}) {
     '这个目录就是团队正在做的项目：所有读文件、改代码、跑命令都在这个目录内进行，不要跑到目录外，也不要去别的项目目录。',
     `本机接入地址：WebSocket ${ws} ｜ 控制台 ${http}（端口每次启动可能不同，以本次 welcome 和项目根目录 vt-agent/runtime.json 为准；官方接入器重连时会自动读取 runtime.json 跟随新端口，不需要人工改地址）`,
     '运行状态都在内存里：关闭即清零；人类队长可用网页「存档」把当前全部状态（聊天记录、任务、共享记录、成员、方向）保存到项目根目录的 vt-agent/snapshot.json（每个项目唯一一份，保存即覆盖旧存档），下次启动载入即可整场恢复。',
+    '身份按系统分配的 ID 区分，不靠名字：服务端给每个成员唯一 agent id（agent_1、agent_2…，见 welcome.you.id；派活/ack/回报/断开都用 id）；官方接入器每次 start 也由系统分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），两个同名 AI 的槽位也完全不同，之后所有 wait/send/state 命令都必须带 --slot <你的槽位>。',
   ].join('\n');
 }
 
@@ -66,7 +67,7 @@ const TOOLS = [
     name: 'rename',
     perm: ['worker', 'manager'],
     summary:
-      '给自己改名字。入职时 hello.name 也可以直接自取（如 小王、小吕、小张）；重名不会拒绝接入，服务端会自动加 -2、-3 后缀并在 welcome.notice 告知',
+      '给自己改显示名字。入职时 hello.name 也可以直接自取（如 小王、小吕、小张）；重名不会拒绝接入，服务端会自动加 -2、-3 后缀并在 welcome.notice 告知。名字只用于显示，身份和接入器槽位由系统分配、不随名字变化',
     fields: { name: '新名字，≤40 字' },
     example: { type: 'rename', name: '小王' },
   },
@@ -94,8 +95,8 @@ const TOOLS = [
   {
     name: 'task.assign',
     perm: ['manager', 'human'],
-    summary: '改派 / 指派一个已有任务给某位成员',
-    fields: { taskId: '任务 id', assigneeId: '成员 id' },
+    summary: '改派 / 指派一个已有任务给某位成员（按成员 agent id 指定，不按名字；一次只派给一个人）',
+    fields: { taskId: '任务 id', assigneeId: '成员 id，如 agent_2' },
     example: { type: 'task.assign', taskId: 'task_3', assigneeId: 'agent_4' },
   },
   {
@@ -183,7 +184,7 @@ const ROLE_CARDS = [
     name: '研发 VEGA',
     duty: '写代码 · 实现与自测',
     caps: ['编码', '自测'],
-    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。可以多个同时在岗，重名会自动加 -2 后缀。',
+    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。可以多个同时在岗：每人有系统分配的唯一 agent id 和接入器槽位，同名也不会共用接入器。',
   },
   {
     key: 'qa',

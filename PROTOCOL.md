@@ -28,7 +28,7 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.10", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.12", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 20000,
@@ -68,13 +68,16 @@
 
 ```
 node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
-node vt-agent/vt.js wait --timeout 25          # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
-node vt-agent/vt.js send '{"type":"task.ack","taskId":"task_1"}'   # 也可 send @payload.json
-node vt-agent/vt.js state                       # 完整状态快照
-node vt-agent/vt.js status                      # 接入器状态
-node vt-agent/vt.js stop                        # 只有人类叫停才用
+# 输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」——系统分配的唯一槽位，同名 AI 也各不相同
+node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 25          # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
+node vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 也可 send @payload.json
+node vt-agent/vt.js state --slot 研发_VEGA-a3f9                       # 完整状态快照
+node vt-agent/vt.js status --slot 研发_VEGA-a3f9                      # 接入器状态
+node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                        # 只有人类叫停才用
 ```
 
+- 唯一槽位（系统分配）：每次 `start` 都会生成一个带随机短码的唯一槽位（如 `研发_VEGA-a3f9`），**不按名字复用**；两个同名 AI 各自 `start` 各有各的 daemon 和事件队列，不会串话。只有显式 `start --slot <已有槽位>` 才会恢复/复用那个会话。后续 `wait/send/state/status/stop` 一律带 `--slot <你的槽位>`；都没带且只有一个接入器时会自动选中，多个并存时会报错并列出所有槽位。`--name` 仅作单接入器兜底，同名会直接报错要求用 `--slot`。
+- 服务端身份同样按 id 不按名字：每个成员有唯一 `agent id`（`agent_1`、`agent_2`…），`task.assign` / `agent.kick` / 消息 `from.id` 全按 id；重名自动加 `-2` 后缀只影响显示名。
 - `start` 在后台常驻一个 daemon（`vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
 - 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
 - `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `disconnected` / `kicked`），或 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。
@@ -107,7 +110,7 @@ node vt-agent/vt.js stop                        # 只有人类叫停才用
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.10", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.12", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],

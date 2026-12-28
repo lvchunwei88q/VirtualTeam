@@ -21,6 +21,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 
 const LISTEN_STALE_MS = 60000;
@@ -140,7 +141,17 @@ function resolveWsUrl(root, opts) {
   return { url: explicit || 'ws://127.0.0.1:8787/ws', note: '', auto: false };
 }
 
-/** 找到要操作的接入器：--slot 优先，其次 --name，再次自动选唯一的一个 */
+/** 给一次 start 分配唯一的会话槽位（系统分配，不靠名字；同名 AI 各用各的槽位，永远不会共用接入器） */
+function newSlot(root, name) {
+  const base = slotOf(name) || 'agent';
+  for (let i = 0; i < 20; i += 1) {
+    const s = `${base}-${crypto.randomBytes(2).toString('hex')}`;
+    if (!fs.existsSync(ctrlFile(root, s))) return s;
+  }
+  return `${base}-${Date.now().toString(36)}`;
+}
+
+/** 找到要操作的接入器：--slot 优先；--name 仅在不重名时兜底；都没给且只有一个接入器时自动选中 */
 function resolveSlot(root, opts) {
   const dir = dataDir(root);
   let files = [];
@@ -150,12 +161,31 @@ function resolveSlot(root, opts) {
     files = [];
   }
   if (opts.slot) return String(opts.slot);
-  if (opts.name) return slotOf(opts.name);
+  if (opts.name) {
+    const want = String(opts.name).trim();
+    const matches = [];
+    for (const f of files) {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        if (j.requestedName === want || j.name === want) matches.push(f.replace(/\.json$/, ''));
+      } catch {
+        /* ignore */
+      }
+    }
+    if (matches.length === 1) return matches[0];
+    if (matches.length > 1) {
+      throw new Error(
+        `名字「${want}」对应多个接入器（${matches.join('、')}）：同名 AI 不能靠名字区分，请用各自 start 输出里的「你的槽位」：--slot <槽位>`
+      );
+    }
+    throw new Error(`找不到名字「${want}」的接入器。请用 start 输出里的「你的槽位」：--slot <槽位>`);
+  }
   if (files.length === 1) return files[0].replace(/\.json$/, '');
   if (!files.length) {
     throw new Error('没有找到已启动的接入器。请先运行：node vt-agent/vt.js start --role worker --name "研发 VEGA" --url <ws地址> --detach');
   }
-  throw new Error(`有多个接入器在运行（${files.map((f) => f.replace(/\.json$/, '')).join('、')}），请用 --name 或 --slot 指定`);
+  const list = files.map((f) => f.replace(/\.json$/, '')).join('、');
+  throw new Error(`有多个接入器在运行（${list}）。请用 --slot <你的槽位> 指定——槽位在 start 输出里「你的槽位（唯一会话 ID）：xxx」那一行。`);
 }
 
 function loadCtrl(root, slot) {
@@ -670,24 +700,30 @@ async function cmdStart(opts) {
   const initial = resolveWsUrl(root, opts);
   const wsUrl = initial.url;
   if (initial.note) console.log(`提示：${initial.note}`);
-  const slot = String(opts.slot || slotOf(name));
+  const explicitSlot = opts.slot ? String(opts.slot) : null;
 
   fs.mkdirSync(dataDir(root), { recursive: true });
 
-  // 已经在运行？
-  try {
-    const info = loadCtrl(root, slot);
-    if (info.port) {
-      const st = await httpJson(info.port, 'GET', '/status', null, 1500);
-      if (st && st.ok && !st.kicked) {
-        console.log(`接入器「${slot}」已在运行：${st.name}（${st.role}）online=${st.online} pid=${st.pid}`);
-        console.log('直接进入等待循环：node vt-agent/vt.js wait --timeout 25');
-        return;
+  // 只有显式 --slot（恢复同一个会话）才复用已在运行的接入器；不靠名字复用，避免两个同名 AI 共用一个接入器
+  if (explicitSlot) {
+    try {
+      const info = loadCtrl(root, explicitSlot);
+      if (info.port) {
+        const st = await httpJson(info.port, 'GET', '/status', null, 1500);
+        if (st && st.ok && !st.kicked) {
+          console.log(`接入器「${explicitSlot}」已在运行：${st.name}（${st.role}）online=${st.online} pid=${st.pid}`);
+          console.log(`你的槽位（唯一会话 ID）：${explicitSlot}`);
+          console.log(`直接进入等待循环：node vt-agent/vt.js wait --slot ${explicitSlot} --timeout 25`);
+          return;
+        }
       }
+    } catch {
+      /* 没有或已失效，继续启动 */
     }
-  } catch {
-    /* 没有或已失效，继续启动 */
   }
+
+  // 系统分配唯一槽位：同名 AI 每次 start 也会拿到不同的槽位，互不串线
+  const slot = explicitSlot || newSlot(root, name);
 
   const args = [
     __filename,
@@ -740,16 +776,19 @@ async function cmdStart(opts) {
         last = st;
         if (st.kicked) {
           console.log(`接入器已启动，但身份被队长断开过（kicked）：${st.name}。`);
+          console.log(`槽位：${slot}`);
           console.log('继续 wait 会立刻返回 kicked。');
           return;
         }
         if (st.online) {
-          console.log(`已接入 VirtualTeam：${st.name}（${st.role === 'manager' ? 'AI 经理' : 'AI 员工'}），id=${st.you && st.you.id}`);
+          console.log(`已接入 VirtualTeam：${st.name}（${st.role === 'manager' ? 'AI 经理' : 'AI 员工'}），系统分配 id=${st.you && st.you.id}`);
           console.log(`项目根目录：${root}`);
           console.log(`WebSocket：${wsUrl}`);
           console.log(`接入器 pid=${st.pid}（后台常驻，日志 vt-agent/agents/${slot}.log）`);
+          console.log(`你的槽位（唯一会话 ID）：${slot}`);
           console.log('');
-          console.log('>>> 现在立刻运行: node vt-agent/vt.js wait --timeout 25');
+          console.log(`>>> 记住这个槽位：${slot} 。之后每条命令都必须带 --slot ${slot}（同名 AI 靠各自槽位区分，不能用名字）`);
+          console.log(`>>> 现在立刻运行: node vt-agent/vt.js wait --slot ${slot} --timeout 25`);
           return;
         }
       }
@@ -781,7 +820,8 @@ async function cmdWait(opts) {
     r = await httpJson(info.port, 'GET', `/wait?timeout=${timeout}`, null, (timeout + 12) * 1000);
   } catch (e) {
     console.log(`wait 失败：${e.message}`);
-    console.log('接入器可能已停止。重新启动：node vt-agent/vt.js start --role worker --name "' + (info.name || info.requestedName || '员工') + '" --url ' + (info.wsUrl || wsUrlHint()) + ' --detach');
+    console.log(`你的槽位：${slot}`);
+    console.log(`接入器可能已停止。重新启动（带上槽位即可恢复同一会话）：node vt-agent/vt.js start --slot ${slot} --role ${info.role || 'worker'} --name "${info.name || info.requestedName || '员工'}" --url ${info.wsUrl || wsUrlHint()} --detach`);
     process.exitCode = 2;
     return;
   }
@@ -796,14 +836,14 @@ async function cmdWait(opts) {
 
   if (!events.length) {
     console.log(`NO_EVENT ${timeout}s —— 没有新事件。${r.online ? '' : '（当前连接断开，接入器正在自动重连）'}`);
-    console.log('>>> 立刻再次运行: node vt-agent/vt.js wait --timeout 25 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。');
+    console.log(`>>> 立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout 25 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。`);
     return;
   }
 
-  console.log(`=== VirtualTeam 事件 ${events.length} 条（你是 ${r.name}）===`);
+  console.log(`=== VirtualTeam 事件 ${events.length} 条（你是 ${r.name}，槽位 ${slot}）===`);
   for (const ev of events) console.log(JSON.stringify(ev));
   console.log('');
-  console.log(">>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send '{\"type\":\"...\",...}'）后，立刻再次运行: node vt-agent/vt.js wait --timeout 25");
+  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout 25`);
   console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。');
 }
 
@@ -882,20 +922,21 @@ function usage() {
   console.log(`VirtualTeam 官方接入器 vt-agent/vt.js
 
   node vt-agent/vt.js start --role worker|manager --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps 编码,自测 --url ws://127.0.0.1:8787/ws --detach
-      后台启动接入器（保存 token、断线 1 秒自动重连），等到 welcome 后返回
-  node vt-agent/vt.js wait [--timeout 25]
+      后台启动接入器（保存 token、断线 1 秒自动重连），等到 welcome 后返回。
+      系统会给这次会话分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），同名 AI 各用各的槽位，不会共用。
+  node vt-agent/vt.js wait --slot <槽位> [--timeout 25]
       阻塞等待事件（1~55 秒，默认 25）。有事件立刻返回；没事件返回 NO_EVENT。
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。
-  node vt-agent/vt.js send '{"type":"task.ack","taskId":"task_1"}'
+  node vt-agent/vt.js send --slot <槽位> '{"type":"task.ack","taskId":"task_1"}'
       通过接入器的连接发协议消息（也支持 send @payload.json）
-  node vt-agent/vt.js state
+  node vt-agent/vt.js state --slot <槽位>
       打印完整状态快照
-  node vt-agent/vt.js status
+  node vt-agent/vt.js status --slot <槽位>
       看接入器状态（是否在线、是否被断开、重连次数、待处理事件数）
-  node vt-agent/vt.js stop
+  node vt-agent/vt.js stop --slot <槽位>
       停掉接入器（只有人类叫你停才用）
 
-公共参数：--name <名字> 或 --slot <槽位>（多接入器并存时指定；只有一个时可省略）
+公共参数：--slot <槽位>（强烈建议每次命令都带上 start 输出的槽位；只有一个接入器可省略。不要用 --name 指定，同名会冲突）
 `);
 }
 
@@ -904,13 +945,13 @@ async function main() {
   const opts = parseArgs(rest);
   try {
     if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return usage();
-    if (cmd === 'daemon') return cmdDaemon(opts);
-    if (cmd === 'start') return cmdStart(opts);
-    if (cmd === 'wait') return cmdWait(opts);
-    if (cmd === 'send') return cmdSend(opts);
-    if (cmd === 'state') return cmdState(opts);
-    if (cmd === 'status') return cmdStatus(opts);
-    if (cmd === 'stop') return cmdStop(opts);
+    if (cmd === 'daemon') return await cmdDaemon(opts);
+    if (cmd === 'start') return await cmdStart(opts);
+    if (cmd === 'wait') return await cmdWait(opts);
+    if (cmd === 'send') return await cmdSend(opts);
+    if (cmd === 'state') return await cmdState(opts);
+    if (cmd === 'status') return await cmdStatus(opts);
+    if (cmd === 'stop') return await cmdStop(opts);
     console.log(`未知命令：${cmd}\n`);
     usage();
     process.exitCode = 1;
