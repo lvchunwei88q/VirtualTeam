@@ -1062,15 +1062,15 @@ async function openJoin() {
    ${vtStart(c)}
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位> --timeout 50
+   node vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 50；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 50；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位>；state 用 node vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
 - 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
-- 等待可长阻塞：wait --timeout 50（最长 300 秒），或 wait --slot <槽位> --follow --count 10 --timeout 280 一次收多条、少起进程。
+- 等待默认最多阻塞 280 秒（最长 300）：有事件立刻返回；返回 NO_EVENT 就立刻再 wait——空闲少唤醒最省 Token。不要用 --follow/--count 攒批（已废弃，传入也会收到事件立刻返回）。
 - 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
 
 名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。`;
@@ -1101,15 +1101,15 @@ async function openJoin() {
    node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位> --timeout 50
+   node vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 50；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 50；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位>；state 用 node vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
 - 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
-- 等待可长阻塞：wait --timeout 50（最长 300 秒），或 wait --slot <槽位> --follow --count 10 --timeout 280 一次收多条、少起进程。
+- 等待默认最多阻塞 280 秒（最长 300）：有事件立刻返回；返回 NO_EVENT 就立刻再 wait——空闲少唤醒最省 Token。不要用 --follow/--count 攒批（已废弃，传入也会收到事件立刻返回）。
 - 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
 
 名字只是显示用，可以自己取（如 小王、小吕、小张）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名自动加 -2 后缀），接入器也各用各的槽位。`;

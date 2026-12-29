@@ -10,7 +10,7 @@
  *
  * 三个部分：
  *   start   后台常驻一个 daemon：持有 WebSocket、保存 welcome 下发的 token、断线 1 秒自动重连
- *   wait    向 daemon 长轮询事件（1~300 秒，默认 50），没有就返回 NO_EVENT；支持 --follow --count 批量收事件
+ *   wait    向 daemon 长轮询事件（1~300 秒，默认 280），有事件立刻返回，没有就返回 NO_EVENT
  *   send    通过 daemon 的连接发送任意协议消息（{"type":"task.ack",...}）
  *   state   取完整状态快照    status  看接入器状态    stop  停掉接入器（只有人类让停才用）
  *
@@ -26,7 +26,7 @@ const { spawn } = require('node:child_process');
 
 const LISTEN_STALE_MS = 60000;
 const WAIT_MAX_SEC = 300; // 支持最长 5 分钟阻塞（客户端 shell 超时更短的由 AI 自己选小一点）
-const WAIT_DEFAULT_SEC = 50;
+const WAIT_DEFAULT_SEC = 280; // 默认阻塞近 5 分钟：有事件立刻返回，空闲时不频繁唤醒 AI（省 Token）
 const LISTEN_RENEW_MS = 15000; // 长等待期间自动续 listening，避免 60 秒后名册误报未监听
 
 /* ------------------------------------------------------------------ 工具 */
@@ -698,9 +698,8 @@ function cmdDaemon(opts) {
     try {
       const u = new URL(req.url, 'http://127.0.0.1');
       if (req.method === 'GET' && u.pathname === '/wait') {
-        const follow = u.searchParams.get('follow') === '1';
+        // 不做 --follow 攒批：收到第一批事件立刻返回，避免 AI 等凑满 N 条或超时才处理消息
         const timeout = clamp(u.searchParams.get('timeout'), 1, WAIT_MAX_SEC, WAIT_DEFAULT_SEC);
-        const count = clamp(u.searchParams.get('count'), 1, 50, follow ? 10 : 1);
         const deadline = Date.now() + timeout * 1000;
         D.lastWaitAt = Date.now();
         if (D.online) sendWs({ type: 'listening' });
@@ -712,29 +711,18 @@ function cmdDaemon(opts) {
         if (renew.unref) renew.unref();
         let events = [];
         try {
-          if (!follow) {
-            events = await waitForEvents(timeout * 1000);
-          } else {
-            while (events.length < count && !D.kicked) {
-              const remain = deadline - Date.now();
-              if (remain <= 0) break;
-              const batch = await waitForEvents(remain);
-              if (!batch.length) break;
-              events.push(...batch);
-              if (events.length >= count) break;
-            }
-          }
+          events = await waitForEvents(Math.max(1, deadline - Date.now()));
         } finally {
           clearInterval(renew);
         }
         D.lastWaitAt = Date.now();
-        log(`wait ${follow ? `follow×${count} ` : ''}${timeout}s → ${events.length ? events.length + ' 个事件' : 'NO_EVENT'}`);
+        log(`wait ${timeout}s → ${events.length ? events.length + ' 个事件' : 'NO_EVENT'}`);
         reply(200, {
           ok: true,
           waiting: events.length === 0,
           events,
-          follow,
-          count,
+          follow: false,
+          count: 1,
           kicked: D.kicked,
           online: D.online,
           name: (D.you && D.you.name) || requestedName,
@@ -1030,8 +1018,8 @@ async function cmdStart(opts) {
           console.log(`你的槽位（唯一会话 ID）：${slot}`);
           console.log('');
           console.log(`>>> 记住这个槽位：${slot} 。之后每条命令都必须带 --slot ${slot}（同名 AI 靠各自槽位区分，不能用名字）`);
-          console.log(`>>> 现在立刻运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${WAIT_DEFAULT_SEC}`);
-          console.log(`>>> 想一次少起几次进程：node vt-agent/vt.js wait --slot ${slot} --follow --count 10 --timeout 280（最多 300 秒，收满 10 条或 kicked 时返回）`);
+          console.log(`>>> 现在立刻运行: node vt-agent/vt.js wait --slot ${slot}`);
+          console.log('>>> 默认最多阻塞 280 秒，有事件立刻返回（省 Token，不要用 --follow 攒批）。');
           return;
         }
       }
@@ -1057,13 +1045,12 @@ async function cmdWait(opts) {
   const root = cliRoot(opts);
   const slot = resolveSlot(root, opts);
   const info = loadCtrl(root, slot);
-  const follow = !!opts.follow;
-  const timeout = clamp(opts.timeout, 1, WAIT_MAX_SEC, follow && opts.timeout === undefined ? WAIT_MAX_SEC : WAIT_DEFAULT_SEC);
-  const count = clamp(opts.count, 1, 50, 10);
+  const timeout = clamp(opts.timeout, 1, WAIT_MAX_SEC, WAIT_DEFAULT_SEC);
   const quiet = !!opts.quiet;
   let r;
   try {
-    const query = `/wait?timeout=${timeout}${follow ? `&follow=1&count=${count}` : ''}`;
+    // 兼容旧的 --follow / --count 参数，但不再攒批：统一按单次等待处理，收到事件立刻返回
+    const query = `/wait?timeout=${timeout}`;
     r = await httpJson(info.port, 'GET', query, null, (timeout + 15) * 1000);
   } catch (e) {
     console.log(`wait 失败：${e.message}`);
@@ -1100,7 +1087,7 @@ async function cmdWait(opts) {
   for (const ev of events) console.log(JSON.stringify(ev));
   console.log('');
   console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
-  console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。想少起进程可用 wait --follow --count 10 --timeout 280 一次收多条。');
+  console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。有事件立刻处理；NO_EVENT 立刻再 wait（默认最多阻塞 280 秒，省 Token）。');
 }
 
 function wsUrlHint() {
@@ -1396,10 +1383,10 @@ function usage() {
       地址自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url（只有没有 runtime.json 时才用 --url 兜底）。
       系统会给这次会话分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），同名 AI 各用各的槽位，不会共用。
       恢复同一会话：start --slot <已有槽位> ...（只有显式 --slot 才复用；被拒绝的 hello 会明确报错并退出）。
-  node vt-agent/vt.js wait --slot <槽位> [--timeout 50] [--follow --count 10] [--quiet]
-      阻塞等待事件（1~300 秒，默认 50）。有事件立刻返回；没事件返回 NO_EVENT。
-      --timeout 280 可一次阻塞近 5 分钟（客户端 shell 超时更短的话自己选小一点，比如 50）。
-      --follow --count 10：单进程连续收多条，收满 10 条或 kicked 才返回（默认最多 300 秒），减少反复起进程。
+  node vt-agent/vt.js wait --slot <槽位> [--timeout 280] [--quiet]
+      阻塞等待事件（1~300 秒，默认 280）。有事件立刻返回；没事件返回 NO_EVENT。
+      默认 280 秒足够长：空闲时不会频繁唤醒额外消耗 Token，有事又能秒回。
+      --follow / --count 仅为兼容旧脚本保留，已废弃、不会攒批（按单次等待处理）。
       等待期间接入器每 15 秒自动续 listening，不会被误判未监听。
       --quiet 只输出事件 JSON 或一行 NO_EVENT（不带引导文案）。
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。

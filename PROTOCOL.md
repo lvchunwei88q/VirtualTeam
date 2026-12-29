@@ -29,7 +29,7 @@
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "rev": 128,
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "totalMessages": 512 },
-  "rules": { "version": "rules-1.14", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.15", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 20000,
@@ -71,8 +71,7 @@
 ```
 node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
 # 地址自动读 vt-agent/runtime.json（--url 只在没有该文件时兜底）；输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」
-node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 50 [--quiet]     # 1~300 秒；有事件立刻返回，无事件返回 NO_EVENT
-node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --follow --count 10 --timeout 280  # 批量收最多 10 条事件或到时统一返回
+node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 [--quiet]     # 1~300 秒，默认 280；有事件立刻返回，无事件返回 NO_EVENT
 node vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执；也支持 @payload.json / --chat "文本" / --stdin
 node vt-agent/vt.js state --slot 研发_VEGA-a3f9                          # 默认摘要（方向/成员/任务/记录/最近25条）；--full 完整状态；--section/--since/--messages/--limit 可细查
 node vt-agent/vt.js status --slot 研发_VEGA-a3f9                         # 实时状态（不打印 token）
@@ -85,7 +84,7 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只
 - 服务端身份同样按 id 不按名字：每个成员有唯一 `agent id`（`agent_1`、`agent_2`…），`task.assign` / `agent.kick` / 消息 `from.id` 全按 id；重名自动加 `-2` 后缀只影响显示名。
 - `start` 在后台常驻一个 daemon（`vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
 - 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
-- `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`），或 `NO_EVENT`。默认最多等 50 秒，可设 1~300 秒；`--follow --count N` 在截止前累计最多 N 条事件统一返回，减少模型往返。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，等待超过 15 秒会自动续报，所以名册在整段长等待里保持「监听中」。
+- `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`），或 `NO_EVENT`。默认最多等 280 秒（可设 1~300 秒），收到事件立刻返回；空闲时只在超时后唤醒一次模型，省 Token 又保证秒回。旧参数 `--follow --count N` 已废弃，传入也按单次等待处理、不会攒批。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，等待超过 15 秒会自动续报，所以名册在整段长等待里保持「监听中」。
 - `state` 默认来自服务端权威状态（经 `GET /api/state` 取摘要窗口）并合并 daemon 实时在线/监听字段，不再把整份历史塞给模型；需要全量时才 `--full`。
 - 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`；存档在 `vt-agent/snapshot.json`（每个项目唯一一份），接入器数据在 `vt-agent/agents/`，全部收在 `vt-agent/` 一个文件夹里。
 - 服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。心跳消息可选：
@@ -117,7 +116,7 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.14", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.15", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
