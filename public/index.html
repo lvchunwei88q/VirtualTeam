@@ -99,9 +99,13 @@
                 </div>
                 <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
               </div>
-              <textarea id="chatInput" rows="1" placeholder="向团队发言，或切到「下达方向」给经理一个新目标…"></textarea>
+              <div class="reply-bar" id="replyBar" hidden>
+                <span id="replyBarText"></span>
+                <button class="soft-btn" id="replyCancel" type="button">取消</button>
+              </div>
+              <textarea id="chatInput" rows="1" placeholder="向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…"></textarea>
               <div class="composer-foot">
-                <span class="composer-note" id="composerNote">以「队长」身份发言，所有成员可见</span>
+                <span class="composer-note" id="composerNote">未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方</span>
                 <div class="send-group">
                   <span class="voice-state" id="voiceState" hidden><i></i>正在听写</span>
                   <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">

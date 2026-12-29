@@ -10,8 +10,14 @@ const runtime = require('./runtime');
 
 const HEARTBEAT_MS = 20000;
 
-/** @type {Set<{ws: import('ws').WebSocket, role: string|null, name: string|null, id: string|null, agent: object|null, alive: boolean}>} */
 const clients = new Set();
+
+let broadcastRev = 0;
+let lastSnapshot = null; // 上一次广播的 publicState（仅用于算增量，不发给客户端）
+let lastBroadcastMsgSeq = 0;
+let broadcastTimer = null;
+let forceFullNext = false;
+let forceResetNext = false;
 
 function send(client, payload) {
   if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(payload));
@@ -24,8 +30,95 @@ function broadcast(payload) {
   }
 }
 
-function broadcastState() {
-  broadcast({ type: 'state', state: store.publicState() });
+function latestMsgSeq() {
+  const msgs = store.state.messages;
+  if (!msgs.length) return 0;
+  return store.msgSeqOf(msgs[msgs.length - 1].id);
+}
+
+function sendFullState(client, extra) {
+  client.rev = broadcastRev;
+  const payload = { type: 'state', rev: broadcastRev, state: store.publicState({ messageLimit: store.MESSAGE_WINDOW }), ...(extra || {}) };
+  send(client, payload);
+}
+
+/** 上一次广播的可比较序列化快照（防止状态对象被原地修改导致比较失效） */
+function snapshotForDiff(pub) {
+  return {
+    directiveJson: JSON.stringify(pub.directive),
+    agentsJson: JSON.stringify(pub.agents),
+    tasksJson: JSON.stringify(pub.tasks),
+    notesJson: JSON.stringify(pub.notes),
+    totalMessages: pub.totalMessages,
+  };
+}
+
+/** 合并 40ms 内的多次变更；只广播差异：新消息逐条增量，任务/记录/名册变化才带对应列表 */
+function flushBroadcast() {
+  broadcastTimer = null;
+  if (!clients.size) {
+    lastSnapshot = null;
+    return;
+  }
+  const pub = store.publicState({ messageLimit: store.MESSAGE_WINDOW });
+  const curMsgSeq = latestMsgSeq();
+  const diff = snapshotForDiff(pub);
+  if (forceFullNext || !lastSnapshot) {
+    const reset = forceResetNext;
+    forceFullNext = false;
+    forceResetNext = false;
+    broadcastRev += 1;
+    lastSnapshot = diff;
+    lastBroadcastMsgSeq = curMsgSeq;
+    const payload = { type: 'state', rev: broadcastRev, state: pub };
+    if (reset) payload.reset = true;
+    broadcast(payload);
+    for (const c of clients) c.rev = broadcastRev;
+    return;
+  }
+  const changes = {};
+  if (diff.directiveJson !== lastSnapshot.directiveJson) changes.directive = pub.directive;
+  if (diff.agentsJson !== lastSnapshot.agentsJson) changes.agents = pub.agents;
+  if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
+  if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
+  const newMessages = store.state.messages.filter((m) => store.msgSeqOf(m.id) > lastBroadcastMsgSeq);
+  if (newMessages.length) changes.messages = newMessages;
+  const totalChanged = diff.totalMessages !== lastSnapshot.totalMessages;
+  if (!Object.keys(changes).length && !totalChanged) {
+    lastSnapshot = diff;
+    return;
+  }
+  const prevRev = broadcastRev;
+  broadcastRev += 1;
+  lastSnapshot = diff;
+  lastBroadcastMsgSeq = curMsgSeq;
+  const basePayload = {
+    type: 'state.patch',
+    rev: broadcastRev,
+    baseRev: prevRev,
+    changes,
+    server: pub.server,
+    totalMessages: pub.totalMessages,
+  };
+  for (const client of clients) {
+    if (client.ws.readyState !== client.ws.OPEN) continue;
+    if (client.rev === prevRev) {
+      send(client, basePayload);
+      client.rev = broadcastRev;
+    } else {
+      // 该客户端没有上一版快照（刚好重连/漏版本）：发全量兜底
+      sendFullState(client);
+    }
+  }
+}
+
+function broadcastState(forceFull = false, reset = false) {
+  if (forceFull) {
+    forceFullNext = true;
+    if (reset) forceResetNext = true;
+  }
+  if (broadcastTimer) return;
+  broadcastTimer = setTimeout(flushBroadcast, 40);
 }
 
 function error(client, code, message, ref, extra) {
@@ -57,6 +150,7 @@ function onHello(client, msg) {
     client.role = 'human';
     client.id = 'human_' + crypto.randomBytes(3).toString('hex');
     client.name = String(msg.name || '队长').slice(0, 40).trim() || '队长';
+    client.rev = broadcastRev;
     send(client, welcomeFor(client));
     // 队长接入不写聊天流：连接态由网页顶栏指示，空台应保持干净
     broadcastState();
@@ -91,6 +185,7 @@ function onHello(client, msg) {
     client.id = agent.id;
     client.name = agent.name;
     client.role = agent.role;
+    client.rev = broadcastRev;
     send(client, welcomeFor(client));
     broadcastState();
   } catch (err) {
@@ -126,7 +221,8 @@ function welcomeFor(client) {
     about: CAPS.about(info.rt),
     workspace: info.workspace,
     endpoint: info.endpoint,
-    state: store.publicState(),
+    rev: broadcastRev,
+    state: store.publicState({ messageLimit: store.MESSAGE_WINDOW }),
     rules: { version: RULES.VERSION, text: RULES.text(info.rt) },
     tools: CAPS.TOOLS,
     // 服务端只做保活 ping，不对空闲/心跳做任何超时断开；只有队长能主动断开成员
@@ -159,9 +255,21 @@ function handleToolsList(client) {
 
 function handleChat(client, msg) {
   const text = store.cleanText(msg.text, 4000);
-  const m = store.pushMessage({ from: actor(client), kind: 'text', text, mentions: msg.mentions });
-  const n = Number(String(m.id).split('_')[1]) || 0;
-  return { id: m.id, seq: n, at: m.ts };
+  const m = store.pushMessage({
+    from: actor(client),
+    kind: 'text',
+    text,
+    mentions: msg.mentions,
+    to: msg.to,
+    replyTo: msg.replyTo,
+  });
+  const n = store.msgSeqOf(m.id);
+  const out = { id: m.id, seq: n, at: m.ts };
+  if (m.mentions && m.mentions.length) out.mentions = m.mentions;
+  if (m.mentionIds && m.mentionIds.length) out.mentionIds = m.mentionIds;
+  if (m.to && m.to.length) out.to = m.to;
+  if (m.replyTo) out.replyTo = m.replyTo;
+  return out;
 }
 
 function handleDirective(client, msg) {
@@ -253,13 +361,27 @@ function handleTaskReview(client, msg) {
     return error(client, 'bad_decision', 'decision 只能是 approve 或 reject', msg.type, { clientSeq: msg.clientSeq });
   }
   const approve = decision === 'approve';
+  const wasCancelled = (store.getTask(msg.taskId) || {}).status === 'cancelled';
   const task = store.reviewTask(msg.taskId, actor(client), approve, msg.note);
+  const text =
+    wasCancelled && task.status === 'done'
+      ? `归档已终止任务「${task.title}」${msg.note ? '：' + msg.note : ''}`
+      : approve
+        ? `验收通过「${task.title}」`
+        : `退回返工「${task.title}」${msg.note ? '：' + msg.note : ''}`;
+  store.pushMessage({ from: actor(client), kind: 'task', text, taskId: task.id });
+}
+
+function handleTaskReopen(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '重开任务')) return;
+  const task = store.reopenTask(msg.taskId, actor(client), msg.note);
   store.pushMessage({
     from: actor(client),
     kind: 'task',
-    text: approve ? `验收通过「${task.title}」` : `退回返工「${task.title}」${msg.note ? '：' + msg.note : ''}`,
+    text: `重开任务「${task.title}」${task.assigneeName ? `→ @${task.assigneeName}` : '（待重新指派）'}${msg.note ? '：' + msg.note : ''}`,
     taskId: task.id,
   });
+  return { id: task.id, status: task.status, assigneeName: task.assigneeName || null };
 }
 
 function handleTaskCancel(client, msg) {
@@ -353,6 +475,7 @@ function handleSnapshotLoad(client) {
   store.loadSnapshot(snapshot);
   const rebound = rebindAfterSnapshot();
   send(client, { type: 'snapshot.loaded', snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' }, rebound });
+  broadcastState(true, true);
 }
 
 function handleAgentKick(client, msg) {
@@ -388,6 +511,7 @@ const handlers = {
   'task.ack': handleTaskAck,
   'task.report': handleTaskReport,
   'task.review': handleTaskReview,
+  'task.reopen': handleTaskReopen,
   'task.cancel': handleTaskCancel,
   status: handleStatus,
   rename: handleRename,
@@ -409,7 +533,7 @@ function attach(server) {
   wss.on('error', () => {});
 
   wss.on('connection', (ws) => {
-    const client = { ws, role: null, name: null, id: null, agent: null, kicked: false };
+    const client = { ws, role: null, name: null, id: null, agent: null, kicked: false, rev: null };
     clients.add(client);
 
     // 规则：服务端不设任何超时，不因空闲/不回心跳/迟迟不 hello 而断开连接；只有队长发 agent.kick 才会被主动断开。
@@ -440,13 +564,18 @@ function attach(server) {
           if (!client.agent) return;
           const was = store.isListening(client.agent);
           store.markWait(client.agent);
-          if (!was) broadcastState();
+          // 长等待期间接入器会每 15 秒续一次 listening：首次立即广播，续期每 25 秒最多补一次时间戳，避免前端 60 秒后误变未监听
+          const nowTs = Date.now();
+          if (!was || nowTs - (client.agent._listenBroadcastAt || 0) > 25000) {
+            client.agent._listenBroadcastAt = nowTs;
+            broadcastState();
+          }
           if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
           return;
         }
         if (!client.role) return error(client, 'not_joined', '请先发送 hello');
         if (msg.type === 'state.get') {
-          send(client, { type: 'state', state: store.publicState() });
+          sendFullState(client);
           if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
           return;
         }
@@ -482,6 +611,11 @@ function attach(server) {
       } else if (client.role === 'human') {
         // 队长刷新页面就是一次断开重连，不写系统消息，避免刷屏；连接态由网页顶栏指示
         broadcastState();
+      }
+      if (!clients.size) {
+        clearTimeout(broadcastTimer);
+        broadcastTimer = null;
+        lastSnapshot = null;
       }
     });
 

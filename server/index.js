@@ -153,7 +153,7 @@ async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    const s = store.publicState();
+    const s = store.publicState({ messageLimit: 0 });
     return json(res, 200, {
       ok: true,
       version: readVersion(),
@@ -163,6 +163,7 @@ async function handleApi(req, res, url) {
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,
       notes: s.notes.length,
+      totalMessages: s.totalMessages,
       port: runtime.ctx.port,
       httpUrl: runtime.httpUrl(),
       wsUrl: runtime.wsUrl(),
@@ -171,7 +172,36 @@ async function handleApi(req, res, url) {
     });
   }
 
-  if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, store.publicState());
+  if (req.method === 'GET' && url.pathname === '/api/state') {
+    const opts = {};
+    const full = url.searchParams.get('full') === '1';
+    const msgLimit = url.searchParams.get('messages');
+    const since = url.searchParams.get('since');
+    if (!full) {
+      if (msgLimit !== null && Number.isFinite(Number(msgLimit))) opts.messageLimit = Math.max(0, parseInt(msgLimit, 10) || 0);
+      if (since !== null && Number.isFinite(Number(since))) opts.sinceSeq = Number(since);
+    }
+    return json(res, 200, store.publicState(opts));
+  }
+
+  // 聊天历史分页（服务端保留完整历史，前端/CLI 按需取更早消息；?before=msg_123&limit=100）
+  if (req.method === 'GET' && url.pathname === '/api/messages') {
+    const all = store.state.messages;
+    const before = url.searchParams.get('before');
+    const limit = Math.min(200, Math.max(1, parseInt(url.searchParams.get('limit') || '100', 10) || 100));
+    let end = all.length;
+    if (before) {
+      const idx = all.findIndex((m) => m.id === before);
+      if (idx >= 0) end = idx;
+    }
+    const start = Math.max(0, end - limit);
+    return json(res, 200, {
+      messages: all.slice(start, end),
+      totalMessages: all.length,
+      hasMore: start > 0,
+      nextBefore: start > 0 && all[start] ? all[start].id : null,
+    });
+  }
 
   if (req.method === 'GET' && url.pathname === '/api/rules')
     return json(res, 200, { version: RULES.VERSION, text: RULES.text(runtimeInfo()) });
@@ -200,7 +230,7 @@ async function handleApi(req, res, url) {
     if (!snapshot) return json(res, 404, { ok: false, error: 'no_snapshot' });
     store.loadSnapshot(snapshot);
     const rebound = ws.rebindAfterSnapshot();
-    ws.broadcastState();
+    ws.broadcastState(true, true);
     return json(res, 200, { ok: true, rebound, snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' } });
   }
 

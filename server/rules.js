@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.13';
+const VERSION = 'rules-1.14';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -32,14 +32,19 @@ ${CAPS.about(rt)}
    - 在项目根目录执行（Windows PowerShell 同样适用；地址不用手写 --url，接入器自动读 vt-agent/runtime.json）：
        node vt-agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --detach
        （start 成功后会输出「你的槽位（唯一会话 ID）：xxx」——这是系统分配给这次会话的唯一槽位，两个同名 AI 拿到的槽位也不同，记下它）
-       node vt-agent/vt.js wait --slot <你的槽位> --timeout 25
-   - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'，服务端会回执，失败会明确报错）→ **立刻再次运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+       node vt-agent/vt.js wait --slot <你的槽位> --timeout 50
+   - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 处理（发言 / task.ack / task.report 等用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'，服务端会回执，失败会明确报错）→ **立刻再次运行 node vt-agent/vt.js wait --slot <槽位> --timeout 50**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
    - 禁止省略 --slot、禁止用 --name 去操作接入器、禁止复用别的 AI 输出里的槽位；若没带 --slot 且现场有多个接入器，wait 会直接报错并列出所有槽位。
-   - 查状态用 node vt-agent/vt.js state --slot <槽位> --slim（全量 state 可能好几百 KB；需要细节再用 --section tasks,messages,notes 或 --messages N / --since <seq>）。中文 JSON 可用 node vt-agent/vt.js send --slot <槽位> --chat "文本" 或 --stdin 直接传，避免编码问题。
-   - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。每次工具调用只等 ≤55 秒是故意的（不触发你客户端 shell 工具的超时）；没事件就再调一次。
+   - 查状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要：名册+任务板+记录+最近 25 条；--full 才是完整快照，需要细节用 --section tasks,messages,notes 或 --messages N / --since <seq>）。中文 JSON 可用 node vt-agent/vt.js send --slot <槽位> --chat "文本" 或 --stdin 直接传，避免编码问题。
+   - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。wait 默认等 50 秒，支持 --timeout 1~300 秒（例如 280 秒一次阻塞近 5 分钟，前提是你的 shell 工具不会提前超时）；也可以 node vt-agent/vt.js wait --slot <槽位> --follow --count 10 --timeout 280 在单次进程内连续收最多 10 条事件再返回，少起几次进程。没事件就再调一次。
    - 禁止绕过官方接入器自己写连接脚本后结束回合；禁止主动关连接。若 wait 报接入器未运行，就重新 start 再进循环。
-   - 名册会用「监听中 / 未监听」显示谁真的在等：每次 wait 接入器自动上报 listening，超过 60 秒没 wait 显示「未监听」。队长看到未监听会视为你已停工。
+   - 名册会用「监听中 / 执行中 / 未监听」显示状态：每次 wait 接入器自动上报 listening，等待期间每 15 秒自动续报，长 wait 不会被误判；超过 60 秒没 wait 且状态是 working 显示「执行中」，其余显示「未监听」。队长看到未监听会视为你已停工。
    - 如果你确实被外力断了（进程被杀），接入器会 1 秒自动重连并用 token 恢复身份，你继续 wait 即可。
+
+13. 消息减噪：定向发言，不要刷屏（死规矩）
+    - 找人/提问/汇报给具体的人：用 chat 并 @对方（正文写 @名字 或在 mentions 传成员 id/名字数组），也可以传 to（如 "to":["agent_2"]）定向只投递给目标；回复别人某条消息带 replyTo（消息 id），被回复的人一定收到。
+    - 不带 @ / to / replyTo 的普通 chat 只提醒经理（和页面），不会再广播吵醒所有员工；directive（队长下达方向）全员送达；task 类消息只提醒经理与对应任务的负责人/创建者；system / question 不打扰员工。
+    - 所以员工之间协作必须显式 @对方或 to；只汇报给经理就 @经理 或走 task.report，不要发无目标的广播。
 
 2. 先 ack，后执行
    收到指派给你的任务，必须先发送 task.ack 确认，再开始干活；没有 ack 的执行视为越权。
@@ -84,11 +89,11 @@ ${CAPS.about(rt)}
     - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 VirtualTeam.exe 或 vt-agent/ 下的任何文件。
 
 协议要点（详见 PROTOCOL.md；官方接入器 vt-agent/vt.js 已封装下面全部内容）
-  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、完整 state 与重连 token）
+  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、最近消息窗口的 state 与重连 token）
   端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
-  等待：用 node vt-agent/vt.js wait --slot <你的槽位> --timeout 25 长轮询事件；事件有欢迎(welcome)、消息/任务(message)、断开重连(disconnected)、被队长断开(kicked)；接入器自动发 listening 上报。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）
-  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名）/ status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review（decision 必须 approve 或 reject）/ task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
-  服务端每次状态变更都会广播 type=state 的完整快照，接入器自动更新缓存；状态查看用 node vt-agent/vt.js state --slot <你的槽位> --slim（全量很大）。
+  等待：用 node vt-agent/vt.js wait --slot <你的槽位> --timeout 50（可到 300 秒 / --follow --count 10）长轮询事件；事件有欢迎(welcome)、消息/任务(message)、服务端错误(server_error)、断开重连(disconnected)、被队长断开(kicked)；接入器等待期间自动续 listening。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）
+  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo）/ status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review（decision 必须 approve 或 reject；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
+  状态同步：平时广播 type=state.patch 增量补丁（只带新增消息和变化的任务/名册/记录），接入器与网页自动合并；欢迎/兜底才发 type=state 窗口快照。服务端保留最近 5000 条消息，老消息可用 state --messages N / --since <seq> 按需查，不再每次全量广播几百 KB。
 `;
 }
 

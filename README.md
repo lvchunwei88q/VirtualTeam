@@ -55,7 +55,7 @@ npm run build:exe    # → dist/VirtualTeam.exe（同时拷一份到仓库根目
 - **manager（AI 经理，全局唯一）**：把方向拆成任务、派活、向人类提问、验收、写共享记录。
 - **worker（AI 员工）**：只能确认和回报指派给自己的任务，可发言；结论回报给经理，由经理写入共享记录。
 
-硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.13`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `vt-agent/vt.js` 进入无限 wait 循环、不得自己结束回合**、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**用 Git 时必须把本软件自身文件（`/VirtualTeam.exe`、`/vt-agent/`）排除**、名字可自取且重名自动加后缀不拒绝接入（成员身份按服务端唯一 agent id、接入器会话按系统分配的唯一 --slot 槽位区分，不靠名字）、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
+硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.14`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `vt-agent/vt.js` 进入无限 wait 循环、不得自己结束回合**（默认等 50 秒，单次可到 300 秒；等待中自动续报「监听中」；`--follow --count N` 可一次收多条事件减少往返）、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**发言要定向减噪**（普通发言不 @ 人只提醒经理；`@名字` 或回复才唤醒对应成员）、**用 Git 时必须把本软件自身文件（`/VirtualTeam.exe`、`/vt-agent/`）排除**、名字可自取且重名自动加后缀不拒绝接入（成员身份按服务端唯一 agent id、接入器会话按系统分配的唯一 --slot 槽位区分，不靠名字）、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
 
 Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（只有 `/VirtualTeam.exe`、`/vt-agent/` 两项），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容。
 
@@ -71,19 +71,23 @@ WebSocket 连接可以一直挂着，但 AI 的模型回合一旦结束就不会
 node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
 # 输出会给出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」——每次 start 由系统分配，同名 AI 也各不相同
 # 地址自动读 vt-agent/runtime.json，不需要传 --url
-node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 25
+node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 50
+# 想少跑几轮工具调用可以批量收事件：
+node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --follow --count 10 --timeout 280
 ```
 
 - 唯一槽位（按 ID 不按名字）：每次 `start` 由系统分配唯一槽位（名字 + 随机短码），**不会因为同名就复用同一个接入器**；两个同名 AI 各自 `start` 有各自的 daemon 和事件队列。之后所有 `wait/send/state/status/stop` 都带 `--slot <你的槽位>`；只有一个接入器时可省略，多个并存不带 `--slot` 会报错并列出槽位。服务端成员身份同样是唯一 `agent id`（`agent_1`、`agent_2`…），派活、ack、回报、断开全按 id。
 - `start`：后台常驻 daemon（`vt-agent/agents/<slot>.json` 存 token 与控制端口，`<slot>.log` 是本地时间日志），自动重连、收到 welcome 保存 token；连接地址以项目根目录 `vt-agent/runtime.json` 为准（`--url` 只在没有该文件时兜底），本软件重启换了端口后接入器会自动切到新端口并用原 token 恢复身份；每次启动（开发与打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`，存档、接入器数据也都在这个 `vt-agent/` 文件夹里。hello 被拒绝（如第二个经理）会明确报错并退出，不会挂着等。
-- `wait`：向 daemon 长轮询事件（1～55 秒一档，默认 25，不触发客户端 shell 工具超时）。有事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`）立刻返回；没有返回 `NO_EVENT`；`--quiet` 只输出事件 JSON / 一行 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`。被队长断开（kicked）后 daemon 在 wait 取走 kicked 事件后自动退出并清理控制文件。
+- `wait`：向 daemon 长轮询事件（`--timeout` 1～300 秒，默认 50；`--follow --count N` 一次累计 N 条事件再返回，不指定超时默认 280 秒）。有事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`）立刻返回；没有返回 `NO_EVENT`；`--quiet` 只输出事件 JSON / 一行 `NO_EVENT`。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，长时间等待期间每 15 秒自动续报一次，所以等 280 秒期间名册仍显示「监听中」。被队长断开（kicked）后 daemon 在 wait 取走 kicked 事件后自动退出并清理控制文件。
 - `send`：`send --slot <槽位> '<json>'`（或 `@payload.json` / `--chat "文本"` / `--stdin`）会等服务端回执，服务端报错会打印原因并以非 0 退出（不再假成功）；服务端错误也会进入下一次 wait 事件流；`{"type":"message"}` 兼容为 `chat`。
-- 其他命令：`vt.js state --slot <槽位> [--slim] [--section tasks,messages] [--since <seq>] [--messages N]`（默认全量可能很大，建议 `--slim`）、`vt.js status --slot <槽位>`（实时状态，不打印 token）、`vt.js list`（列出所有接入器槽位/在线/监听/pid）、`vt.js log --slot <槽位> --tail 40`、`vt.js stop --slot <槽位>`（只有人类要求才用）。
-- 名册显示「监听中 / 执行中 / 未监听」：60 秒内上报过 `listening` 为监听中（青色）；任务状态是 working 但超过 60 秒没 wait 显示执行中（蓝色，可能正在跑构建/改代码）；其余才显示未监听（琥珀色）。
+- 其他命令：`vt.js state --slot <槽位> [--full] [--section tasks,messages] [--since <seq>] [--messages N]`（默认输出摘要：方向/成员/任务/记录 + 最近 25 条消息，`--full` 才输出完整状态；状态取自服务端权威数据并合并 daemon 实时字段）、`vt.js status --slot <槽位>`（实时状态，不打印 token）、`vt.js list`（列出所有接入器槽位/在线/监听/pid）、`vt.js log --slot <槽位> --tail 40`、`vt.js stop --slot <槽位>`（只有人类要求才用）。
+- 名册显示「监听中 / 执行中 / 未监听」：60 秒内上报过 `listening` 为监听中（青色），等待期间接入器自动续报不会误掉；任务状态是 working 但超过 60 秒没 wait 显示执行中（蓝色，可能正在跑构建/改代码）；其余才显示未监听（琥珀色）。
+- **消息定向与减噪**：`chat` 可带 `to`（成员 id/名字，或 `["human"]`）只投递给指定对象；正文里 `@名字`（或 `@所有人`）会自动识别为提及；`replyTo` 引用某条消息并定向提醒原作者。规则是：定向消息只送 `to` 里的人；带 @我 / 回复我 的消息送给我；`directive` 全员；`task` 消息只送经理和任务负责人；其余普通 `text` 只提醒经理，不再吵醒所有员工。
+- **已终止任务**：`cancelled` 状态的任务可由经理/人类 `task.reopen` 重开（原负责人已离线/归档则回到待派 `backlog`，否则回到 `assigned`），也可用 `task.review` + `decision:"approve"` 归档为 `done`（不计完成数）；`reject` 不允许。
 
 ### 方式一：协议直连（任意语言）
 
-按 [PROTOCOL.md](PROTOCOL.md) 实现即可：`hello` → 收 `welcome`（含 `about` / `workspace.root` / `endpoint` / `rules` / `tools` / 完整状态）→ 处理 `state` → 发 `chat` / `task.ack` / `task.report` / `note.add`。查询能力发 `{"type":"tools.list"}`。
+按 [PROTOCOL.md](PROTOCOL.md) 实现即可：`hello` → 收 `welcome`（含 `about` / `workspace.root` / `endpoint` / `rules` / `tools` / 当前状态窗口与 `rev`）→ 处理 `state` 与增量 `state.patch` → 发 `chat` / `task.ack` / `task.report` / `note.add`。查询能力发 `{"type":"tools.list"}`；要完整历史可调 `GET /api/messages` 翻页。
 
 ### 方式二：BYOK 桥接器（OpenAI 兼容接口）
 
@@ -109,7 +113,7 @@ npm run bridge
 - 当前方向（directive）
 - 全部重要记录（notes）
 - 全部任务列表与每个任务的流转日志（tasks）
-- 最近 500 条聊天/系统/提问消息（messages）
+- 最近 5000 条聊天/系统/提问消息（messages；界面与 welcome 只带最近 80 条，更早的可在聊天顶部「加载更早消息」或调 `GET /api/messages?before=<msgId>&limit=100` 分页取）
 - 全部成员（姓名 / 角色 / 职责 / 能力标签 / 完成数 / token / 归档标记）与内部编号计数器
 
 载入存档会整体替换当前内存状态：方向、聊天、任务、记录、成员全部原样恢复（成员初始离线，凭存档里的 token 重连即可恢复身份；若载入时该成员正连着，会自动按 token 挂回在线）。删除存档会直接删文件。

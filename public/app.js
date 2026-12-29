@@ -23,6 +23,9 @@ const el = {
   chatVoice: $('#chatVoice'),
   voiceState: $('#voiceState'),
   composerNote: $('#composerNote'),
+  replyBar: $('#replyBar'),
+  replyBarText: $('#replyBarText'),
+  replyCancel: $('#replyCancel'),
   modes: $('#modes'),
   decision: $('#decision'),
   rosterList: $('#rosterList'),
@@ -87,6 +90,9 @@ const app = {
   msgNodes: new Map(),
   renderedQuestionAnswer: new Map(),
   chatLastTs: null,
+  stateRev: null,
+  replyTo: null,
+  loadingHistory: false,
   pendingQuestion: null,
   noteFilter: { q: '', tag: null },
   rulesCache: null,
@@ -235,12 +241,18 @@ function handleServerMessage(msg) {
       app.me = msg.you;
       app.rulesCache = msg.rules;
       app.data = msg.state;
+      app.stateRev = msg.rev !== undefined ? msg.rev : null;
       resetChatView();
       renderAll();
       break;
     case 'state':
+      if (msg.reset) resetChatView();
       app.data = msg.state;
+      app.stateRev = msg.rev !== undefined ? msg.rev : null;
       renderAll();
+      break;
+    case 'state.patch':
+      applyStatePatch(msg);
       break;
     case 'error':
       toast(msg.message || '操作被拒绝', 'err');
@@ -277,6 +289,40 @@ function setView(view) {
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
 }
 
+/* --------------------------------------------------------- 增量状态合并 */
+
+function applyStatePatch(msg) {
+  if (!app.data) {
+    send({ type: 'state.get' });
+    return;
+  }
+  if (app.stateRev !== null && msg.baseRev !== app.stateRev) {
+    // 版本对不上（例如刚重连漏包）：拉一次全量兜底
+    app.stateRev = null;
+    send({ type: 'state.get' });
+    return;
+  }
+  app.stateRev = msg.rev;
+  const c = msg.changes || {};
+  if (Object.prototype.hasOwnProperty.call(c, 'directive')) app.data.directive = c.directive;
+  if (c.agents) app.data.agents = c.agents;
+  if (c.tasks) app.data.tasks = c.tasks;
+  if (c.notes) app.data.notes = c.notes;
+  if (msg.server) app.data.server = msg.server;
+  if (msg.totalMessages !== undefined) app.data.totalMessages = msg.totalMessages;
+  if (Array.isArray(c.messages) && c.messages.length) {
+    if (!Array.isArray(app.data.messages)) app.data.messages = [];
+    const have = new Set(app.data.messages.map((m) => m.id));
+    for (const m of c.messages) {
+      if (m && !have.has(m.id)) {
+        app.data.messages.push(m);
+        have.add(m.id);
+      }
+    }
+  }
+  renderAll();
+}
+
 /* --------------------------------------------------------- 全局渲染 */
 
 function renderAll() {
@@ -294,10 +340,11 @@ function renderAll() {
 function renderBadges(data) {
   const online = data.agents.filter((a) => a.online).length;
   const open = data.tasks.filter((t) => !['done', 'cancelled'].includes(t.status)).length;
-  const sig = `${data.messages.length}|${online}|${open}|${data.notes.length}`;
+  const total = data.totalMessages ?? data.messages.length;
+  const sig = `${total}|${online}|${open}|${data.notes.length}`;
   if (sig === app.sig.badges) return;
   app.sig.badges = sig;
-  $('#badge-chat').textContent = String(data.messages.length);
+  $('#badge-chat').textContent = String(total);
   $('#badge-roster').textContent = String(online);
   $('#badge-tasks').textContent = String(open);
   $('#badge-memory').textContent = String(data.notes.length);
@@ -352,7 +399,21 @@ function messageNode(msg) {
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  bubble.textContent = msg.text;
+  if (msg.replyToPreview) {
+    const quote = document.createElement('div');
+    quote.className = 'reply-quote';
+    quote.textContent = `↪ 回复 ${msg.replyToFrom?.name || '成员'}：${msg.replyToPreview}`;
+    bubble.appendChild(quote);
+  }
+  bubble.appendChild(document.createTextNode(msg.text || ''));
+
+  const replyBtn = document.createElement('button');
+  replyBtn.className = 'msg-reply';
+  replyBtn.type = 'button';
+  replyBtn.textContent = '回复';
+  replyBtn.title = '回复这条消息';
+  replyBtn.addEventListener('click', () => setReplyTarget(msg));
+  meta.appendChild(replyBtn);
 
   if (msg.kind === 'question') {
     if (msg.options?.length) {
@@ -396,6 +457,75 @@ function messageNode(msg) {
   return wrap;
 }
 
+function updateLoadMore(data) {
+  const total = data.totalMessages ?? data.messages.length;
+  let btn = $('#loadOlder');
+  if (data.messages.length < total) {
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.id = 'loadOlder';
+      btn.type = 'button';
+      btn.className = 'load-more';
+      btn.addEventListener('click', loadOlderMessages);
+      el.chatScroll.prepend(btn);
+    }
+    btn.disabled = !!app.loadingHistory;
+    btn.textContent = app.loadingHistory
+      ? '加载中…'
+      : `加载更早消息（已显示 ${data.messages.length} / 共 ${total} 条）`;
+  } else if (btn) {
+    btn.remove();
+  }
+}
+
+async function loadOlderMessages() {
+  if (app.loadingHistory || !app.data || !app.data.messages.length) return;
+  const first = app.data.messages[0];
+  app.loadingHistory = true;
+  updateLoadMore(app.data);
+  try {
+    const res = await fetch(`/api/messages?before=${encodeURIComponent(first.id)}&limit=100`);
+    const data = await res.json();
+    if (data.totalMessages !== undefined && app.data) app.data.totalMessages = data.totalMessages;
+    const have = new Set(app.data.messages.map((m) => m.id));
+    const older = (data.messages || []).filter((m) => m && !have.has(m.id));
+    if (!older.length) {
+      if (app.data) app.data.totalMessages = app.data.messages.length;
+      toast('没有更早的消息了', 'warn');
+      return;
+    }
+    const prevHeight = el.chatScroll.scrollHeight;
+    const prevTop = el.chatScroll.scrollTop;
+    app.data.messages = [...older, ...app.data.messages];
+    resetChatView();
+    renderChat(app.data);
+    el.chatScroll.scrollTop = el.chatScroll.scrollHeight - prevHeight + prevTop;
+  } catch {
+    toast('加载更早消息失败，请稍后再试', 'err');
+  } finally {
+    app.loadingHistory = false;
+    if (app.data) updateLoadMore(app.data);
+  }
+}
+
+function setReplyTarget(msg) {
+  app.replyTo = msg || null;
+  if (!el.replyBar) return;
+  el.replyBar.hidden = !app.replyTo;
+  el.replyBarText.textContent = app.replyTo
+    ? `回复 ${app.replyTo.from?.name || ''}：${String(app.replyTo.text || '').slice(0, 70)}`
+    : '';
+  if (app.replyTo) {
+    setView('chat');
+    el.chatInput.focus();
+  }
+}
+
+function clearReply() {
+  app.replyTo = null;
+  if (el.replyBar) el.replyBar.hidden = true;
+}
+
 function renderChat(data) {
   const scroll = el.chatScroll;
   const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -433,6 +563,7 @@ function renderChat(data) {
     added += 1;
   }
 
+  updateLoadMore(data);
   if (data.messages.length) el.chatEmpty.style.display = 'none';
   else el.chatEmpty.style.display = '';
 
@@ -624,6 +755,12 @@ function renderTasks(data) {
       if (act === 'approve') send({ type: 'task.review', taskId: task.id, decision: 'approve' });
       if (act === 'reject') openRejectModal(task.id);
       if (act === 'cancel') send({ type: 'task.cancel', taskId: task.id });
+      if (act === 'reopen') send({ type: 'task.reopen', taskId: task.id });
+      if (act === 'archive') {
+        if (confirm(`把已终止的任务 #${task.id.replace('task_', 'T')} 归档为已完成？`)) {
+          send({ type: 'task.review', taskId: task.id, decision: 'approve', note: '归档' });
+        }
+      }
       if (act === 'detail') openTaskDetail(task.id);
     });
   });
@@ -634,7 +771,10 @@ function taskRow(task) {
   if (task.status === 'review') {
     acts.push(`<button class="soft-btn" data-tact="approve" data-task="${task.id}" data-tone="accent">通过</button>`);
     acts.push(`<button class="soft-btn" data-tact="reject" data-task="${task.id}" data-tone="danger">退回</button>`);
-  } else if (!['done', 'cancelled'].includes(task.status)) {
+  } else if (task.status === 'cancelled') {
+    acts.push(`<button class="soft-btn" data-tact="reopen" data-task="${task.id}" data-tone="accent">重开</button>`);
+    acts.push(`<button class="soft-btn" data-tact="archive" data-task="${task.id}">归档</button>`);
+  } else if (task.status !== 'done') {
     acts.push(`<button class="soft-btn" data-tact="assign" data-task="${task.id}">改派</button>`);
     acts.push(`<button class="soft-btn" data-tact="cancel" data-task="${task.id}" data-tone="danger">终止</button>`);
   }
@@ -922,14 +1062,16 @@ async function openJoin() {
    ${vtStart(c)}
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位> --timeout 25
+   node vt-agent/vt.js wait --slot <槽位> --timeout 50
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 25；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 50；state 用 node vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 50；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位> --slim（加 --slim 精简，否则全量可能很大；--section tasks,messages / --messages 20 / --since <seq> 分片）；
-- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」）。
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
+- 等待可长阻塞：wait --timeout 50（最长 300 秒），或 wait --slot <槽位> --follow --count 10 --timeout 280 一次收多条、少起进程。
+- 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
 
 名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。`;
 
@@ -959,14 +1101,16 @@ async function openJoin() {
    node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位> --timeout 25
+   node vt-agent/vt.js wait --slot <槽位> --timeout 50
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 25；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 50；state 用 node vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 50；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位> --slim（加 --slim 精简，否则全量可能很大；--section tasks,messages / --messages 20 / --since <seq> 分片）；
-- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」）。
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
+- 等待可长阻塞：wait --timeout 50（最长 300 秒），或 wait --slot <槽位> --follow --count 10 --timeout 280 一次收多条、少起进程。
+- 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
 
 名字只是显示用，可以自己取（如 小王、小吕、小张）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名自动加 -2 后缀），接入器也各用各的槽位。`;
 
@@ -1190,11 +1334,14 @@ function submitComposer() {
     send({ type: 'directive', text });
     toast('方向已下达', 'ok');
   } else {
-    send({ type: 'chat', text });
+    const payload = { type: 'chat', text };
+    if (app.replyTo) payload.replyTo = app.replyTo.id;
+    send(payload);
   }
 
   el.chatInput.value = '';
-  el.chatInput.placeholder = '向团队发言，或切到「下达方向」给经理一个新目标…';
+  el.chatInput.placeholder = '向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…';
+  clearReply();
   autoGrow();
 }
 
@@ -1206,14 +1353,19 @@ function bindUi() {
       app.mode = btn.dataset.mode;
       $$('.modes button', el.modes).forEach((b) => b.classList.toggle('is-on', b === btn));
       el.composerNote.textContent =
-        app.mode === 'directive' ? '这条会作为「当前方向」置顶，并广播给经理' : '以「队长」身份发言，所有成员可见';
+        app.mode === 'directive'
+          ? '这条会作为「当前方向」置顶，并广播给所有人'
+          : '未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方';
       el.chatInput.placeholder =
-        app.mode === 'directive' ? '给经理一个大方向：目标、边界、验收标准…' : '向团队发言…';
+        app.mode === 'directive'
+          ? '给经理一个大方向：目标、边界、验收标准…'
+          : '向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…';
     })
   );
 
   el.chatSend.addEventListener('click', submitComposer);
   el.chatVoice.addEventListener('click', toggleVoice);
+  if (el.replyCancel) el.replyCancel.addEventListener('click', clearReply);
   $('#btnJoinHint').addEventListener('click', openJoin);
   el.chatInput.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -1221,6 +1373,7 @@ function bindUi() {
       submitComposer();
     }
     if (ev.key === 'Escape' && voiceLive) stopVoice();
+    if (ev.key === 'Escape' && app.replyTo) clearReply();
   });
   el.chatInput.addEventListener('input', autoGrow);
 

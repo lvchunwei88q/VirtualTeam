@@ -488,6 +488,64 @@ code {
 .chat-empty span { display: block; max-width: 420px; margin: 0 auto; font-size: 12px; line-height: 1.7; }
 
 /* 聊天时间分隔（微信风格） */
+.load-more {
+  align-self: center;
+  flex: 0 0 auto;
+  margin: 4px 0 2px;
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+}
+.load-more:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.16); }
+.load-more:disabled { opacity: 0.5; cursor: default; }
+
+.msg-reply {
+  border: 0;
+  background: transparent;
+  color: var(--text-faint);
+  font-size: 10px;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.msg:hover .msg-reply { opacity: 1; }
+.msg-reply:hover { color: var(--accent); }
+
+.reply-quote {
+  margin: 0 0 5px;
+  padding: 3px 7px;
+  border-left: 2px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.035);
+  border-radius: 3px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.reply-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  padding: 5px 8px 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(47, 227, 194, 0.16);
+  background: rgba(47, 227, 194, 0.05);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.reply-bar[hidden] { display: none; }
+.reply-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reply-bar button { padding: 2px 8px; font-size: 10.5px; }
+
 .time-sep {
   align-self: center;
   flex: 0 0 auto;

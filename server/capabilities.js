@@ -31,9 +31,15 @@ const TOOLS = [
   {
     name: 'chat',
     perm: ['worker', 'manager'],
-    summary: '在指挥聊天发言，全员可见；用 @名字 向指定同事或经理提问（type 写成 message 也会当 chat 处理）',
-    fields: { text: '发言内容，≤4000 字', mentions: '可选，被 @ 的成员名字数组' },
-    example: { type: 'chat', text: '@研发 VEGA 这个接口的字段名是什么？' },
+    summary:
+      '在指挥聊天发言（type 写成 message 也会当 chat 处理）。定向减噪：带 to 或正文 @名字 只投递给目标；replyTo 让被回复的人一定收到；都不带的普通聊天只提醒经理，不再吵醒所有员工',
+    fields: {
+      text: '发言内容，≤4000 字',
+      to: '可选，定向成员数组（agent id 或完整名字，如 ["agent_2"]）；只投递给指定成员',
+      mentions: '可选，@ 的成员 id/名字数组；正文里写 @名字 也会自动识别',
+      replyTo: '可选，被回复消息的 id（如 msg_12），被回复人会收到通知',
+    },
+    example: { type: 'chat', text: '@研发 VEGA 这个接口的字段名是什么？', to: ['agent_2'], replyTo: 'msg_12' },
   },
   {
     name: 'tools.list',
@@ -45,7 +51,7 @@ const TOOLS = [
   {
     name: 'state.get',
     perm: ['worker', 'manager', 'human'],
-    summary: '主动拉取一次完整状态快照（等同于最近一次 state 广播）',
+    summary: '主动拉取一次最新状态快照（含最近消息窗口；状态变更平时走 state.patch 增量广播）',
     fields: {},
     example: { type: 'state.get' },
   },
@@ -60,7 +66,7 @@ const TOOLS = [
     name: 'listening',
     perm: ['worker', 'manager'],
     summary:
-      '上报“我正在 wait 等待”（官方接入器 vt-agent/vt.js 每次 wait 自动发送，不用手发）。服务端记 lastWaitAt，名册显示「监听中」；超过 60 秒没上报时，如果状态是 working 会显示「执行中」，否则才显示「未监听」',
+      '上报“我正在 wait 等待”（官方接入器 vt-agent/vt.js 每次 wait 自动发送，长等待期间每 15 秒自动续报，不用手发）。服务端记 lastWaitAt，名册显示「监听中」；超过 60 秒没上报时，如果状态是 working 会显示「执行中」，否则才显示「未监听」',
     fields: {},
     example: { type: 'listening' },
   },
@@ -103,9 +109,17 @@ const TOOLS = [
   {
     name: 'task.review',
     perm: ['manager', 'human'],
-    summary: '验收处于 review 状态的任务：通过或退回返工（必须显式传 decision: approve 或 reject）',
-    fields: { taskId: '任务 id', decision: 'approve | reject', note: '可选，退回原因' },
+    summary:
+      '验收处于 review 状态的任务：通过或退回返工（必须显式传 decision）。对 cancelled 任务传 approve 可直接归档为 done（不必再让原负责人补 report），不能 reject',
+    fields: { taskId: '任务 id', decision: 'approve | reject', note: '可选，退回原因或归档备注' },
     example: { type: 'task.review', taskId: 'task_3', decision: 'approve' },
+  },
+  {
+    name: 'task.reopen',
+    perm: ['manager', 'human'],
+    summary: '重开已终止（cancelled）的任务：原负责人仍在岗则回到 assigned 等重新 ack，否则回到 backlog 待派',
+    fields: { taskId: '任务 id', note: '可选，重开原因' },
+    example: { type: 'task.reopen', taskId: 'task_3', note: '还需要继续做' },
   },
   {
     name: 'task.cancel',

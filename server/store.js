@@ -8,7 +8,15 @@ const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
 /** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
 const LISTEN_STALE_MS = 60000;
-const MAX_MESSAGES = 500;
+// 长期项目保留足够历史（存档也完整保留），WebSocket 增量只推新消息，不再全量广播
+const MAX_MESSAGES = 5000;
+// 欢迎/重连/兜底全量快照默认只带最近窗口，老消息通过 /api/messages 分页取
+const MESSAGE_WINDOW = 80;
+
+function msgSeqOf(id) {
+  const n = Number(String(id || '').split('_')[1]);
+  return Number.isFinite(n) ? n : 0;
+}
 
 /** 全内存状态：进程退出即清零，重启是全新会话 */
 const state = {
@@ -48,7 +56,73 @@ function cleanText(value, max = 4000) {
 
 /* ------------------------------------------------------------------ 消息 */
 
-function pushMessage({ from, kind = 'text', text, options, answer, taskId, mentions }) {
+function resolveAgentByRef(ref) {
+  const s = String(ref ?? '').trim();
+  if (!s) return null;
+  return state.agents.find((a) => a.id === s) || state.agents.find((a) => a.name === s) || null;
+}
+
+/** 定向投递目标：成员 agent id / 精确名字 / human（队长）；返回 agent id 列表 */
+function resolveTargets(to) {
+  const arr = Array.isArray(to) ? to : to !== undefined && to !== null && to !== '' ? [to] : [];
+  const out = [];
+  for (const raw of arr.slice(0, 12)) {
+    const s = String(raw ?? '').trim();
+    if (!s) continue;
+    if (['human', '队长', '人类'].includes(s)) {
+      out.push('human');
+      continue;
+    }
+    const a = resolveAgentByRef(s);
+    if (!a) fail('no_agent', `to 找不到成员：${s}（请用成员 agent id 或完整名字）`);
+    if (!out.includes(a.id)) out.push(a.id);
+  }
+  return out;
+}
+
+/** 结构化 @：显式 mentions + 正文里的 @名字 都解析成 mentionIds，投递判断不靠文本模糊匹配 */
+function resolveMentions(mentions, text) {
+  const names = new Map();
+  const ids = [];
+  const addAgent = (a) => {
+    if (!names.has(a.id)) names.set(a.id, a.name);
+    if (!ids.includes(a.id)) ids.push(a.id);
+  };
+  const addAll = () => {
+    if (!ids.includes('*')) ids.push('*');
+  };
+  const list = Array.isArray(mentions) ? mentions : mentions !== undefined && mentions !== null && mentions !== '' ? [mentions] : [];
+  for (const raw of list.slice(0, 12)) {
+    const s = String(raw ?? '').trim();
+    if (!s) continue;
+    if (['all', '所有人', '全体'].includes(s)) {
+      addAll();
+      continue;
+    }
+    const a = resolveAgentByRef(s);
+    if (a) addAgent(a);
+    else if (!names.has('raw:' + s)) names.set('raw:' + s, s);
+  }
+  const body = String(text || '');
+  if (body.includes('@')) {
+    if (/@(所有人|全体|all)(?=$|[\s，,。.!！?？])/i.test(body)) addAll();
+    const sorted = state.agents.filter((a) => !a.archived && a.name).sort((a, b) => b.name.length - a.name.length);
+    for (const a of sorted) {
+      if (body.includes('@' + a.name)) addAgent(a);
+    }
+  }
+  return { names: [...names.values()], ids };
+}
+
+function pushMessage({ from, kind = 'text', text, options, answer, taskId, mentions, to, replyTo }) {
+  const resolved = resolveMentions(mentions, kind === 'text' ? text : '');
+  const targets = resolveTargets(to);
+  let replyParent = null;
+  if (replyTo !== undefined && replyTo !== null && replyTo !== '') {
+    const rid = String(replyTo).trim();
+    replyParent = state.messages.find((m) => m.id === rid) || null;
+    if (!replyParent) fail('no_message', `replyTo 找不到对应消息：${rid}`);
+  }
   const msg = {
     id: nextId('msg'),
     ts: now(),
@@ -58,8 +132,15 @@ function pushMessage({ from, kind = 'text', text, options, answer, taskId, menti
     options: Array.isArray(options) && options.length ? options.slice(0, 6).map((o) => String(o).slice(0, 40)) : null,
     answer: answer ?? null,
     taskId: taskId ?? null,
-    mentions: Array.isArray(mentions) ? mentions.slice(0, 6).map(String) : [],
+    mentions: resolved.names,
   };
+  if (resolved.ids.length) msg.mentionIds = resolved.ids;
+  if (targets.length) msg.to = targets;
+  if (replyParent) {
+    msg.replyTo = replyParent.id;
+    msg.replyToFrom = { id: replyParent.from.id, name: replyParent.from.name, role: replyParent.from.role };
+    msg.replyToPreview = String(replyParent.text || '').slice(0, 80);
+  }
   state.messages.push(msg);
   if (state.messages.length > MAX_MESSAGES) state.messages.splice(0, state.messages.length - MAX_MESSAGES);
   return msg;
@@ -146,6 +227,7 @@ function renameAgent(agent, name) {
     }
     for (const m of state.messages) {
       if (m.from && m.from.id === agent.id) m.from.name = finalName;
+      if (m.replyToFrom && m.replyToFrom.id === agent.id) m.replyToFrom.name = finalName;
     }
   }
   return { name: finalName, requested, changed: finalName !== from, from };
@@ -316,7 +398,14 @@ function reportTask(taskId, agent, { status, note }) {
 function reviewTask(taskId, by, approve, note) {
   const task = getTask(taskId);
   if (!task) fail('no_task', '找不到该任务');
-  if (task.status !== 'review') fail('bad_transition', '只有待验收的任务可以验收');
+  if (task.status === 'cancelled') {
+    // 已终止任务允许经理/队长直接验收归档为 done，不必再让原负责人补 report
+    if (!approve) fail('bad_transition', '已终止的任务只能 approve 归档为 done，不能退回返工');
+    task.status = 'done';
+    taskLog(task, by, note ? `归档已终止任务：${note}` : '归档已终止任务');
+    return task;
+  }
+  if (task.status !== 'review') fail('bad_transition', '只有待验收的任务可以验收（已终止任务可 approve 归档）');
   const agent = state.agents.find((a) => a.id === task.assigneeId);
   if (approve) {
     task.status = 'done';
@@ -330,6 +419,26 @@ function reviewTask(taskId, by, approve, note) {
     }
     taskLog(task, by, note ? `退回返工：${note}` : '退回返工');
   }
+  return task;
+}
+
+/** 重开已终止的任务：有原负责人就回到 assigned（等它重新 ack），否则回到 backlog 待派 */
+function reopenTask(taskId, by, note) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (task.status !== 'cancelled') fail('bad_transition', '只有已终止（cancelled）的任务可以重开');
+  const agent = state.agents.find((a) => a.id === task.assigneeId && a.role === 'worker' && !a.archived);
+  if (agent) {
+    task.status = 'assigned';
+    task.assigneeName = agent.name;
+    agent.taskId = task.id;
+    setStatus(agent, 'working', `待确认：${task.title}`);
+  } else {
+    task.status = 'backlog';
+    task.assigneeId = null;
+    task.assigneeName = null;
+  }
+  taskLog(task, by, note ? `重开任务：${note}` : '重开任务');
   return task;
 }
 
@@ -477,7 +586,14 @@ function loadSnapshot(snapshot) {
 
 /* ------------------------------------------------------------------ 对外快照 */
 
-function publicState() {
+function publicState(opts = {}) {
+  const since = Number.isFinite(Number(opts.sinceSeq)) ? Number(opts.sinceSeq) : null;
+  const hasLimit = opts.messageLimit !== undefined && opts.messageLimit !== null && Number.isFinite(Number(opts.messageLimit));
+  const limit = hasLimit ? Math.max(0, Math.trunc(Number(opts.messageLimit))) : null;
+  let messages = state.messages;
+  if (since !== null) messages = messages.filter((m) => msgSeqOf(m.id) > since);
+  if (limit !== null) messages = limit === 0 ? [] : messages.slice(-limit);
+  const totalMessages = state.messages.length;
   return {
     server: {
       name: 'VirtualTeam',
@@ -506,7 +622,8 @@ function publicState() {
       doneCount: a.doneCount,
       archived: a.archived,
     })),
-    messages: state.messages,
+    messages,
+    totalMessages,
     tasks: state.tasks,
     notes: state.notes,
   };
@@ -539,7 +656,11 @@ module.exports = {
   ackTask,
   reportTask,
   reviewTask,
+  reopenTask,
   cancelTask,
+  resolveTargets,
+  resolveMentions,
+  msgSeqOf,
   labelOf,
   addNote,
   pinNote,
@@ -550,4 +671,6 @@ module.exports = {
   PRIORITIES,
   TASK_STATUS,
   LISTEN_STALE_MS,
+  MAX_MESSAGES,
+  MESSAGE_WINDOW,
 };
