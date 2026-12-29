@@ -263,14 +263,13 @@ function handleServerMessage(msg) {
     case 'error':
       toast(msg.message || '操作被拒绝', 'err');
       break;
-    case 'snapshot.saved':
-      toast('项目存档已保存（覆盖旧存档）', 'ok');
-      if (isDrawerOpen('snapshots')) openSnapshots();
+    case 'state.saved':
+      toast('已保存', 'ok');
+      if (isDrawerOpen('save')) openSaveDrawer();
       break;
-    case 'snapshot.loaded':
-      resetChatView();
-      toast('已载入项目存档，全部状态已恢复', 'ok');
-      closeDrawer();
+    case 'state.cleared':
+      toast('已清空全部数据', 'ok');
+      if (isDrawerOpen('save')) openSaveDrawer();
       break;
     case 'task.created':
       toast('任务已创建', 'ok');
@@ -1098,24 +1097,24 @@ async function openJoin() {
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
 
   const vtStart = (c) =>
-    `node vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --detach`;
+    `node .vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --detach`;
 
   const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}）。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
-端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
+端口每次启动可能不同：接入器会自动读取 .vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token，事件在内存里排队）：
    ${vtStart(c)}
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位>
+   node .vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位>；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位>；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node .vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
 - 等待默认最多阻塞 280 秒（最长 300）：有事件立刻返回；返回 NO_EVENT 就立刻再 wait——空闲少唤醒最省 Token。不要用 --follow/--count 攒批（已废弃，传入也会收到事件立刻返回）。
 - 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
@@ -1125,7 +1124,7 @@ async function openJoin() {
   const cards = (caps && caps.cards) || [];
   const cardsHtml = cards.length
     ? `<h4>角色卡片 <span class="caps-count">${cards.length} 张</span></h4>
-       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 vt-agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
+       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 .vt-agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
        <div class="card-grid">${cards
          .map(
            (c) => `<button class="role-card" type="button" data-card="${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
@@ -1142,19 +1141,19 @@ async function openJoin() {
   const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
-端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
+端口每次启动可能不同：接入器会自动读取 .vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token）：
-   node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
+   node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
-   node vt-agent/vt.js wait --slot <槽位>
+   node .vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位>；state 用 node vt-agent/vt.js state --slot <槽位>；
-- wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位>；
+- 之后每条命令都必须带 --slot <槽位>：send 用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
+- wait 返回事件 → 处理 → 立刻再运行 node .vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
 - 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」，长 wait 期间自动续 listening）。
 - 等待默认最多阻塞 280 秒（最长 300）：有事件立刻返回；返回 NO_EVENT 就立刻再 wait——空闲少唤醒最省 Token。不要用 --follow/--count 攒批（已废弃，传入也会收到事件立刻返回）。
 - 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
@@ -1214,64 +1213,57 @@ async function openJoin() {
   });
 }
 
-async function openSnapshots() {
-  openDrawer('snapshots', '存档');
+async function openSaveDrawer() {
+  openDrawer('save', '保存');
   el.drawerBody.innerHTML = '<p style="color:var(--text-faint)">加载中…</p>';
 
-  let snap = null;
+  let saved = null;
+  let autoSaveMs = 10 * 60 * 1000;
   try {
-    const res = await fetch('/api/snapshots');
+    const res = await fetch('/api/save-info');
     const data = await res.json();
-    snap = data.snapshot || null;
+    saved = data.saved || null;
+    if (Number(data.autoSaveMs) > 0) autoSaveMs = Number(data.autoSaveMs);
   } catch {
-    el.drawerBody.innerHTML = '<p>存档状态加载失败</p>';
+    el.drawerBody.innerHTML = '<p>保存状态加载失败</p>';
     return;
   }
 
-  const info = snap
+  const minutes = Math.max(1, Math.round(autoSaveMs / 60000));
+  const reasonText = saved
+    ? saved.reason === 'auto'
+      ? '自动保存'
+      : saved.reason === 'shutdown'
+        ? '关闭时保存'
+        : '手动保存'
+    : '';
+  const info = saved
     ? `<div class="snap">
-        <b>项目存档</b>
-        <div class="snap-meta">保存于 ${new Date(snap.createdAt).toLocaleString('zh-CN')}${snap.savedBy ? ' · ' + esc(snap.savedBy.name) : ''}</div>
-        <div class="snap-meta">聊天 ${snap.messageCount ?? 0} · 任务 ${snap.taskCount ?? 0} · 记录 ${snap.noteCount} · 成员 ${snap.agentCount}</div>
-        ${snap.directive ? `<div class="snap-meta">方向：${esc(snap.directive)}</div>` : ''}
-        <div class="snap-actions">
-          <button class="soft-btn" data-snap-load data-tone="accent">载入</button>
-          <button class="soft-btn" data-snap-del data-tone="danger">删除</button>
-        </div>
+        <b>${esc(reasonText)}</b>
+        <div class="snap-meta">保存于 ${new Date(saved.savedAt).toLocaleString('zh-CN')}${saved.savedBy && saved.savedBy.name ? ' · ' + esc(saved.savedBy.name) : ''}</div>
+        <div class="snap-meta">聊天 ${saved.messageCount ?? 0} · 任务 ${saved.taskCount ?? 0} · 记录 ${saved.noteCount ?? 0} · 成员 ${saved.agentCount ?? 0}</div>
+        ${saved.directive ? `<div class="snap-meta">方向：${esc(saved.directive)}</div>` : ''}
       </div>`
-    : '<div class="empty-box">这个项目还没有存档。点「保存当前状态」把现在的方向、聊天、任务、记录和成员整套存下来；下次启动点「载入」即可恢复。</div>';
+    : `<div class="empty-box">还没有保存过。当前状态每 ${minutes} 分钟会自动保存一次，也可以点下方「立即保存」。</div>`;
 
   el.drawerBody.innerHTML = `
-    <h4>项目唯一存档</h4>
-    <p class="drawer-note" style="margin:0 0 10px">每个项目只能有一份存档，固定写在 <code>vt-agent/snapshot.json</code>；再保存会直接覆盖旧存档，不需要起名字。</p>
-    <button class="primary sm" id="snapSave">${snap ? '用当前状态覆盖存档' : '保存当前状态'}</button>
-    <h4>当前存档</h4>
-    ${info}`;
+    <h4>自动保存</h4>
+    <p class="drawer-note" style="margin:0 0 10px">每 ${minutes} 分钟自动保存一次，关闭窗口时也会保存；全部状态（方向、聊天记录、任务、共享记录、成员）固定保存在 <code>.vt-agent/state.json</code>，下次启动自动恢复，不需要起名字，也没有多存档。</p>
+    <h4>当前保存</h4>
+    ${info}
+    <div class="save-actions"><button class="primary sm" id="saveNow">立即保存</button></div>
+    <h4>清空</h4>
+    <p class="drawer-note" style="margin:0 0 10px">清空当前全部状态（方向、聊天、任务、记录、成员）并删除 <code>.vt-agent/state.json</code>；在线 AI 会被断开，无法撤销。</p>
+    <div class="save-actions"><button class="soft-btn" id="clearAll" data-tone="danger">清空全部</button></div>`;
 
-  $('#snapSave').addEventListener('click', () => {
-    if (snap && !confirm('已有存档，保存会用当前全部状态覆盖它，继续？')) return;
-    send({ type: 'snapshot.save' });
+  $('#saveNow').addEventListener('click', () => {
+    send({ type: 'state.save' });
   });
 
-  $$('[data-snap-load]', el.drawerBody).forEach((btn) =>
-    btn.addEventListener('click', () => {
-      if (!confirm('载入存档会整体替换当前全部状态（聊天/任务/记录/成员），继续？')) return;
-      send({ type: 'snapshot.load' });
-    })
-  );
-
-  $$('[data-snap-del]', el.drawerBody).forEach((btn) =>
-    btn.addEventListener('click', async () => {
-      if (!confirm('删除后这个项目就没有存档了，继续？')) return;
-      const res = await fetch('/api/snapshots', { method: 'DELETE' });
-      if (res.ok) {
-        toast('存档已删除', 'ok');
-        openSnapshots();
-      } else {
-        toast('删除失败', 'err');
-      }
-    })
-  );
+  $('#clearAll').addEventListener('click', () => {
+    if (!confirm('确定清空当前全部状态并删除保存数据吗？在线 AI 也会被断开，无法恢复。')) return;
+    send({ type: 'state.clear' });
+  });
 }
 
 /* --------------------------------------------------------- 语音输入 */
@@ -1426,7 +1418,7 @@ function bindUi() {
 
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-join').addEventListener('click', openJoin);
-  $('#btn-snapshots').addEventListener('click', openSnapshots);
+  $('#btn-save').addEventListener('click', openSaveDrawer);
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
 
@@ -1484,10 +1476,10 @@ window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
 loadVersion();
 connect();
 
-// 深链：?drawer=rules|join|snapshots 直接打开对应抽屉
+// 深链：?drawer=rules|join|save 直接打开对应抽屉
 {
   const d = new URLSearchParams(location.search).get('drawer');
   if (d === 'rules') openRules();
   else if (d === 'join') openJoin();
-  else if (d === 'snapshots') openSnapshots();
+  else if (d === 'save') openSaveDrawer();
 }

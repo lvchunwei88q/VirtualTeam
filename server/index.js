@@ -9,7 +9,7 @@ const { spawn } = require('node:child_process');
 
 const ws = require('./ws');
 const store = require('./store');
-const snapshots = require('./snapshots');
+const persist = require('./persist');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
 const runtime = require('./runtime');
@@ -36,7 +36,7 @@ const runtimeInfo = () => ({
 });
 
 /**
- * 把官方接入器 vt.js 放到 <项目根目录>/vt-agent/vt.js（与存档、接入器数据同一个文件夹）。
+ * 把官方接入器 vt.js 放到 <项目根目录>/.vt-agent/vt.js（与保存数据、接入器数据同一个文件夹）。
  * 打包形态取内嵌副本；开发形态取仓库里的 agent/vt.js。内容不同才重写。
  */
 function materializeAgentFiles() {
@@ -55,7 +55,7 @@ function materializeAgentFiles() {
     if (fs.existsSync(target) && fs.readFileSync(target).equals(buf)) return [];
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, buf);
-    return ['vt-agent/vt.js'];
+    return ['.vt-agent/vt.js'];
   } catch (e) {
     console.error('[agent] 释放接入器失败', e.message);
     return [];
@@ -216,27 +216,12 @@ async function handleApi(req, res, url) {
       rulesVersion: RULES.VERSION,
     });
 
-  if (req.method === 'GET' && url.pathname === '/api/snapshots') return json(res, 200, { snapshot: snapshots.meta() });
-
-  if (req.method === 'POST' && url.pathname === '/api/snapshots') {
-    const meta = snapshots.save({ by: { id: 'http', name: 'HTTP', role: 'human' } });
-    store.system(`已保存项目存档（覆盖旧存档）：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
-    ws.broadcastState();
-    return json(res, 200, { ok: true, snapshot: meta });
-  }
-
-  if (req.method === 'POST' && (url.pathname === '/api/snapshots/load' || /^\/api\/snapshots\/[^/]+\/load$/.test(url.pathname))) {
-    const snapshot = snapshots.read();
-    if (!snapshot) return json(res, 404, { ok: false, error: 'no_snapshot' });
-    store.loadSnapshot(snapshot);
-    const rebound = ws.rebindAfterSnapshot();
-    ws.broadcastState(true, true);
-    return json(res, 200, { ok: true, rebound, snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' } });
-  }
-
-  if (req.method === 'DELETE' && (url.pathname === '/api/snapshots' || parts[0] === 'api' && parts[1] === 'snapshots' && parts[2])) {
-    const ok = snapshots.remove();
-    return json(res, ok ? 200 : 404, { ok });
+  if (req.method === 'GET' && url.pathname === '/api/save-info') {
+    return json(res, 200, {
+      saved: persist.meta(),
+      autoSaveMs: persist.AUTO_SAVE_MS,
+      file: '.vt-agent/state.json',
+    });
   }
 
   return json(res, 404, { ok: false, error: 'not_found' });
@@ -303,7 +288,7 @@ async function listenAuto() {
   throw new Error(`端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 199} 都被占用，可用环境变量 PORT 指定其他端口`);
 }
 
-/** 打包形态没有命令行黑窗：把启动信息/错误记到 vt-agent/app.log，方便排查 */
+/** 打包形态没有命令行黑窗：把启动信息/错误记到 .vt-agent/app.log，方便排查 */
 function writeAppLog(text) {
   try {
     fs.mkdirSync(runtime.vtDir, { recursive: true });
@@ -354,10 +339,20 @@ ws.setLifecycleHooks({
   },
 });
 
-/** 关闭后台服务并退出进程 */
+/** 关闭后台服务并退出进程：退出前把当前状态保存到 .vt-agent/state.json（清空后的空团队不写） */
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  persist.stopAutoSave();
+  try {
+    if (store.hasContent()) {
+      const saved = persist.save({ reason: 'shutdown' });
+      if (runtime.packaged) writeAppLog(`退出前保存 · ${saved.messageCount} 条聊天 · ${saved.taskCount} 个任务 · ${saved.noteCount} 条记录 · ${saved.agentCount} 位成员`);
+    }
+  } catch (e) {
+    console.error('[persist] 退出前保存失败', e.message);
+    if (runtime.packaged) writeAppLog(`退出前保存失败：${e.message}`);
+  }
   try {
     if (appWindow && !appWindow.killed) appWindow.kill();
   } catch {
@@ -374,7 +369,7 @@ function shutdown(code = 0) {
 /**
  * 打包 exe 启动：只开一个独立前端窗口（无地址栏/标签页、无后台命令行黑窗），
  * 由系统自带 Edge/Chrome 的 app 模式承载。
- * 使用 vt-agent/window-profile 独立配置目录，避免受用户日常浏览器影响；窗口是否关闭由前端 WebSocket 判断（见上方 hooks）。
+ * 使用 .vt-agent/window-profile 独立配置目录，避免受用户日常浏览器影响；窗口是否关闭由前端 WebSocket 判断（见上方 hooks）。
  */
 function openAppWindow(url) {
   try {
@@ -427,7 +422,7 @@ function openAppWindow(url) {
   return null;
 }
 
-/** 把本次运行的端口与地址写进 vt-agent/runtime.json：官方接入器重连时会自动读取它跟随新端口 */
+/** 把本次运行的端口与地址写进 .vt-agent/runtime.json：官方接入器重连时会自动读取它跟随新端口 */
 function writeRuntimeFile(port, version) {
   try {
     fs.mkdirSync(runtime.vtDir, { recursive: true });
@@ -444,8 +439,20 @@ function writeRuntimeFile(port, version) {
     };
     fs.writeFileSync(path.join(runtime.vtDir, 'runtime.json'), JSON.stringify(payload, null, 2), 'utf8');
   } catch (e) {
-    console.error('[runtime] 写入 vt-agent/runtime.json 失败', e.message);
+    console.error('[runtime] 写入 .vt-agent/runtime.json 失败', e.message);
   }
+}
+
+// 启动时自动恢复上次保存的唯一状态（.vt-agent/state.json；兼容旧 snapshot.json）
+let restoredMeta = null;
+try {
+  const saved = persist.read();
+  if (saved) {
+    store.loadState(saved);
+    restoredMeta = persist.metaOf(saved);
+  }
+} catch (e) {
+  console.error('[persist] 读取保存状态失败：' + e.message);
 }
 
 listenAuto()
@@ -455,6 +462,18 @@ listenAuto()
     writeRuntimeFile(port, version);
     const gi = runtime.ensureGitignore();
     const agentFiles = materializeAgentFiles();
+    const autoMinutes = Math.max(1, Math.round(persist.AUTO_SAVE_MS / 60000));
+    persist.startAutoSave({
+      onSaved: (m) => {
+        if (runtime.packaged) {
+          writeAppLog(`自动保存 · ${m.messageCount} 条聊天 · ${m.taskCount} 个任务 · ${m.noteCount} 条记录 · ${m.agentCount} 位成员`);
+        }
+      },
+      onError: (e) => {
+        console.error('[persist] 自动保存失败', e.message);
+        if (runtime.packaged) writeAppLog(`自动保存失败：${e.message}`);
+      },
+    });
     const lines = [
       '',
       '  ╭──────────────────────────────────────────────╮',
@@ -467,11 +486,12 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  运行目录    ${runtime.vtDir}`,
-      `  运行端口    ${port}（已写入 vt-agent/runtime.json，接入器重连会自动跟随）`,
-      `  存档文件    ${snapshots.FILE}（每个项目唯一一份，保存即覆盖）`,
-      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 VirtualTeam.exe 和 vt-agent/）`] : []),
-      `  接入器      vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,
-      ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（内存状态随之清空）', '']),
+      `  运行端口    ${port}（已写入 .vt-agent/runtime.json，接入器重连会自动跟随）`,
+      `  保存文件    ${path.relative(runtime.projectRoot, persist.FILE)}（每 ${autoMinutes} 分钟自动保存，可手动保存/清空；保存即覆盖）`,
+      `  上次保存    ${restoredMeta ? `已恢复 ${restoredMeta.messageCount} 条聊天、${restoredMeta.taskCount} 个任务、${restoredMeta.noteCount} 条记录、${restoredMeta.agentCount} 位成员` : '暂无（首次保存后下次启动自动恢复）'}`,
+      ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 .vt-agent/）`] : []),
+      `  接入器      .vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,
+      ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（会先保存当前状态再退出）', '']),
       '',
     ];
     console.log(lines.join('\n'));
@@ -498,7 +518,7 @@ listenAuto()
   });
 
 process.on('SIGINT', () => {
-  console.log('\n[server] 收到中断，内存状态丢弃，退出。');
+  console.log('\n[server] 收到中断，保存当前状态后退出。');
   shutdown(0);
 });
 process.on('SIGTERM', () => shutdown(0));

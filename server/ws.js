@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 const store = require('./store');
-const snapshots = require('./snapshots');
+const persist = require('./persist');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
 const runtime = require('./runtime');
@@ -441,48 +441,34 @@ function handleNoteDelete(client, msg) {
   store.deleteNote(msg.noteId, actor(client));
 }
 
-function handleSnapshotSave(client) {
-  if (!requireRole(client, ['human'], '存档')) return;
-  const meta = snapshots.save({ by: actor(client) });
-  store.system(`已保存项目存档（覆盖旧存档）：${meta.messageCount} 条聊天、${meta.taskCount} 个任务、${meta.noteCount} 条记录、${meta.agentCount} 位成员`);
-  send(client, { type: 'snapshot.saved', snapshot: meta });
+function handleStateSave(client) {
+  if (!requireRole(client, ['human'], '立即保存')) return;
+  const meta = persist.save({ by: actor(client), reason: 'manual' });
+  send(client, { type: 'state.saved', saved: meta });
+  return { savedAt: meta.savedAt };
 }
 
-/** 全量替换内存状态后，把仍在线的 AI 连接按 token 挂回新状态里的同名成员；存档里没有的连接要求重新 hello。 */
-function rebindAfterSnapshot() {
-  let rebound = 0;
+/** 清空：删除已保存数据 + 清空内存状态 + 断开所有在线 AI（他们收到 kicked，不会自动重连回来） */
+function handleStateClear(client) {
+  if (!requireRole(client, ['human'], '清空数据')) return;
+  persist.remove();
+  store.clearState();
   for (const c of clients) {
-    if (!c.agent || !c.ws || c.ws.readyState !== c.ws.OPEN) continue;
-    const token = c.agent.token;
-    const next = store.state.agents.find((a) => a.token === token && !a.archived);
-    if (next) {
-      c.agent = next;
-      c.name = next.name;
-      c.id = next.id;
-      store.reviveAgent(next);
-      rebound++;
-    } else {
-      c.agent = null;
-      c.kicked = true;
-      try {
-        send(c, { type: 'error', code: 'snapshot_replaced', message: '队长载入了存档，当前成员已被替换。请用原 token 重新 hello。' });
-        c.ws.close(4002, 'snapshot loaded');
-      } catch {
-        /* ignore */
+    if (!c.agent) continue;
+    c.agent = null;
+    c.kicked = true;
+    try {
+      if (c.ws.readyState === c.ws.OPEN) {
+        send(c, { type: 'error', code: 'kicked', message: '队长清空了当前团队数据，你的这次接入已失效。需要重新加入请再 start 一次。' });
+        c.ws.close(4001, 'state cleared');
       }
+    } catch {
+      /* ignore */
     }
   }
-  return rebound;
-}
-
-function handleSnapshotLoad(client) {
-  if (!requireRole(client, ['human'], '载入存档')) return;
-  const snapshot = snapshots.read();
-  if (!snapshot) return error(client, 'no_snapshot', '还没有存档，请先保存一次');
-  store.loadSnapshot(snapshot);
-  const rebound = rebindAfterSnapshot();
-  send(client, { type: 'snapshot.loaded', snapshot: { id: 'snapshot', label: snapshot.label || '项目存档' }, rebound });
+  send(client, { type: 'state.cleared' });
   broadcastState(true, true);
+  return { cleared: true };
 }
 
 function handleAgentKick(client, msg) {
@@ -526,8 +512,8 @@ const handlers = {
   'note.pin': handleNotePin,
   'note.delete': handleNoteDelete,
   'agent.kick': handleAgentKick,
-  'snapshot.save': handleSnapshotSave,
-  'snapshot.load': handleSnapshotLoad,
+  'state.save': handleStateSave,
+  'state.clear': handleStateClear,
   'tools.list': handleToolsList,
 };
 const ALLOWED_TYPES = [...Object.keys(handlers), 'hello', 'heartbeat', 'listening', 'state.get'];
@@ -646,4 +632,4 @@ function attach(server) {
   return wss;
 }
 
-module.exports = { attach, broadcastState, broadcast, rebindAfterSnapshot, setLifecycleHooks };
+module.exports = { attach, broadcastState, broadcast, setLifecycleHooks };

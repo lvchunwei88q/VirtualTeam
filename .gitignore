@@ -8,11 +8,7 @@ dist/
 build/
 out/
 server/embedded.cjs
-/VirtualTeam.exe
 *.tsbuildinfo
-
-# VirtualTeam 运行文件：接入器 + 存档 + 接入器数据全在 vt-agent/（不入库）
-vt-agent/
 
 # 日志与缓存
 logs/
@@ -41,6 +37,5 @@ Thumbs.db
 # .git/vcalc/ 本身就在 .git 目录内，无需忽略
 
 # >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>
-/VirtualTeam.exe
-/vt-agent/
+/.vt-agent/
 # <<< VirtualTeam <<<

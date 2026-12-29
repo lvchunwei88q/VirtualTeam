@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * VirtualTeam 官方接入器（vt-agent/vt.js）
+ * VirtualTeam 官方接入器（.vt-agent/vt.js）
  *
  * 解决“模型自己结束回合、但连接还在”的问题：接入器提供阻塞式的 wait 长轮询。
  * AI 调用 wait → 没有事件就一直等（最多 --timeout 秒）→ 有事件立刻返回；AI 处理完
@@ -15,7 +15,7 @@
  *   state   取完整状态快照    status  看接入器状态    stop  停掉接入器（只有人类让停才用）
  *
  * 只用 Node 内置能力（全局 WebSocket），不依赖项目 node_modules。
- * 运行数据在 <项目根目录>/vt-agent/agents/<slot>.json（控制信息 + token）与 <slot>.log。
+ * 运行数据在 <项目根目录>/.vt-agent/agents/<slot>.json（控制信息 + token）与 <slot>.log。
  */
 
 const fs = require('node:fs');
@@ -38,7 +38,7 @@ function ts() {
 }
 
 function dataDir(root) {
-  return path.join(root, 'vt-agent', 'agents');
+  return path.join(root, '.vt-agent', 'agents');
 }
 
 function slotOf(name) {
@@ -117,13 +117,14 @@ function httpJson(port, method, pathname, body, timeoutMs) {
 /* ------------------------------------------------------------------ CLI 公共解析 */
 
 function cliRoot(opts) {
-  const base = path.basename(__dirname) === 'vt-agent' || path.basename(__dirname) === 'agent' ? path.resolve(__dirname, '..') : process.cwd();
+  const here = path.basename(__dirname);
+  const base = here === '.vt-agent' || here === 'vt-agent' || here === 'agent' ? path.resolve(__dirname, '..') : process.cwd();
   return path.resolve(String(opts.root || process.env.VT_ROOT || base));
 }
 
-/** 本软件每次启动都会把当前端口写进 vt-agent/runtime.json；接入器以此为准自动跟随，不需要人工改地址 */
+/** 本软件每次启动都会把当前端口写进 .vt-agent/runtime.json；接入器以此为准自动跟随，不需要人工改地址 */
 function runtimeFile(root) {
-  return path.join(root, 'vt-agent', 'runtime.json');
+  return path.join(root, '.vt-agent', 'runtime.json');
 }
 
 function readRuntime(root) {
@@ -187,7 +188,7 @@ function resolveSlot(root, opts) {
   }
   if (files.length === 1) return files[0].replace(/\.json$/, '');
   if (!files.length) {
-    throw new Error('没有找到已启动的接入器。请先运行：node vt-agent/vt.js start --role worker --name "研发 VEGA" --detach');
+    throw new Error('没有找到已启动的接入器。请先运行：node .vt-agent/vt.js start --role worker --name "研发 VEGA" --detach');
   }
   const list = files.map((f) => f.replace(/\.json$/, '')).join('、');
   throw new Error(`有多个接入器在运行（${list}）。请用 --slot <你的槽位> 指定——槽位在 start 输出里「你的槽位（唯一会话 ID）：xxx」那一行。`);
@@ -199,7 +200,7 @@ function loadCtrl(root, slot) {
   try {
     info = JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
-    throw new Error(`找不到接入器「${slot}」的控制信息（${file}）。请先运行 node vt-agent/vt.js start ...`);
+    throw new Error(`找不到接入器「${slot}」的控制信息（${file}）。请先运行 node .vt-agent/vt.js start ...`);
   }
   if (!info.port) throw new Error('控制信息损坏，请重新 start');
   return info;
@@ -513,7 +514,7 @@ function cmdDaemon(opts) {
     pushEvent({
       type: 'welcome',
       reconnected: !first,
-      you: { id: msg.you.id, role: msg.you.role, name: msg.you.name, note: 'token 已由接入器保存在 vt-agent/agents/ 下，无需手动处理' },
+      you: { id: msg.you.id, role: msg.you.role, name: msg.you.name, note: 'token 已由接入器保存在 .vt-agent/agents/ 下，无需手动处理' },
       notice: msg.notice || null,
       workspace: msg.workspace,
       endpoint: msg.endpoint,
@@ -935,7 +936,7 @@ async function cmdStart(opts) {
         if (st && st.ok && !st.kicked) {
           console.log(`接入器「${explicitSlot}」已在运行：${st.name}（${st.role}）online=${st.online} pid=${st.pid}`);
           console.log(`你的槽位（唯一会话 ID）：${explicitSlot}`);
-          console.log(`直接进入等待循环：node vt-agent/vt.js wait --slot ${explicitSlot} --timeout ${WAIT_DEFAULT_SEC}`);
+          console.log(`直接进入等待循环：node .vt-agent/vt.js wait --slot ${explicitSlot} --timeout ${WAIT_DEFAULT_SEC}`);
           return;
         }
       }
@@ -1012,13 +1013,13 @@ async function cmdStart(opts) {
           const portMatch = /\:(\d+)\/ws/.exec(st.wsUrl || wsUrl || '');
           console.log(`已接入 VirtualTeam：${st.name}（${st.role === 'manager' ? 'AI 经理' : 'AI 员工'}），系统分配 id=${st.you && st.you.id}`);
           console.log(`项目根目录：${root}`);
-          if (portMatch) console.log(`运行端口：${portMatch[1]}（自动读 vt-agent/runtime.json，重启换端口会自动跟随，不需要手写 --url）`);
+          if (portMatch) console.log(`运行端口：${portMatch[1]}（自动读 .vt-agent/runtime.json，重启换端口会自动跟随，不需要手写 --url）`);
           console.log(`WebSocket：${wsUrl}`);
-          console.log(`接入器 pid=${st.pid}（后台常驻，日志 vt-agent/agents/${slot}.log）`);
+          console.log(`接入器 pid=${st.pid}（后台常驻，日志 .vt-agent/agents/${slot}.log）`);
           console.log(`你的槽位（唯一会话 ID）：${slot}`);
           console.log('');
           console.log(`>>> 记住这个槽位：${slot} 。之后每条命令都必须带 --slot ${slot}（同名 AI 靠各自槽位区分，不能用名字）`);
-          console.log(`>>> 现在立刻运行: node vt-agent/vt.js wait --slot ${slot}`);
+          console.log(`>>> 现在立刻运行: node .vt-agent/vt.js wait --slot ${slot}`);
           console.log('>>> 默认最多阻塞 280 秒，有事件立刻返回（省 Token，不要用 --follow 攒批）。');
           return;
         }
@@ -1058,7 +1059,7 @@ async function cmdWait(opts) {
     console.log(
       `接入器「${slot}」已停止或控制通道不可达。若本软件只是关闭/重启：重新 start 会凭已保存 token 自动恢复同一身份，并使用当前端口；若本软件仍在运行、只是换了端口，接入器通常还活着，稍等再 wait 即可（会自动重连）。`
     );
-    console.log(`恢复命令：node vt-agent/vt.js start --slot ${slot} --role ${info.role || 'worker'} --name "${info.name || info.requestedName || '员工'}" --detach`);
+    console.log(`恢复命令：node .vt-agent/vt.js start --slot ${slot} --role ${info.role || 'worker'} --name "${info.name || info.requestedName || '员工'}" --detach`);
     process.exitCode = 2;
     return;
   }
@@ -1079,14 +1080,14 @@ async function cmdWait(opts) {
 
   if (!events.length) {
     console.log(`NO_EVENT ${timeout}s —— 没有新事件。${r.online ? '' : '（当前连接断开，接入器正在自动重连，不用手动重启）'}`);
-    console.log(`>>> 立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${timeout} 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。`);
+    console.log(`>>> 立刻再次运行: node .vt-agent/vt.js wait --slot ${slot} --timeout ${timeout} 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。`);
     return;
   }
 
   console.log(`=== VirtualTeam 事件 ${events.length} 条（你是 ${r.name}，槽位 ${slot}）===`);
   for (const ev of events) console.log(JSON.stringify(ev));
   console.log('');
-  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
+  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node .vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node .vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
   console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。有事件立刻处理；NO_EVENT 立刻再 wait（默认最多阻塞 280 秒，省 Token）。');
 }
 
@@ -1113,7 +1114,7 @@ async function readPayload(arg, opts = {}) {
     }
   } else {
     throw new Error(
-      '用法：node vt-agent/vt.js send --slot <槽位> \'{"type":"chat","text":"..."}\'  或  send --slot <槽位> @payload.json  或  send --slot <槽位> --chat "文本"  或  send --slot <槽位> --stdin'
+      '用法：node .vt-agent/vt.js send --slot <槽位> \'{"type":"chat","text":"..."}\'  或  send --slot <槽位> @payload.json  或  send --slot <槽位> --chat "文本"  或  send --slot <槽位> --stdin'
     );
   }
   raw = String(raw).replace(/^\uFEFF/, '').trim();
@@ -1121,7 +1122,7 @@ async function readPayload(arg, opts = {}) {
   try {
     msg = JSON.parse(raw);
   } catch {
-    throw new Error('send 的载荷必须是 UTF-8 JSON，例如：node vt-agent/vt.js send --slot <槽位> --chat "大家好" 或 \'{"type":"status","status":"idle"}\'');
+    throw new Error('send 的载荷必须是 UTF-8 JSON，例如：node .vt-agent/vt.js send --slot <槽位> --chat "大家好" 或 \'{"type":"status","status":"idle"}\'');
   }
   if (!msg || typeof msg.type !== 'string') throw new Error('载荷缺少 type 字段');
   return msg;
@@ -1376,26 +1377,26 @@ async function cmdStop(opts) {
 /* ------------------------------------------------------------------ 帮助与入口 */
 
 function usage() {
-  console.log(`VirtualTeam 官方接入器 vt-agent/vt.js
+  console.log(`VirtualTeam 官方接入器 .vt-agent/vt.js
 
-  node vt-agent/vt.js start --role worker|manager --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps 编码,自测 --detach
+  node .vt-agent/vt.js start --role worker|manager --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps 编码,自测 --detach
       后台启动接入器（保存 token、断线 1 秒自动重连），等到 welcome 后返回。
-      地址自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url（只有没有 runtime.json 时才用 --url 兜底）。
+      地址自动读取 .vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url（只有没有 runtime.json 时才用 --url 兜底）。
       系统会给这次会话分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），同名 AI 各用各的槽位，不会共用。
       恢复同一会话：start --slot <已有槽位> ...（只有显式 --slot 才复用；被拒绝的 hello 会明确报错并退出）。
-  node vt-agent/vt.js wait --slot <槽位> [--timeout 280] [--quiet]
+  node .vt-agent/vt.js wait --slot <槽位> [--timeout 280] [--quiet]
       阻塞等待事件（1~300 秒，默认 280）。有事件立刻返回；没事件返回 NO_EVENT。
       默认 280 秒足够长：空闲时不会频繁唤醒额外消耗 Token，有事又能秒回。
       --follow / --count 仅为兼容旧脚本保留，已废弃、不会攒批（按单次等待处理）。
       等待期间接入器每 15 秒自动续 listening，不会被误判未监听。
       --quiet 只输出事件 JSON 或一行 NO_EVENT（不带引导文案）。
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。
-  node vt-agent/vt.js send --slot <槽位> '<JSON>'
+  node .vt-agent/vt.js send --slot <槽位> '<JSON>'
       发送协议消息并等待服务端回执：成功打印「已发送 <type> ...（服务端已确认）」并返回 0；服务端报错会打印原因并退出 1。
       支持：send --slot <槽位> @payload.json（@ 路径按当前工作目录解析）、send --slot <槽位> --chat "文本"（快捷发 chat）、send --slot <槽位> --stdin（从标准输入读 UTF-8 JSON）。
       chat 可带 to（成员 id/名字数组，定向投递）与 replyTo（消息 id，回复某人）；正文 @名字 自动解析 mentions。
       没 @ / to / replyTo 的普通 chat 只提醒经理，不再广播吵醒所有员工；directive 全员送达；task 消息只送经理和该任务负责人/创建者。
-  node vt-agent/vt.js state --slot <槽位> [--slim | --full] [--section agents,tasks,notes,messages] [--since <消息序号>] [--messages N]
+  node .vt-agent/vt.js state --slot <槽位> [--slim | --full] [--section agents,tasks,notes,messages] [--since <消息序号>] [--messages N]
       查看状态。默认输出摘要（名册+任务板+记录+最近 25 条消息）；--full 输出完整快照（含全部历史，可能很大）；
       --section/--since/--messages 可只取某部分或某段历史（历史保留最近 5000 条，从服务端实时读取）。
       常用 send 消息类型：chat（message 为别名）{"type":"chat","text":"...","to":["agent_2"],"replyTo":"msg_10"}；status {"type":"status","status":"idle|working|blocked","detail":"..."}；
@@ -1405,13 +1406,13 @@ function usage() {
       task.reopen {"type":"task.reopen","taskId":"task_1","note":"..."}（仅经理/队长，重开已终止任务）；
       task.cancel {"type":"task.cancel","taskId":"task_1"}；note.add {"type":"note.add","title":"...","body":"...","tags":[]}（仅经理）；
       rename {"type":"rename","name":"新名字"}；tools.list {"type":"tools.list"}（完整字段与示例以 welcome.tools / tools.list 为准）。
-  node vt-agent/vt.js status --slot <槽位>
+  node .vt-agent/vt.js status --slot <槽位>
       看接入器实时状态（online/healthy/kicked/lastWaitAt/lastError/lastErrorAt/事件计数等；token 不打印）
-  node vt-agent/vt.js list
+  node .vt-agent/vt.js list
       列出本目录所有接入器槽位：名字、角色、在线、监听中、pid、状态（无响应/已停止等）
-  node vt-agent/vt.js log --slot <槽位> [--tail 40]
+  node .vt-agent/vt.js log --slot <槽位> [--tail 40]
       查看接入器日志末尾 N 行（本地时间 + 日期）
-  node vt-agent/vt.js stop --slot <槽位>
+  node .vt-agent/vt.js stop --slot <槽位>
       停掉接入器（只有人类叫你停才用）
 
 公共参数：--slot <槽位>（强烈建议每次命令都带上 start 输出的槽位；只有一个接入器可省略。不要用 --name 指定，同名会冲突）

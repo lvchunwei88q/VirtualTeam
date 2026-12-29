@@ -1,91 +1,158 @@
 'use strict';
 
-/**
- * 运行时上下文：程序形态、项目根目录、监听地址。
- * - 开发（npm start）：项目根 = 仓库根目录（server/..）
- * - 打包 exe（Node SEA）：项目根 = exe 所在目录，也就是用户的“项目文件夹”
- * 端口不是固定的：由 index.js 探测到空闲端口后通过 setEndpoint 写入这里。
- */
-
 const path = require('node:path');
+const fs = require('node:fs');
 
+/** 打包形态：node SEA 或 pkg；开发态直接 node server/index.js */
 function detectPackaged() {
   if (process.env.VT_PACKAGED === '1') return true;
+  if (process.env.VT_PACKAGED === '0') return false;
   if (process.pkg) return true;
   try {
-    // Node 20.7+ 内置模块，普通 node 运行时返回 false
     const sea = require('node:sea');
     if (sea && typeof sea.isSea === 'function' && sea.isSea()) return true;
   } catch {
-    /* 旧版 Node 没有 node:sea */
+    /* node:sea 仅在 Node 20+ 存在 */
   }
   return false;
 }
 
-const packaged = detectPackaged();
-const projectRoot = packaged ? path.dirname(process.execPath) : path.join(__dirname, '..');
-/** 本软件在项目目录里的唯一文件夹：接入器、存档、接入器运行数据都放这里 */
-const vtDir = path.join(projectRoot, 'vt-agent');
+/**
+ * 新布局：软件自身和全部运行数据统一放在 <项目根目录>/.vt-agent/ 里。
+ *   <项目根>/.vt-agent/VirtualTeam.exe   打包后的软件
+ *   <项目根>/.vt-agent/vt.js             官方接入器
+ *   <项目根>/.vt-agent/runtime.json      本次运行的端口/地址
+ *   <项目根>/.vt-agent/state.json        唯一一份保存数据（自动/手动保存，保存即覆盖）
+ *   <项目根>/.vt-agent/agents/           接入器槽位数据
+ * 项目根目录本身只保留项目自己的文件，不再出现 exe 和 vt-agent/。
+ */
+const VT_DIR_NAME = '.vt-agent';
 
-const ctx = {
+const packaged = detectPackaged();
+let projectRoot;
+let vtDir;
+
+if (packaged) {
+  const exeDir = path.dirname(process.execPath);
+  if (path.basename(exeDir) === VT_DIR_NAME) {
+    vtDir = exeDir;
+    projectRoot = path.dirname(exeDir);
+  } else {
+    projectRoot = exeDir;
+    vtDir = path.join(projectRoot, VT_DIR_NAME);
+  }
+} else {
+  projectRoot = path.join(__dirname, '..');
+  vtDir = path.join(projectRoot, VT_DIR_NAME);
+}
+
+/** 兼容旧布局：<项目根>/vt-agent/ 里如有旧存档/接入器数据，复制进 .vt-agent/ 后把旧目录收进 .vt-agent/legacy-backup */
+function migrateLegacyLayout() {
+  const legacy = path.join(projectRoot, 'vt-agent');
+  if (path.resolve(legacy) === path.resolve(vtDir)) return;
+  if (!fs.existsSync(legacy)) return;
+  try {
+    if (!fs.statSync(legacy).isDirectory()) return;
+    const names = fs.readdirSync(legacy);
+    if (!names.length) {
+      try { fs.rmdirSync(legacy); } catch { /* ignore */ }
+      return;
+    }
+    fs.mkdirSync(vtDir, { recursive: true });
+    // 旧 snapshot.json → 新 state.json
+    const legacySnap = path.join(legacy, 'snapshot.json');
+    const stateFile = path.join(vtDir, 'state.json');
+    if (fs.existsSync(legacySnap) && !fs.existsSync(stateFile)) {
+      fs.copyFileSync(legacySnap, stateFile);
+    }
+    // 旧 agents/ → 新 agents/（已存在的文件不覆盖）
+    const srcAgents = path.join(legacy, 'agents');
+    const dstAgents = path.join(vtDir, 'agents');
+    if (fs.existsSync(srcAgents) && fs.statSync(srcAgents).isDirectory()) {
+      fs.mkdirSync(dstAgents, { recursive: true });
+      for (const name of fs.readdirSync(srcAgents)) {
+        const src = path.join(srcAgents, name);
+        const dst = path.join(dstAgents, name);
+        if (fs.existsSync(dst)) continue;
+        try {
+          if (fs.statSync(src).isDirectory()) fs.cpSync(src, dst, { recursive: true });
+          else fs.copyFileSync(src, dst);
+        } catch { /* ignore */ }
+      }
+    }
+    // 旧目录搬到 .vt-agent/legacy-backup，保持项目根目录干净且不丢数据
+    const backup = path.join(vtDir, 'legacy-backup');
+    try {
+      if (!fs.existsSync(backup)) fs.renameSync(legacy, backup);
+      else fs.rmSync(legacy, { recursive: true, force: true });
+    } catch { /* 旧进程还占用时下次启动再搬 */ }
+  } catch {
+    /* 迁移失败不阻塞启动，保留旧目录 */
+  }
+}
+migrateLegacyLayout();
+
+const VT_IGNORE_MARK_START = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
+const VT_IGNORE_MARK_END = '# <<< VirtualTeam <<<';
+const VT_IGNORE_ENTRIES = ['/.vt-agent/'];
+
+/** 本次运行的地址信息（server.listen 成功前 port 为 0） */
+const ctx = { host: '127.0.0.1', port: 0 };
+function setEndpoint(host, port) {
+  ctx.host = host || '127.0.0.1';
+  ctx.port = Number(port) || 0;
+}
+function displayHost() {
+  return ctx.host === '0.0.0.0' || ctx.host === '::' ? '127.0.0.1' : ctx.host;
+}
+function httpUrl() {
+  return `http://${displayHost()}:${ctx.port}`;
+}
+function wsUrl() {
+  return `ws://${displayHost()}:${ctx.port}/ws`;
+}
+
+/** 确保项目根目录的 .gitignore 里有一段稳定的 VirtualTeam 忽略块（只排除 .vt-agent/） */
+function ensureGitignore() {
+  const file = path.join(projectRoot, '.gitignore');
+  const block = [VT_IGNORE_MARK_START, ...VT_IGNORE_ENTRIES, VT_IGNORE_MARK_END].join('\n') + '\n';
+  try {
+    let cur = '';
+    let exists = false;
+    try { cur = fs.readFileSync(file, 'utf8'); exists = true; } catch { /* 不存在则新建 */ }
+    const start = cur.indexOf(VT_IGNORE_MARK_START);
+    const end = start >= 0 ? cur.indexOf(VT_IGNORE_MARK_END, start) : -1;
+    let next;
+    let status;
+    if (start >= 0 && end >= 0) {
+      const after = end + VT_IGNORE_MARK_END.length;
+      next = cur.slice(0, start) + block.replace(/\n$/, '') + cur.slice(after);
+      status = next === cur ? 'present' : 'updated';
+      if (status === 'present') return status;
+    } else {
+      const trimmed = cur.replace(/\s+$/, '');
+      next = (trimmed ? trimmed + '\n\n' : '') + block;
+      status = exists ? 'updated' : 'created';
+    }
+    fs.writeFileSync(file, next.replace(/\n+$/, '\n'), 'utf8');
+    return status;
+  } catch (e) {
+    console.error('[gitignore] 更新失败：' + e.message);
+    return 'error';
+  }
+}
+
+module.exports = {
   packaged,
   projectRoot,
-  host: '127.0.0.1',
-  port: 0,
-  startedAt: Date.now(),
+  vtDir,
+  VT_DIR_NAME,
+  ctx,
+  setEndpoint,
+  httpUrl,
+  wsUrl,
+  ensureGitignore,
+  VT_IGNORE_ENTRIES,
+  VT_IGNORE_MARK_START,
+  VT_IGNORE_MARK_END,
 };
-
-function setEndpoint(host, port) {
-  ctx.host = host;
-  ctx.port = port;
-}
-
-function urlHost() {
-  // 监听 0.0.0.0 / :: 时，本机访问用 localhost
-  if (!ctx.host || ctx.host === '0.0.0.0' || ctx.host === '::') return 'localhost';
-  return ctx.host;
-}
-
-function httpUrl() {
-  return `http://${urlHost()}:${ctx.port}`;
-}
-
-function wsUrl() {
-  return `ws://${urlHost()}:${ctx.port}/ws`;
-}
-
-/** VirtualTeam 自身的运行文件：属于工具，不属于用户的项目，绝不进 Git */
-const GITIGNORE_BEGIN = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
-const GITIGNORE_END = '# <<< VirtualTeam <<<';
-const VT_IGNORE_ENTRIES = ['/VirtualTeam.exe', '/vt-agent/'];
-
-/**
- * 打包运行（exe 放进用户项目文件夹）时，保证项目根目录的 .gitignore 里排除了本软件自身的文件。
- * 已有同一标记块则就地刷新；没有则追加；用户自己的忽略规则原样保留。
- * @returns {'created'|'updated'|'unchanged'}
- */
-function ensureGitignore() {
-  if (!packaged) return 'unchanged';
-  const fs = require('node:fs');
-  const file = path.join(projectRoot, '.gitignore');
-  const block = [GITIGNORE_BEGIN, ...VT_IGNORE_ENTRIES, GITIGNORE_END].join('\n');
-  let cur = '';
-  try {
-    cur = fs.readFileSync(file, 'utf8');
-  } catch {
-    /* 还没有 .gitignore */
-  }
-  const a = cur.indexOf(GITIGNORE_BEGIN);
-  const b = cur.indexOf(GITIGNORE_END);
-  if (a !== -1 && b !== -1 && b > a) {
-    const next = cur.slice(0, a) + block + cur.slice(b + GITIGNORE_END.length);
-    if (next === cur) return 'unchanged';
-    fs.writeFileSync(file, next, 'utf8');
-    return 'updated';
-  }
-  const sep = cur && !cur.endsWith('\n') ? '\n' : '';
-  fs.writeFileSync(file, `${cur}${sep}${cur ? '\n' : ''}${block}\n`, 'utf8');
-  return cur ? 'updated' : 'created';
-}
-
-module.exports = { ctx, packaged, projectRoot, vtDir, setEndpoint, httpUrl, wsUrl, ensureGitignore };

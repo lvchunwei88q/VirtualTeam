@@ -8,7 +8,7 @@ const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
 /** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
 const LISTEN_STALE_MS = 60000;
-// 长期项目保留足够历史（存档也完整保留），WebSocket 增量只推新消息，不再全量广播
+// 长期项目保留足够历史（保存时也完整保留），WebSocket 增量只推新消息，不再全量广播
 const MAX_MESSAGES = 5000;
 // 欢迎/重连/兜底全量快照默认只带最近窗口，老消息通过 /api/messages 分页取
 const MESSAGE_WINDOW = 80;
@@ -18,7 +18,7 @@ function msgSeqOf(id) {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** 全内存状态：进程退出即清零，重启是全新会话 */
+/** 全内存状态：进程退出即清零；可保存到 .vt-agent/state.json，下次启动自动恢复 */
 const state = {
   startedAt: Date.now(),
   directive: null, // { text, by, at }
@@ -156,7 +156,7 @@ function findAgentByToken(token) {
   return state.agents.find((a) => a.token === token) || null;
 }
 
-/** 名字是否已被占用：只看在册的真实成员（存档索引 archived 不占名），self 用于改名时排除自己 */
+/** 名字是否已被占用：只看在册的真实成员（归档成员 archived 不占名），self 用于改名时排除自己 */
 function nameTaken(name, self) {
   return state.agents.some((a) => a !== self && !a.archived && a.name === name);
 }
@@ -253,7 +253,7 @@ function touch(agent) {
   agent.lastSeen = now();
 }
 
-/** AI 上报“我正在 wait 等待”（由官方接入器 vt-agent/vt.js 自动发送） */
+/** AI 上报“我正在 wait 等待”（由官方接入器 .vt-agent/vt.js 自动发送） */
 function markWait(agent) {
   agent.lastWaitAt = now();
   agent.lastSeen = now();
@@ -503,18 +503,36 @@ function deleteNote(noteId, by) {
   return note;
 }
 
-/* ------------------------------------------------------------------ 快照 */
+/* ------------------------------------------------------------------ 保存 / 恢复 */
 
 function idSuffix(id, prefix) {
   const m = String(id || '').match(new RegExp(`^${prefix}_(\\d+)$`));
   return m ? Number(m[1]) : 0;
 }
 
-/** 导出当前内存里的全部状态（存档用，深拷贝）。 */
-function exportSnapshot() {
+/** 清空当前内存里的全部状态（方向、聊天、任务、记录、成员），计数器和运行时间保留。 */
+function clearState() {
+  counters.agent = 0;
+  counters.msg = 0;
+  counters.task = 0;
+  counters.note = 0;
+  state.directive = null;
+  state.agents = [];
+  state.messages = [];
+  state.tasks = [];
+  state.notes = [];
+}
+
+/** 当前是否有值得保存的内容（清空后、刚启动的空团队返回 false）。 */
+function hasContent() {
+  return !!(state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
+}
+
+/** 导出当前内存里的全部状态（保存到 .vt-agent/state.json 用，深拷贝）。 */
+function exportState() {
   return JSON.parse(
     JSON.stringify({
-      format: 2,
+      format: 3,
       counters: { ...counters },
       directive: state.directive,
       agents: state.agents.map((a) => ({
@@ -539,35 +557,39 @@ function exportSnapshot() {
   );
 }
 
-/** 用存档整体替换当前内存状态（全量恢复：聊天、任务、记录、成员、方向）。 */
-function loadSnapshot(snapshot) {
-  const inCounters = snapshot.counters || {};
+/**
+ * 用保存的数据整体替换当前内存状态（启动自动恢复全量状态：聊天、任务、记录、成员、方向）。
+ * 静默恢复，不往聊天流里写“已载入存档”之类的系统消息。
+ */
+function loadState(saved) {
+  clearState();
+  const inCounters = saved.counters || {};
   const maxOf = (arr, prefix) => (arr || []).reduce((m, x) => Math.max(m, idSuffix(x && x.id, prefix)), 0);
-  counters.agent = Math.max(Number(inCounters.agent) || 0, maxOf(snapshot.agents, 'agent'));
-  counters.msg = Math.max(Number(inCounters.msg) || 0, maxOf(snapshot.messages, 'msg'));
-  counters.task = Math.max(Number(inCounters.task) || 0, maxOf(snapshot.tasks, 'task'));
-  counters.note = Math.max(Number(inCounters.note) || 0, maxOf(snapshot.notes, 'note'));
+  counters.agent = Math.max(Number(inCounters.agent) || 0, maxOf(saved.agents, 'agent'));
+  counters.msg = Math.max(Number(inCounters.msg) || 0, maxOf(saved.messages, 'msg'));
+  counters.task = Math.max(Number(inCounters.task) || 0, maxOf(saved.tasks, 'task'));
+  counters.note = Math.max(Number(inCounters.note) || 0, maxOf(saved.notes, 'note'));
 
-  state.directive = snapshot.directive
-    ? { text: snapshot.directive.text, by: snapshot.directive.by || { id: 'snapshot', name: '存档', role: 'system' }, at: snapshot.directive.at || now() }
+  state.directive = saved.directive
+    ? { text: saved.directive.text, by: saved.directive.by || { id: 'state', name: '系统', role: 'system' }, at: saved.directive.at || now() }
     : null;
-  state.messages = (snapshot.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
-  state.tasks = (snapshot.tasks || []).map((t) => ({ ...t, log: Array.isArray(t.log) ? t.log : [] }));
-  state.notes = (snapshot.notes || []).map((n) => ({
+  state.messages = (saved.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
+  state.tasks = (saved.tasks || []).map((t) => ({ ...t, log: Array.isArray(t.log) ? t.log : [] }));
+  state.notes = (saved.notes || []).map((n) => ({
     id: n.id || nextId('note'),
     title: n.title,
     body: n.body || '',
     tags: n.tags || [],
-    author: n.author || { id: 'snapshot', name: '存档', role: 'system' },
+    author: n.author || { id: 'state', name: '系统', role: 'system' },
     createdAt: n.createdAt || now(),
     pinned: !!n.pinned,
   }));
-  state.agents = (snapshot.agents || []).map((item) => ({
+  state.agents = (saved.agents || []).map((item) => ({
     id: item.id || nextId('agent'),
     token: item.token || crypto.randomBytes(12).toString('hex'),
     role: item.role === 'manager' ? 'manager' : 'worker',
     name: item.name,
-    duty: item.duty || '（存档成员）',
+    duty: item.duty || '（已保存成员）',
     caps: item.caps || [],
     online: false,
     status: 'offline',
@@ -579,9 +601,6 @@ function loadSnapshot(snapshot) {
     doneCount: item.doneCount || 0,
     archived: !!item.archived,
   }));
-  system(
-    `已载入存档「${snapshot.label}」：${state.messages.length} 条聊天、${state.tasks.length} 个任务、${state.notes.length} 条记录、${state.agents.length} 位成员已全部恢复。`
-  );
 }
 
 /* ------------------------------------------------------------------ 对外快照 */
@@ -665,8 +684,10 @@ module.exports = {
   addNote,
   pinNote,
   deleteNote,
-  exportSnapshot,
-  loadSnapshot,
+  clearState,
+  hasContent,
+  exportState,
+  loadState,
   publicState,
   PRIORITIES,
   TASK_STATUS,

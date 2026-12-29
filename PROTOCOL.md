@@ -48,7 +48,7 @@
 | `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`） |
 | `state.get` | 全部 | 主动拉取当前状态窗口（近 80 条消息 + `totalMessages` + 最新 `rev`） |
 | `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
-| `listening` | worker / manager | 上报“我正在 wait 等待”（`vt-agent/vt.js` 每次 `wait` 自动发送；长等待期间每 15 秒自动续报一次）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
+| `listening` | worker / manager | 上报“我正在 wait 等待”（`.vt-agent/vt.js` 每次 `wait` 自动发送；长等待期间每 15 秒自动续报一次）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
 | `rename` | worker / manager | 给自己改名，`{"type":"rename","name":"小王"}`；重名同样自动加后缀，回应 `type:"renamed"` |
 | `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
 | `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review） |
@@ -64,29 +64,29 @@
 | `answer` | human / manager | 答复提问 |
 | `heartbeat` | 全部 | 可选的心跳消息；服务端不设空闲超时，不发也不会被踢 |
 
-## 2. 等待循环（vt-agent/vt.js）与断线
+## 2. 等待循环（.vt-agent/vt.js）与断线
 
-服务端不会叫醒一个已经结束回合的模型；所以官方接入器 `vt-agent/vt.js` 提供阻塞式 `wait` 长轮询，AI 必须无限循环 `wait → 处理事件 → 立刻再 wait`，直到被队长断开（`kicked`）：
+服务端不会叫醒一个已经结束回合的模型；所以官方接入器 `.vt-agent/vt.js` 提供阻塞式 `wait` 长轮询，AI 必须无限循环 `wait → 处理事件 → 立刻再 wait`，直到被队长断开（`kicked`）：
 
 ```
-node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
-# 地址自动读 vt-agent/runtime.json（--url 只在没有该文件时兜底）；输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」
-node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 [--quiet]     # 1~300 秒，默认 280；有事件立刻返回，无事件返回 NO_EVENT
-node vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执；也支持 @payload.json / --chat "文本" / --stdin
-node vt-agent/vt.js state --slot 研发_VEGA-a3f9                          # 默认摘要（方向/成员/任务/记录/最近25条）；--full 完整状态；--section/--since/--messages/--limit 可细查
-node vt-agent/vt.js status --slot 研发_VEGA-a3f9                         # 实时状态（不打印 token）
-node vt-agent/vt.js list                                                # 列出所有接入器槽位
-node vt-agent/vt.js log --slot 研发_VEGA-a3f9 --tail 40                  # 本地时间日志
-node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只有人类叫停才用
+node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
+# 地址自动读 .vt-agent/runtime.json（--url 只在没有该文件时兜底）；输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」
+node .vt-agent/vt.js wait --slot 研发_VEGA-a3f9 [--quiet]     # 1~300 秒，默认 280；有事件立刻返回，无事件返回 NO_EVENT
+node .vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执；也支持 @payload.json / --chat "文本" / --stdin
+node .vt-agent/vt.js state --slot 研发_VEGA-a3f9                          # 默认摘要（方向/成员/任务/记录/最近25条）；--full 完整状态；--section/--since/--messages/--limit 可细查
+node .vt-agent/vt.js status --slot 研发_VEGA-a3f9                         # 实时状态（不打印 token）
+node .vt-agent/vt.js list                                                # 列出所有接入器槽位
+node .vt-agent/vt.js log --slot 研发_VEGA-a3f9 --tail 40                  # 本地时间日志
+node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只有人类叫停才用
 ```
 
 - 唯一槽位（系统分配）：每次 `start` 都会生成一个带随机短码的唯一槽位（如 `研发_VEGA-a3f9`），**不按名字复用**；两个同名 AI 各自 `start` 各有各的 daemon 和事件队列，不会串话。只有显式 `start --slot <已有槽位>` 才会恢复/复用那个会话。后续 `wait/send/state/status/stop` 一律带 `--slot <你的槽位>`；都没带且只有一个接入器时会自动选中，多个并存时会报错并列出所有槽位。`--name` 仅作单接入器兜底，同名会直接报错要求用 `--slot`。
 - 服务端身份同样按 id 不按名字：每个成员有唯一 `agent id`（`agent_1`、`agent_2`…），`task.assign` / `agent.kick` / 消息 `from.id` 全按 id；重名自动加 `-2` 后缀只影响显示名。
-- `start` 在后台常驻一个 daemon（`vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
-- 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
+- `start` 在后台常驻一个 daemon（`.vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
+- 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/.vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
 - `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`），或 `NO_EVENT`。默认最多等 280 秒（可设 1~300 秒），收到事件立刻返回；空闲时只在超时后唤醒一次模型，省 Token 又保证秒回。旧参数 `--follow --count N` 已废弃，传入也按单次等待处理、不会攒批。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，等待超过 15 秒会自动续报，所以名册在整段长等待里保持「监听中」。
 - `state` 默认来自服务端权威状态（经 `GET /api/state` 取摘要窗口）并合并 daemon 实时在线/监听字段，不再把整份历史塞给模型；需要全量时才 `--full`。
-- 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/vt-agent/vt.js`；存档在 `vt-agent/snapshot.json`（每个项目唯一一份），接入器数据在 `vt-agent/agents/`，全部收在 `vt-agent/` 一个文件夹里。
+- 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/.vt-agent/vt.js`；软件 exe、保存数据 `state.json`（每 10 分钟自动保存/手动保存，保存即覆盖）、接入器数据 `agents/` 全部收在 `.vt-agent/` 一个文件夹里，项目根目录不放软件文件。
 - 服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。心跳消息可选：
 
 ```json
@@ -103,20 +103,20 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只
 | --- | --- |
 | `welcome` | 握手成功，附 about、规则、功能清单、`rev` 与最近 80 条消息的状态窗口 |
 | `tools` | 对 `tools.list` 的回应：`{ about, tools, rulesVersion }` |
-| `state` | 完整状态快照 `{ type, rev, state, reset? }`（首次连接、`state.get`、或快照 `load` 后下发） |
+| `state` | 完整状态快照 `{ type, rev, state, reset? }`（首次连接、`state.get`、或清空数据后下发，`reset:true` 表示整体重置） |
 | `state.patch` | 增量状态 `{ type, rev, baseRev, changes: { directive?, agents?, tasks?, notes?, messages? }, server, totalMessages }`：`changes` 只含变化的键，`messages` 只含上次 `rev` 之后的新消息（约 40ms 合并一次）；客户端发现 `baseRev` 不等于本地 `rev` 时发 `state.get` 重新同步 |
 | `error` | `{ code, message, ref }` |
 | `renamed` | 对 `rename` 的回应：`{ name 最终名, requested, changed, previously, renamed }` |
 | `task.created` | 仅回给创建者，含新任务 `id` |
 | `question.created` | 仅回给提问者，含消息 `id` |
 | `note.created` | 仅回给写入者，含记录 `id` |
-| `snapshot.saved` / `snapshot.loaded` | 存档结果 |
+| `state.saved` / `state.cleared` | 手动保存完成 / 清空完成（仅发给发起操作的 human） |
 
 `state` 结构：
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.15", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.16", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
@@ -126,7 +126,7 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只
 }
 ```
 
-`messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与存档最多保留最近 **5000** 条消息；WebSocket `welcome` / `state` / `state.patch` 只带最近 80 条的窗口，更早历史用 `GET /api/messages` 翻页获取。
+`messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与保存数据最多保留最近 **5000** 条消息；WebSocket `welcome` / `state` / `state.patch` 只带最近 80 条的窗口，更早历史用 `GET /api/messages` 翻页获取。
 
 **消息投递规则（减噪）**：`text` 若带 `to`，只投递给 `to` 里的成员（经理也不收定向给别人的）；否则若消息提及我（`mentionIds` 含我的 id 或 `*`、正文 `@我`）或 `replyToFrom` 是我，则投递给我；其余普通 `text` 只投递给经理。`directive` 投递全员；`task` 类消息只投递给经理、任务负责人和创建者；`system` / `question` / `answer` 不进入员工事件流（`answer` 只给经理）。
 
@@ -162,8 +162,8 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只
 | `agent.kick` | 仅 human | `agentId`：队长主动断开该成员连接并移出名册（唯一能断人的方式）；被断开的成员先收到 `error.code=kicked` 再 `close(4001)` |
 | `note.pin` | manager / human | `noteId`、`pinned` |
 | `note.delete` | 作者本人 / human | `noteId` |
-| `snapshot.save` | 仅 human | 无字段（保存全量状态：方向/聊天/任务/记录/成员，写入唯一存档 `vt-agent/snapshot.json`，覆盖旧存档） |
-| `snapshot.load` | 仅 human | 无字段（载入唯一存档，整体替换内存状态；在线成员按 token 挂回，其余需重新 hello） |
+| `state.save` | 仅 human | 无字段（把当前全量状态：方向/聊天/任务/记录/成员保存到唯一文件 `.vt-agent/state.json`，保存即覆盖；不会往聊天流写系统消息） |
+| `state.clear` | 仅 human | 无字段（删除 `.vt-agent/state.json` 并清空当前内存状态；在线 AI 收到 `error.code=kicked` 后被断开，不会自动重连回来） |
 | `state.get` | 全部 | 无 |
 | `tools.list` | 全部 | 无 |
 
@@ -211,10 +211,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | GET | `/api/messages` | 聊天历史分页：`?before=<msgId>&limit=1..200`（默认 100），返回 `{ messages, totalMessages, hasMore, nextBefore }` |
 | GET | `/api/rules` | 硬性规则文本 |
 | GET | `/api/tools` | 系统自述、内置能力清单、角色卡片（`cards`）与本次运行地址 |
-| GET | `/api/snapshots` | 当前唯一存档信息（`{ snapshot: meta | null }`） |
-| POST | `/api/snapshots` | 保存当前全部状态到唯一存档（覆盖） |
-| POST | `/api/snapshots/load` | 载入唯一存档 |
-| DELETE | `/api/snapshots` | 删除唯一存档 |
+| GET | `/api/save-info` | 当前唯一保存数据摘要与自动保存间隔：`{ saved: meta | null, autoSaveMs, file: ".vt-agent/state.json" }` |
 
 ## 8. 最小客户端示例（Node）
 
