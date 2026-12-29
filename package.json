@@ -1,6 +1,6 @@
 {
   "name": "virtual-team",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "private": true,
   "description": "AI 虚拟团队指挥系统：WebSocket 连接 AI 经理与 AI 员工，网页作为人类队长的指挥台",
   "main": "server/index.js",

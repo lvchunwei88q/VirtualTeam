@@ -315,8 +315,46 @@ function writeAppLog(text) {
 
 let appWindow = null;
 let shuttingDown = false;
+let windowMode = false;
+let humanClients = 0;
+let humanHelloLogged = false;
+let humanCloseTimer = null;
+const WINDOW_CLOSE_GRACE_MS = 5000;
 
-/** 关闭后台服务并退出进程（前端窗口关闭时调用） */
+/**
+ * 打包 exe 的窗口生命周期：Windows 上 Edge 的启动进程有时会立刻退出（把窗口交接给已有浏览器进程），
+ * 所以不能用子进程 exit 判断窗口关闭。改为监听前端页面的 WebSocket（role=human）连接：
+ * 所有前端连接断开后等 5 秒（覆盖刷新页面 2.2 秒重连）仍没有连接，才认为窗口已关、退出后台。
+ */
+ws.setLifecycleHooks({
+  onHumanHello() {
+    if (!windowMode) return;
+    humanClients += 1;
+    if (humanCloseTimer) {
+      clearTimeout(humanCloseTimer);
+      humanCloseTimer = null;
+    }
+    if (!humanHelloLogged) {
+      humanHelloLogged = true;
+      writeAppLog('前端页面已连接');
+    }
+  },
+  onHumanClose() {
+    if (!windowMode) return;
+    humanClients = Math.max(0, humanClients - 1);
+    if (humanClients > 0 || shuttingDown) return;
+    if (humanCloseTimer) clearTimeout(humanCloseTimer);
+    humanCloseTimer = setTimeout(() => {
+      humanCloseTimer = null;
+      if (humanClients === 0 && !shuttingDown) {
+        writeAppLog(`前端页面已关闭（超过 ${WINDOW_CLOSE_GRACE_MS / 1000} 秒未重新连接），后台服务随之退出`);
+        shutdown(0);
+      }
+    }, WINDOW_CLOSE_GRACE_MS);
+  },
+});
+
+/** 关闭后台服务并退出进程 */
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -335,8 +373,8 @@ function shutdown(code = 0) {
 
 /**
  * 打包 exe 启动：只开一个独立前端窗口（无地址栏/标签页、无后台命令行黑窗），
- * 由系统自带 Edge/Chrome 的 app 模式承载；返回窗口进程（用它判断前端窗口是否被关闭）。
- * 使用 vt-agent/window-profile 独立配置目录，保证窗口进程生命周期只跟这个窗口走，不受用户日常浏览器影响。
+ * 由系统自带 Edge/Chrome 的 app 模式承载。
+ * 使用 vt-agent/window-profile 独立配置目录，避免受用户日常浏览器影响；窗口是否关闭由前端 WebSocket 判断（见上方 hooks）。
  */
 function openAppWindow(url) {
   try {
@@ -441,18 +479,15 @@ listenAuto()
 
     // 打包成 exe 双击启动时：只显示前端窗口，关掉窗口后台服务一起退出；设 VT_NO_OPEN=1 可只起后台（测试用）
     if (runtime.packaged && !process.env.VT_NO_OPEN) {
+      windowMode = true;
       appWindow = openAppWindow(runtime.httpUrl());
       if (appWindow) {
-        appWindow.once('exit', (code, signal) => {
-          writeAppLog(`前端窗口已关闭（code=${code} signal=${signal || ''}），后台服务随之退出`);
-          shutdown(0);
-        });
+        // 只记录异常；正常 exit 可能只是 Edge 启动进程交接后退出，不能据此关闭后台
         appWindow.once('error', (err) => {
           writeAppLog(`前端窗口进程错误：${err.message}`);
-          shutdown(1);
         });
       } else {
-        writeAppLog('没有可用 Edge/Chrome app 窗口，已回退系统默认浏览器（后台不会随窗口关闭）');
+        writeAppLog('没有可用 Edge/Chrome app 窗口，已回退系统默认浏览器（关闭前端页面 5 秒后后台同样退出）');
       }
     }
   })

@@ -132,6 +132,12 @@ function error(client, code, message, ref, extra) {
 const isManager = (c) => c.role === 'manager' || c.role === 'human';
 const actor = (client) => ({ id: client.id, name: client.name, role: client.role });
 
+// 打包版的“前端窗口关闭 → 后台退出”靠前端 WebSocket 连接生命周期判断（不再信任 Edge 启动进程的 exit）
+let lifecycle = {};
+function setLifecycleHooks(hooks) {
+  lifecycle = hooks || {};
+}
+
 function requireRole(client, roles, action) {
   if (!roles.includes(client.role)) {
     error(client, 'forbidden', `当前身份（${client.role || '未登录'}）不能执行 ${action}`);
@@ -154,6 +160,7 @@ function onHello(client, msg) {
     send(client, welcomeFor(client));
     // 队长接入不写聊天流：连接态由网页顶栏指示，空台应保持干净
     broadcastState();
+    if (typeof lifecycle.onHumanHello === 'function') lifecycle.onHumanHello(client);
     return;
   }
 
@@ -611,6 +618,7 @@ function attach(server) {
       } else if (client.role === 'human') {
         // 队长刷新页面就是一次断开重连，不写系统消息，避免刷屏；连接态由网页顶栏指示
         broadcastState();
+        if (typeof lifecycle.onHumanClose === 'function') lifecycle.onHumanClose(client);
       }
       if (!clients.size) {
         clearTimeout(broadcastTimer);
@@ -638,4 +646,4 @@ function attach(server) {
   return wss;
 }
 
-module.exports = { attach, broadcastState, broadcast, rebindAfterSnapshot };
+module.exports = { attach, broadcastState, broadcast, rebindAfterSnapshot, setLifecycleHooks };
