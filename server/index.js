@@ -14,18 +14,8 @@ const RULES = require('./rules');
 const CAPS = require('./capabilities');
 const runtime = require('./runtime');
 
-// 打包时由 scripts/build.js 生成的静态资源内嵌表（index.html / styles.css / app.js / 图标）
-// 存在则优先用它，开发模式没有这个文件时走 public/ 目录
-let EMBEDDED = null;
-try {
-  // eslint-disable-next-line global-require
-  EMBEDDED = require('./embedded.cjs');
-} catch {
-  EMBEDDED = null;
-}
-
 const ROOT = runtime.projectRoot;
-const PUBLIC = path.join(ROOT, 'public');
+const PUBLIC = runtime.publicDir;
 const HOST = process.env.HOST || '127.0.0.1';
 const PREFERRED_PORT = Number(process.env.PORT || process.env.VT_PORT || 0) || 8787;
 
@@ -37,18 +27,14 @@ const runtimeInfo = () => ({
 
 /**
  * 把官方接入器 vt.js 放到 <项目根目录>/.vt-agent/vt.js（与保存数据、接入器数据同一个文件夹）。
- * 打包形态取内嵌副本；开发形态取仓库里的 agent/vt.js。内容不同才重写。
+ * 打包形态取热更新目录 .vt-agent/app/vt.js；开发形态取仓库里的 agent/vt.js。内容不同才重写。
  */
 function materializeAgentFiles() {
   let buf = null;
-  if (EMBEDDED && EMBEDDED.files && EMBEDDED.files['/agent/vt.js']) {
-    buf = Buffer.from(EMBEDDED.files['/agent/vt.js'], 'base64');
-  } else {
-    try {
-      buf = fs.readFileSync(path.join(__dirname, '..', 'agent', 'vt.js'));
-    } catch {
-      return [];
-    }
+  try {
+    buf = fs.readFileSync(runtime.vtSourceFile);
+  } catch {
+    return [];
   }
   const target = path.join(runtime.vtDir, 'vt.js');
   try {
@@ -63,11 +49,27 @@ function materializeAgentFiles() {
 }
 
 function readVersion() {
-  if (EMBEDDED && EMBEDDED.version) return EMBEDDED.version;
+  if (runtime.packaged) {
+    try {
+      const meta = JSON.parse(fs.readFileSync(path.join(runtime.appDir, 'version.json'), 'utf8'));
+      if (meta && meta.version) return meta.version;
+    } catch {
+      /* ignore */
+    }
+  }
   try {
     return fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
   } catch {
     return '0.0.0.0';
+  }
+}
+
+/** 读取启动器的热更新检查结果（.vt-agent/update-status.json），给 /api/health 用 */
+function readUpdateStatus() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(runtime.vtDir, 'update-status.json'), 'utf8'));
+  } catch {
+    return null;
   }
 }
 
@@ -87,20 +89,11 @@ function serveStatic(req, res, pathname) {
   let rel = decodeURIComponent(pathname);
   if (rel === '/' || rel === '') rel = '/index.html';
 
-  // 打包形态：用内嵌资源
-  if (EMBEDDED && EMBEDDED.files && EMBEDDED.files[rel]) {
-    const buf = Buffer.from(EMBEDDED.files[rel], 'base64');
-    res.writeHead(200, {
-      'content-type': MIME[path.extname(rel).toLowerCase()] || 'application/octet-stream',
-      'cache-control': 'no-store',
-      'content-length': buf.length,
-    });
-    res.end(buf);
-    return;
-  }
-
+  // 始终从当前 publicDir 读取（打包形态就是可热更新的 .vt-agent/app/public）；
+  // 每次请求现读磁盘，热更新替换 app/ 后页面马上生效，不做进程内嵌缓存。
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^([/\\])+/, ''));
-  if (!file.startsWith(PUBLIC)) {
+  const relCheck = path.relative(PUBLIC, file);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
     res.writeHead(403).end('Forbidden');
     return;
   }
@@ -169,7 +162,15 @@ async function handleApi(req, res, url) {
       wsUrl: runtime.wsUrl(),
       projectRoot: runtime.projectRoot,
       packaged: runtime.packaged,
+      appDir: runtime.appDir,
+      update: readUpdateStatus(),
     });
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/shutdown') {
+    json(res, 200, { ok: true });
+    setTimeout(() => shutdown(0), 120);
+    return;
   }
 
   if (req.method === 'GET' && url.pathname === '/api/state') {
@@ -298,48 +299,9 @@ function writeAppLog(text) {
   }
 }
 
-let appWindow = null;
 let shuttingDown = false;
-let windowMode = false;
-let humanClients = 0;
-let humanHelloLogged = false;
-let humanCloseTimer = null;
-const WINDOW_CLOSE_GRACE_MS = 5000;
 
-/**
- * 打包 exe 的窗口生命周期：Windows 上 Edge 的启动进程有时会立刻退出（把窗口交接给已有浏览器进程），
- * 所以不能用子进程 exit 判断窗口关闭。改为监听前端页面的 WebSocket（role=human）连接：
- * 所有前端连接断开后等 5 秒（覆盖刷新页面 2.2 秒重连）仍没有连接，才认为窗口已关、退出后台。
- */
-ws.setLifecycleHooks({
-  onHumanHello() {
-    if (!windowMode) return;
-    humanClients += 1;
-    if (humanCloseTimer) {
-      clearTimeout(humanCloseTimer);
-      humanCloseTimer = null;
-    }
-    if (!humanHelloLogged) {
-      humanHelloLogged = true;
-      writeAppLog('前端页面已连接');
-    }
-  },
-  onHumanClose() {
-    if (!windowMode) return;
-    humanClients = Math.max(0, humanClients - 1);
-    if (humanClients > 0 || shuttingDown) return;
-    if (humanCloseTimer) clearTimeout(humanCloseTimer);
-    humanCloseTimer = setTimeout(() => {
-      humanCloseTimer = null;
-      if (humanClients === 0 && !shuttingDown) {
-        writeAppLog(`前端页面已关闭（超过 ${WINDOW_CLOSE_GRACE_MS / 1000} 秒未重新连接），后台服务随之退出`);
-        shutdown(0);
-      }
-    }, WINDOW_CLOSE_GRACE_MS);
-  },
-});
-
-/** 关闭后台服务并退出进程：退出前把当前状态保存到 .vt-agent/state.json（清空后的空团队不写） */
+/** 关闭服务并退出进程：退出前把当前状态保存到 .vt-agent/state.json（清空后的空团队不写） */
 function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
@@ -354,11 +316,6 @@ function shutdown(code = 0) {
     if (runtime.packaged) writeAppLog(`退出前保存失败：${e.message}`);
   }
   try {
-    if (appWindow && !appWindow.killed) appWindow.kill();
-  } catch {
-    /* ignore */
-  }
-  try {
     server.close();
   } catch {
     /* ignore */
@@ -367,49 +324,12 @@ function shutdown(code = 0) {
 }
 
 /**
- * 打包 exe 启动：只开一个独立前端窗口（无地址栏/标签页、无后台命令行黑窗），
- * 由系统自带 Edge/Chrome 的 app 模式承载。
- * 使用 .vt-agent/window-profile 独立配置目录，避免受用户日常浏览器影响；窗口是否关闭由前端 WebSocket 判断（见上方 hooks）。
+ * 打包 exe 只做服务器 + H5 服务器：启动后用系统默认浏览器打开 H5 页面（普通浏览器标签页，不是独立 app 窗口），
+ * 页面也可以在 VS Code 或其他浏览器里直接访问该地址；关闭页面不会退出服务。设 VT_NO_OPEN=1 可不自动打开。
  */
-function openAppWindow(url) {
+function openBrowserTab(url) {
   try {
     if (process.platform === 'win32') {
-      const pf = process.env.ProgramFiles || 'C:\\Program Files';
-      const pf86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
-      const local = process.env.LOCALAPPDATA || '';
-      const candidates = [
-        process.env.VT_APP_BROWSER,
-        path.join(pf86, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        path.join(pf, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        local && path.join(local, 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
-        path.join(pf, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-        local && path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
-      ].filter(Boolean);
-      const profileDir = path.join(runtime.vtDir, 'window-profile');
-      for (const exe of candidates) {
-        if (!fs.existsSync(exe)) continue;
-        try {
-          fs.mkdirSync(profileDir, { recursive: true });
-          const child = spawn(
-            exe,
-            [
-              `--app=${url}`,
-              '--window-size=1460,940',
-              '--no-first-run',
-              `--user-data-dir=${profileDir}`,
-              '--disable-background-mode',
-              '--disable-features=Translate,msEdgeStartupBoost',
-              '--hide-crash-restore-bubble',
-            ],
-            { stdio: 'ignore', windowsHide: false }
-          );
-          return child;
-        } catch {
-          /* 试下一个 */
-        }
-      }
-      // 兜底：系统默认浏览器打开（无法跟随窗口关闭，后台保持运行）
       spawn('cmd', ['/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
@@ -417,9 +337,8 @@ function openAppWindow(url) {
       spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
   } catch (e) {
-    writeAppLog(`打开前端窗口失败：${e.message}`);
+    writeAppLog(`打开默认浏览器失败：${e.message}`);
   }
-  return null;
 }
 
 /** 把本次运行的端口与地址写进 .vt-agent/runtime.json：官方接入器重连时会自动读取它跟随新端口 */
@@ -435,6 +354,7 @@ function writeRuntimeFile(port, version) {
       httpUrl: runtime.httpUrl(),
       wsUrl: runtime.wsUrl(),
       projectRoot: runtime.projectRoot,
+      appDir: runtime.appDir,
       startedAt: Date.now(),
     };
     fs.writeFileSync(path.join(runtime.vtDir, 'runtime.json'), JSON.stringify(payload, null, 2), 'utf8');
@@ -486,6 +406,7 @@ listenAuto()
       `  项目根目录  ${runtime.projectRoot}`,
       `  规则版本    ${RULES.VERSION}`,
       `  运行目录    ${runtime.vtDir}`,
+      `  业务代码    ${runtime.appDir}${runtime.packaged ? '（可热更新：server.cjs + public/ + vt.js）' : '（仓库源码）'}`,
       `  运行端口    ${port}（已写入 .vt-agent/runtime.json，接入器重连会自动跟随）`,
       `  保存文件    ${path.relative(runtime.projectRoot, persist.FILE)}（每 ${autoMinutes} 分钟自动保存，可手动保存/清空；保存即覆盖）`,
       `  上次保存    ${restoredMeta ? `已恢复 ${restoredMeta.messageCount} 条聊天、${restoredMeta.taskCount} 个任务、${restoredMeta.noteCount} 条记录、${restoredMeta.agentCount} 位成员` : '暂无（首次保存后下次启动自动恢复）'}`,
@@ -495,20 +416,15 @@ listenAuto()
       '',
     ];
     console.log(lines.join('\n'));
-    if (runtime.packaged) writeAppLog(`启动 ${version} · ${runtime.httpUrl()} · 项目根目录 ${runtime.projectRoot}`);
+    const upd = readUpdateStatus();
+    if (runtime.packaged) {
+      writeAppLog(`启动 ${version} · ${runtime.httpUrl()} · 项目根目录 ${runtime.projectRoot}${upd && upd.message ? ' · 更新：' + upd.message : ''}`);
+    }
 
-    // 打包成 exe 双击启动时：只显示前端窗口，关掉窗口后台服务一起退出；设 VT_NO_OPEN=1 可只起后台（测试用）
+    // 打包 exe 只做服务器 + H5 服务器：自动用默认浏览器打开页面（可在浏览器或 VS Code 里访问同一地址）；
+    // 关掉页面不会退出服务；要停止服务用页面「保存 → 停止服务器」或任务管理器结束 VirtualTeam.exe
     if (runtime.packaged && !process.env.VT_NO_OPEN) {
-      windowMode = true;
-      appWindow = openAppWindow(runtime.httpUrl());
-      if (appWindow) {
-        // 只记录异常；正常 exit 可能只是 Edge 启动进程交接后退出，不能据此关闭后台
-        appWindow.once('error', (err) => {
-          writeAppLog(`前端窗口进程错误：${err.message}`);
-        });
-      } else {
-        writeAppLog('没有可用 Edge/Chrome app 窗口，已回退系统默认浏览器（关闭前端页面 5 秒后后台同样退出）');
-      }
+      openBrowserTab(runtime.httpUrl());
     }
   })
   .catch((err) => {

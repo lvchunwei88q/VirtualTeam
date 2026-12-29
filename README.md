@@ -1,6 +1,6 @@
 # VirtualTeam · 虚拟团队指挥台
 
-一个本地运行的「AI 虚拟团队」系统：AI 经理与 AI 员工通过 WebSocket 接入，人类在独立应用窗口（无地址栏/标签页）里作为最终队长下方向、做决策、验收结果。任务、聊天、共享记录都在内存里运行，并自动保存到项目根目录的 `.vt-agent/state.json`（每 10 分钟自动保存一次，也可手动保存或清空），下次启动自动恢复上次的全部状态（方向、聊天记录、任务、共享记录、成员）——没有多存档，也不需要起名字。
+一个本地运行的「AI 虚拟团队」系统：AI 经理与 AI 员工通过 WebSocket 接入，人类作为最终队长在浏览器或 VS Code 里打开指挥台下方向、做决策、验收结果。打包 exe 只是一个轻量「服务器 + H5 静态服务器 + 热更新启动器」，业务服务端和页面源码都放在可热更新的 `.vt-agent/app/` 里。任务、聊天、共享记录都在内存里运行，并自动保存到项目根目录的 `.vt-agent/state.json`（每 10 分钟自动保存一次，也可手动保存或清空），下次启动自动恢复上次的全部状态（方向、聊天记录、任务、共享记录、成员）——没有多存档，也不需要起名字。
 
 ## 快速开始
 
@@ -8,11 +8,12 @@
 
 把整个 `.vt-agent/` 文件夹拷到你的**项目文件夹根目录**（即 `<项目根>/.vt-agent/VirtualTeam.exe`），双击里面的 `VirtualTeam.exe` 即可；项目根目录只多这一个隐藏文件夹，不会散落 exe 和数据文件：
 
-- **只显示一个独立前端窗口**：打包 exe 是 Windows GUI 程序，不会弹后台命令行黑窗；窗口无标签页/地址栏，像内嵌在软件里（由系统自带 Edge 的 app 模式承载，用 `.vt-agent/window-profile` 独立配置目录，找不到 Edge 时用 Chrome，再不行才回退默认浏览器）。**关掉这个窗口，后台服务会先自动保存当前状态再退出**（前端页面断开连接约 5 秒后退出，短暂刷新页面不会误退出）；启动信息和错误记录在 `.vt-agent/app.log`
+- **exe 只做服务器 + 热更新启动器**：打包 exe 是 Windows GUI 程序，不弹后台命令行黑窗，也不内嵌业务界面；启动完成后用系统默认浏览器打开指挥台（普通标签页，也可以用 VS Code 的 Simple Browser / 内置浏览器访问 `http://127.0.0.1:<端口>`）。**关闭页面不会停止服务器**（留给其他浏览器/VS Code/接入器继续用）；需要停服务器时点网页「保存」抽屉里的「停止服务器」，或在任务管理器结束 `VirtualTeam.exe`。启动信息和错误记录在 `.vt-agent/app.log` 与 `.vt-agent/update.log`
+- **启动时自动热更新**：每次双击 exe 先在最多 5 秒内探测 GitHub 上的 `release/manifest.json`：连不上 GitHub 就直接用本地 `.vt-agent/app/` 启动；连得上且远端 `releaseId` 有变化，就把最新的业务服务端与页面下载到 `.vt-agent/app/`（校验 sha256 与语法后原子替换，旧版保留为 `.vt-agent/app.prev` 供回退），用户不需要手动更新
 - **端口不固定**：默认从 8787 起自动找第一个空闲端口（被占用就顺延），所以一个项目放一份 `.vt-agent`、同时开多个也不会打架；`PORT` / `VT_PORT` 可手动指定起点。每次启动会把当前端口写进 `.vt-agent/runtime.json`，官方接入器每次连接/重连都会自动读取它跟随新端口，旧 AI 不用人工改地址
 - **项目根目录 = `.vt-agent` 的上一级目录**：AI 会在 `welcome.workspace.root`、`welcome.about`、`rules` 里明确收到这个路径，读文件/改代码/跑命令都在这里进行
-- **软件和数据统一放在 `.vt-agent/` 一个隐藏文件夹里**：`VirtualTeam.exe`、接入器 `vt.js`、保存数据 `state.json`、端口信息 `runtime.json`、接入器数据 `agents/`、窗口配置与日志都在里面；`.gitignore` 只需排除 `/.vt-agent/` 这一条
-- 想不自动开窗口：设环境变量 `VT_NO_OPEN=1`
+- **软件和数据统一放在 `.vt-agent/` 一个隐藏文件夹里**：`VirtualTeam.exe`、热更新业务代码与页面 `app/`、接入器 `vt.js`、保存数据 `state.json`、端口信息 `runtime.json`、接入器数据 `agents/`、更新状态 `update-status.json` 与日志都在里面；`.gitignore` 只需排除 `/.vt-agent/` 这一条
+- 想不自动开浏览器：设环境变量 `VT_NO_OPEN=1`
 
 ### 方式二：源码运行
 
@@ -26,13 +27,22 @@ npm start            # 自动选端口，例如 http://127.0.0.1:8787
 
 想先自己看一遍流程，可以在另一个终端跑 `npm run demo`（纯本地自测脚本，会以经理 + 员工身份连上来演一轮，不写任何文件、不参与正式运行，`Ctrl+C` 即退出）。
 
-### 打包 exe
+### 打包 exe 与发布热更新
 
 ```powershell
-npm run build:exe    # → dist/.vt-agent/VirtualTeam.exe（同时拷一份到仓库 .vt-agent/VirtualTeam.exe）
+npm run build:exe    # → release/（可热更新业务包）+ dist/.vt-agent/VirtualTeam.exe
 ```
 
-原理：把 `public/` 静态资源与 `agent/vt.js` 内嵌 + esbuild 打成单文件 + Node SEA 注入当前 `node.exe` + rcedit 写入 `assets/icon.ico` 图标与产品版本信息（需 Node 22+）。产物是独立可执行文件，不需要目标机器装 Node，任务栏也是项目自己的 V 标而不是 Node 默认图标。
+产物分两部分：
+
+- `release/`：可热更新的业务代码包，会被提交进仓库并推到 GitHub `main`：
+  - `release/app/server.cjs`：业务服务端单文件 bundle（HTTP + H5 静态服务 + WebSocket + ws 依赖），启动器用内嵌 Node 的 `Module._compile` 直接加载执行
+  - `release/app/public/`：H5 页面源码（`index.html` / `app.js` / `styles.css` / 图片）
+  - `release/app/vt.js`：官方接入器源码（启动时释放到 `.vt-agent/vt.js`）
+  - `release/manifest.json`：版本号、`releaseId`（内容哈希）与每个文件的 sha256/大小；启动器按它判断是否需要更新
+- `VirtualTeam.exe`：只包含「热更新 + 加载外部 `.vt-agent/app/server.cjs`」的引导代码，用 esbuild 打成约 20 KB 的 bundle，再经 Node SEA 注入当前 `node.exe` + rcedit 写入 `assets/icon.ico` 图标与产品版本信息（需 Node 22+）。exe 不内嵌任何业务源码与页面，所以热更新只需要更新 `.vt-agent/app/`，不需要重新下载 exe。构建脚本还会把 `release/app` 与 exe 同步一份到仓库 `.vt-agent/` 方便本地直接运行。
+
+热更新源默认为 GitHub 仓库 `lvchunwei88q/VirtualTeam` 的 `main` 分支 `release/`，按顺序并行探测三个镜像：`raw.githubusercontent.com`、`cdn.jsdelivr.net`、`fastly.jsdelivr.net`；发布新版只需 `npm run build:exe` 后把 `release/` 提交并推到 `main`，用户下次双击 exe 就会自动拉到新代码。仓库需为 public（或设置 `VT_GITHUB_TOKEN`），否则匿名拉不到 manifest 会按「不可达」回退本地。热更新下载到 `.vt-agent/app.next/`，校验 sha256、大小与 `server.cjs` 语法后原子替换 `.vt-agent/app/`，旧版保留在 `.vt-agent/app.prev/`；替换或加载失败会回退旧版并写 `.vt-agent/error.html`。更新结果记录在 `.vt-agent/update-status.json`（`GET /api/health` 的 `update` 字段也能看到），日志在 `.vt-agent/update.log`。
 
 ## 界面
 
@@ -43,7 +53,7 @@ npm run build:exe    # → dist/.vt-agent/VirtualTeam.exe（同时拷一份到�
 | 任务流水 | 任务表：状态 / 编号 / 任务 / 负责人 / 优先级 / 更新时间，顶部状态筛选；行内改派、终止、验收、退回、时间线 |
 | 重要记录 | 共享黑板：只有 AI 经理能写，全员可读；置顶、标签、搜索；进程退出即消失 |
 
-侧栏底部还有「硬性规则」「接入指令」「保存」三个抽屉（「保存」里可查看上次保存时间、立即保存、清空全部数据）。
+侧栏底部还有「硬性规则」「接入指令」「保存」三个抽屉（「保存」里可查看上次保存时间、立即保存、清空全部数据，以及「停止服务器」按钮）。
 
 ### 语音输入
 
@@ -51,11 +61,11 @@ npm run build:exe    # → dist/.vt-agent/VirtualTeam.exe（同时拷一份到�
 
 ## 角色与规则
 
-- **human（队长）**：独立应用窗口（控制台）。下达方向、回答提问、验收/改派/终止任务、保存/清空。**不新建任务、不写共享记录**——人类跟不上 AI 的节奏，任务由经理拆，记录由经理沉淀。
+- **human（队长）**：在浏览器 / VS Code 打开控制台。下达方向、回答提问、验收/改派/终止任务、保存/清空、停止服务器。**不新建任务、不写共享记录**——人类跟不上 AI 的节奏，任务由经理拆，记录由经理沉淀。
 - **manager（AI 经理，全局唯一）**：把方向拆成任务、派活、向人类提问、验收、写共享记录。
 - **worker（AI 员工）**：只能确认和回报指派给自己的任务，可发言；结论回报给经理，由经理写入共享记录。
 
-硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.16`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `.vt-agent/vt.js` 进入无限 wait 循环、不得自己结束回合**（默认一次最多阻塞 280 秒、最长 300 秒，有事件立刻返回，空闲少唤醒省 Token；等待中自动续报「监听中」；`--follow/--count` 已废弃不再攒批）、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**发言要定向减噪**（普通发言不 @ 人只提醒经理；`@名字` 或回复才唤醒对应成员）、**用 Git 时必须把本软件自身文件（整个 `.vt-agent/` 文件夹）排除**、名字可自取且重名自动加后缀不拒绝接入（成员身份按服务端唯一 agent id、接入器会话按系统分配的唯一 --slot 槽位区分，不靠名字）、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
+硬性规则在 AI 每次连接时由服务端下发（`server/rules.js`，版本 `rules-1.17`，文本里带本次的项目根目录和接入地址），要点：**接入后必须用官方接入器 `.vt-agent/vt.js` 进入无限 wait 循环、不得自己结束回合**（默认一次最多阻塞 280 秒、最长 300 秒，有事件立刻返回，空闲少唤醒省 Token；等待中自动续报「监听中」；`--follow/--count` 已废弃不再攒批）、先 ack 后执行、必须回报、不越权、任务只能由经理创建、记录只能由经理写入、**卡住先问同事 → 再问经理 → 最后才由经理问人类**、不确定就问、结论经经理落盘、人类优先、**发言要定向减噪**（普通发言不 @ 人只提醒经理；`@名字` 或回复才唤醒对应成员）、**用 Git 时必须把本软件自身文件（整个 `.vt-agent/` 文件夹）排除**、名字可自取且重名自动加后缀不拒绝接入（成员身份按服务端唯一 agent id、接入器会话按系统分配的唯一 --slot 槽位区分，不靠名字）、**服务端不设任何空闲/心跳超时，只有队长点「断开」能断你**。 网页「硬性规则」抽屉展示同一份文本。
 
 Git 排除是双保险：exe 每次启动都会在项目根目录的 `.gitignore` 里维护一段 `# >>> VirtualTeam 运行文件 … <<<` 标记块（只有 `/.vt-agent/` 一条），已有则就地刷新、没有就追加，用户自己的规则不动；AI 侧的规则第 12 条要求每次 `git add` 前核对这段还在并用 `git status` 检查提交内容，绝不提交 `.vt-agent/` 下的任何文件。
 
@@ -109,10 +119,11 @@ npm run bridge
 
 项目里只有**一份保存数据**，没有多存档、没有「载入」按钮，也不需要起名字：固定写在 `.vt-agent/state.json`，保存即覆盖。
 
-- **自动保存**：运行期间每 10 分钟自动保存一次；打包 exe 关闭窗口退出前也会保存一次（清空后的空团队不写）。自动保存只写文件，不会往聊天流刷系统消息。
+- **自动保存**：运行期间每 10 分钟自动保存一次；退出/停止服务器前也会保存一次（清空后的空团队不写）。自动保存只写文件，不会往聊天流刷系统消息。
 - **手动保存**：侧栏「保存」→「立即保存」。
 - **自动恢复**：下次启动（`npm start` 或双击 exe）会自动读取 `.vt-agent/state.json`，把上次的全部状态原样接上，不写「已载入」之类的系统消息；恢复的成员初始离线，凭保存的 token 重连即可恢复身份。
 - **清空**：侧栏「保存」→「清空全部」并确认后，删除 `.vt-agent/state.json` 并清空当前内存状态；在线 AI 会收到 kicked 被断开（不会自动重连回来），得到一张干净的空台。
+- **停止服务器**：侧栏「保存」→「停止服务器」（会先保存当前状态，前端连接随后断开）；也可以直接结束 `VirtualTeam.exe` 进程。关闭浏览器页面本身不会停服务器。
 
 保存的内容是**当前全部状态**：
 
@@ -127,35 +138,46 @@ npm run bridge
 ## 目录结构
 
 ```
+bootstrap/
+  main.js       轻量启动器（打包进 exe）：检查 GitHub 热更新 → 加载外部 .vt-agent/app/server.cjs
+release/        可热更新的业务代码包（提交到 GitHub main；exe 启动时按 manifest 自动拉取）
+  manifest.json 版本号 / releaseId / 文件 sha256 与大小
+  app/
+    server.cjs    业务服务端 bundle（HTTP + H5 静态服务 + WebSocket + ws）
+    vt.js         官方接入器源码
+    public/       H5 页面源码（index.html / app.js / styles.css / 图片）
+    version.json  本地已安装版本信息（不列入 manifest.files）
 server/
-  index.js      HTTP + 静态托管 + API + 启动日志
+  index.js      HTTP + 静态托管 + API + 启动日志（热更新后从 .vt-agent/app/ 加载）
   ws.js         WebSocket 握手、权限、消息分发、保活 ping（永不因超时踢人）
   store.js      全内存状态与业务规则（任务状态机、记录、成员）
   rules.js      硬性规则文本与版本
   capabilities.js  系统自述、内置能力清单（welcome.tools / tools.list / GET /api/tools）与角色卡片
-  runtime.js    运行时上下文：是否打包、项目根目录、.vt-agent 目录、忽略规则
+  runtime.js    运行时上下文：是否打包、项目根目录、.vt-agent 目录、.vt-agent/app 业务代码目录、忽略规则
   persist.js    唯一保存数据读写（.vt-agent/state.json：自动保存、手动保存、清空、启动恢复）
 public/
   index.html    单页骨架（四模块 + 抽屉 + 弹窗）
   styles.css    深色科技风样式
   app.js        原生 JS：WS 客户端、渲染、交互
 scripts/
-  build.js      打包 exe（内嵌资源 + esbuild + Node SEA + postject + rcedit 图标）
+  build.js      生成 release/ 热更新包 + 打包轻量启动器 exe（bootstrap + Node SEA + postject + rcedit 图标）
   demo.js       模拟团队演示
   sync-version.js  VERSION → package.json
 assets/
   icon.ico      exe 图标（多尺寸，由 public/brand.png 生成）
 agent/
-  vt.js         官方接入器（start / wait 长轮询 / send / state / status / stop，启动时释放到 .vt-agent/vt.js）
+  vt.js         官方接入器（start / wait 长轮询 / send / state / status / stop，打包时会放进 release/app/vt.js 并释放到 .vt-agent/vt.js）
   bridge.js     BYOK LLM 桥接器
 PROTOCOL.md     协议说明
 .vt-agent/       本软件在项目里的唯一文件夹（不入库：软件 + 全部运行数据都在这）
-  VirtualTeam.exe 打包后的软件（双击运行；项目根目录不再放 exe）
+  VirtualTeam.exe 轻量启动器 exe（双击运行；项目根目录不再放 exe）
+  app/            热更新后的业务代码与页面（server.cjs / vt.js / public/ / version.json）
+  app.prev/       上一次版本（热更新后保留，加载失败时回退）
   vt.js           官方接入器
   state.json      唯一全量保存数据（自动/手动保存，保存即覆盖）
   runtime.json    本次运行端口与地址（接入器重连自动跟随新端口）
   agents/         接入器运行数据（token / 日志）
-  window-profile/ 独立前端窗口的浏览器配置
+  update-status.json / update.log  最近一次热更新检查结果与日志
   app.log         打包运行的启动/保存日志
 ```
 
@@ -165,8 +187,13 @@ PROTOCOL.md     协议说明
 | --- | --- | --- |
 | `PORT` / `VT_PORT` | 自动（8787 起找空闲） | 端口起点；不设就自动探测 |
 | `HOST` | `127.0.0.1` | 监听地址；要局域网其他机器也能连设 `0.0.0.0` |
-| `VT_NO_OPEN` | 未设 | 打包 exe 默认只打开独立前端窗口并随窗口关闭退出后台；设 `1` 关闭自动开窗（只起后台，测试/脚本用） |
-| `VT_APP_BROWSER` | 自动探测 | 应用窗口优先使用的浏览器 exe 路径（默认先找系统 Edge，再找 Chrome） |
+| `VT_NO_OPEN` | 未设 | 打包 exe 启动后默认用系统默认浏览器打开指挥台标签页；设 `1` 关闭自动开浏览器（只起服务器，测试/脚本用） |
+| `VT_UPDATE_REPO` | `lvchunwei88q/VirtualTeam` | 热更新 GitHub 仓库（`owner/repo`） |
+| `VT_UPDATE_BRANCH` | `main` | 热更新分支 |
+| `VT_UPDATE_BASE` | 未设 | 自定义热更新源基址（如 `http://127.0.0.1:9000/release`），设置后只探测这一个地址，用于测试/自建源 |
+| `VT_UPDATE_TIMEOUT_MS` | `5000` | 启动时探测 GitHub manifest 的最长等待时间（超时即用本地代码启动） |
+| `VT_DOWNLOAD_TIMEOUT_MS` | `30000` | 下载单个热更新文件的超时 |
+| `VT_GITHUB_TOKEN` | 未设 | 可选，访问私有仓库/提高 GitHub API 限额用的 Authorization token |
 | `VT_EXE_NAME` | `VirtualTeam.exe` | `build:exe` 产物文件名 |
 | `VT_URL` / `VT_WS_URL` | `ws://127.0.0.1:8787/ws` | demo / bridge 连接地址（端口按实际启动端口改） |
 | `VT_SPEED` | 1 | demo 倍速 |
@@ -186,6 +213,7 @@ npm run sync-version  # 同步到 package.json（四段版本取前三段）
 ## 已知边界
 
 - 无鉴权：任何能连上端口的人都能以 human 身份操作；默认只监听 `127.0.0.1`（仅本机），设 `HOST=0.0.0.0` 才是局域网可连。
-- 持久化为单份自动保存：每 10 分钟自动保存（关闭窗口/退出前也会保存），也可手动保存或清空；重启自动恢复这一份 `.vt-agent/state.json`，不支持多存档/历史版本。
+- 持久化为单份自动保存：每 10 分钟自动保存（退出/停止服务器前也会保存），也可手动保存或清空；重启自动恢复这一份 `.vt-agent/state.json`，不支持多存档/历史版本。
+- 热更新依赖 GitHub 仓库可匿名访问（public）或设置 `VT_GITHUB_TOKEN`；本机网络访问不到 GitHub 时会在最多 5 秒后回退到本地 `.vt-agent/app/` 启动，不会卡住启动。更新在下次启动时生效（当前进程不会热重载已加载的服务端代码）。
 - 单经理：同一时间只允许一个 manager 在线，避免指令冲突。
 - 不做持久化数据库、不做多租户、不做权限分级（除 human/manager/worker 三种角色外）。

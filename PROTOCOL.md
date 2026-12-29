@@ -116,7 +116,7 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.16", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.17", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],

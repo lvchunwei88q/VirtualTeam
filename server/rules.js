@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.16';
+const VERSION = 'rules-1.17';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -82,7 +82,7 @@ ${CAPS.about(rt)}
     服务端会拒绝不合规的消息并返回 error；重复违规的成员会被标记受阻，由经理或人类处理。
 
 12. 用 Git 时必须把本软件自身的文件排除出去（死规矩）
-    这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身。软件和全部运行数据都收在项目根目录的 .vt-agent/ 文件夹里（VirtualTeam.exe、接入器 .vt-agent/vt.js、runtime.json、保存数据 .vt-agent/state.json、接入器数据 .vt-agent/agents/ 等），它不属于项目产物，绝不能提交进项目的 Git 仓库：
+    这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身。软件和全部运行数据都收在项目根目录的 .vt-agent/ 文件夹里（VirtualTeam.exe、热更新的业务代码与页面 .vt-agent/app/、接入器 .vt-agent/vt.js、runtime.json、保存数据 .vt-agent/state.json、接入器数据 .vt-agent/agents/ 等），它不属于项目产物，绝不能提交进项目的 Git 仓库：
     - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块，块里只有一条 /.vt-agent/，不要删掉它，也不要改动块内条目；
     - .gitignore 可能被误删或被覆盖：每次 git add 之前先检查这段块是否还在、是否被 git 忽略；缺了就把 /.vt-agent/ 补进 .gitignore；
     - 禁止用绕过忽略规则的方式把软件文件带进仓库（如 git add -A 前不检查、git add -f 这些路径）；

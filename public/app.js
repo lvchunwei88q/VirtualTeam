@@ -1248,13 +1248,16 @@ async function openSaveDrawer() {
 
   el.drawerBody.innerHTML = `
     <h4>自动保存</h4>
-    <p class="drawer-note" style="margin:0 0 10px">每 ${minutes} 分钟自动保存一次，关闭窗口时也会保存；全部状态（方向、聊天记录、任务、共享记录、成员）固定保存在 <code>.vt-agent/state.json</code>，下次启动自动恢复，不需要起名字，也没有多存档。</p>
+    <p class="drawer-note" style="margin:0 0 10px">每 ${minutes} 分钟自动保存一次，退出/停止服务器前也会保存；全部状态（方向、聊天记录、任务、共享记录、成员）固定保存在 <code>.vt-agent/state.json</code>，下次启动自动恢复，不需要起名字，也没有多存档。</p>
     <h4>当前保存</h4>
     ${info}
     <div class="save-actions"><button class="primary sm" id="saveNow">立即保存</button></div>
     <h4>清空</h4>
     <p class="drawer-note" style="margin:0 0 10px">清空当前全部状态（方向、聊天、任务、记录、成员）并删除 <code>.vt-agent/state.json</code>；在线 AI 会被断开，无法撤销。</p>
-    <div class="save-actions"><button class="soft-btn" id="clearAll" data-tone="danger">清空全部</button></div>`;
+    <div class="save-actions"><button class="soft-btn" id="clearAll" data-tone="danger">清空全部</button></div>
+    <h4>服务器</h4>
+    <p class="drawer-note" style="margin:0 0 10px">关闭浏览器页面不会停止服务器；需要停止时点下面按钮（会先保存当前状态）。下次双击 <code>.vt-agent/VirtualTeam.exe</code> 启动时会先检查热更新。</p>
+    <div class="save-actions"><button class="soft-btn" id="stopServer" data-tone="danger">停止服务器</button></div>`;
 
   $('#saveNow').addEventListener('click', () => {
     send({ type: 'state.save' });
@@ -1263,6 +1266,16 @@ async function openSaveDrawer() {
   $('#clearAll').addEventListener('click', () => {
     if (!confirm('确定清空当前全部状态并删除保存数据吗？在线 AI 也会被断开，无法恢复。')) return;
     send({ type: 'state.clear' });
+  });
+
+  $('#stopServer').addEventListener('click', async () => {
+    if (!confirm('确定停止 VirtualTeam 服务器吗？停止后当前页面会断开。')) return;
+    try {
+      await fetch('/api/shutdown', { method: 'POST' });
+    } catch {
+      /* 服务端关闭时连接可能直接断开 */
+    }
+    toast('服务器已停止', 'ok');
   });
 }
 

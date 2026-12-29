@@ -1,38 +1,42 @@
 'use strict';
 
 /**
- * 打包脚本：把 VirtualTeam 打成单文件 Windows exe（Node SEA）。
+ * 打包脚本：
+ *   1. 生成可热更新的业务代码包 release/（会被 git 跟踪并推到 GitHub）
+ *        release/app/server.cjs      业务服务端单文件 bundle（含 HTTP + H5 静态服务 + WebSocket + ws 依赖）
+ *        release/app/public/         H5 页面源码（index.html / app.js / styles.css / 图片）
+ *        release/app/vt.js           官方接入器源码
+ *        release/manifest.json       版本号 / releaseId / 每个文件的 sha256 与大小
+ *        release/app/version.json    本地已安装版本信息（不列入 manifest.files）
+ *   2. 生成轻量启动器 exe（只包含「热更新 + 加载 .vt-agent/app/server.cjs」的引导代码，不内嵌业务源码）
+ *        dist/.vt-agent/VirtualTeam.exe
+ *        同时复制一份到仓库 .vt-agent/VirtualTeam.exe，并把 release/app 同步到 .vt-agent/app
  *
- *   npm run build:exe   →  dist/.vt-agent/VirtualTeam.exe（并复制一份到仓库 .vt-agent/VirtualTeam.exe）
- *
- * 流程：
- *   1. 把 public/ 下的静态资源 + VERSION + agent/vt.js 生成内嵌表 server/embedded.cjs
- *   2. esbuild 把 server/index.js 连同依赖（ws 等）打成单文件 dist/vt.cjs
- *   3. 用 node --experimental-sea-config 生成 SEA blob
- *   4. 复制当前 node.exe 为 dist/.vt-agent/VirtualTeam.exe，用 postject 注入 blob
- *   5. 用 rcedit 把 assets/icon.ico 与产品版本信息写进 exe（替换 Node 默认图标）
- * 产物是独立的可执行文件，放到任意项目文件夹的 .vt-agent/ 里双击即可：
- *   - 项目根目录 = .vt-agent 的上一级目录（AI 会从 welcome.workspace.root 拿到这个路径）
- *   - 软件与全部运行数据都在 .vt-agent/ 里，项目根目录不放软件文件
- *   - 端口不固定：从 8787 起自动找空闲端口，并以独立应用窗口（无地址栏/标签页）打开控制台
+ * 热更新流程（用户机器上的 VirtualTeam.exe）：
+ *   启动 → 5 秒内探测 GitHub 上的 release/manifest.json → 不可达就直接用本地 .vt-agent/app/
+ *   → 可达且 releaseId 变化则下载到 .vt-agent/app.next/、校验 sha256 与语法后原子替换 .vt-agent/app/
+ *   → 用内嵌 Node 运行时加载执行 .vt-agent/app/server.cjs（只做服务器 + H5 服务器，浏览器/VS Code 访问）
  */
 
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const esbuild = require('esbuild');
 
 const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
+const AGENT_VT = path.join(ROOT, 'agent', 'vt.js');
 const DIST = path.join(ROOT, 'dist');
-const EMBEDDED = path.join(ROOT, 'server', 'embedded.cjs');
-const BUNDLE = path.join(DIST, 'vt.cjs');
+const RELEASE = path.join(ROOT, 'release');
+const RELEASE_APP = path.join(RELEASE, 'app');
+const BUNDLE = path.join(DIST, 'bootstrap.cjs');
 const BLOB = path.join(DIST, 'sea-prep.blob');
 const SEA_CONFIG = path.join(DIST, 'sea-config.json');
 const OUT_EXE = path.join(DIST, '.vt-agent', process.env.VT_EXE_NAME || 'VirtualTeam.exe');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
-/** 把 exe 的 PE 子系统改成 WINDOWS_GUI(2)：启动时只出现前端窗口，不再弹命令行黑窗 */
+/** 把 exe 的 PE 子系统改成 WINDOWS_GUI(2)：只作为后台服务器运行，不弹命令行黑窗 */
 function setGuiSubsystem(exePath) {
   const buf = fs.readFileSync(exePath);
   if (buf.length < 0x40 || buf.toString('ascii', 0, 2) !== 'MZ') throw new Error('不是有效的 PE 文件');
@@ -41,7 +45,7 @@ function setGuiSubsystem(exePath) {
   const opt = pe + 24;
   const magic = buf.readUInt16LE(opt);
   if (magic !== 0x10b && magic !== 0x20b) throw new Error('未知的可选头格式');
-  const subsystemOff = opt + 68; // PE32 与 PE32+ 的 Subsystem 都在可选头偏移 68
+  const subsystemOff = opt + 68;
   const before = buf.readUInt16LE(subsystemOff);
   if (before === 2) return '已是 GUI';
   buf.writeUInt16LE(2, subsystemOff);
@@ -59,42 +63,79 @@ function walk(dir, base = dir, out = []) {
   return out;
 }
 
-function buildEmbedded() {
-  const files = {};
-  for (const full of walk(PUBLIC)) {
-    const rel = '/' + path.relative(PUBLIC, full).split(path.sep).join('/');
-    files[rel] = fs.readFileSync(full).toString('base64');
-  }
-  // 官方接入器：打包时内嵌，exe 启动时释放到 <项目根目录>/.vt-agent/vt.js
-  const vtPath = path.join(ROOT, 'agent', 'vt.js');
-  if (fs.existsSync(vtPath)) files['/agent/vt.js'] = fs.readFileSync(vtPath).toString('base64');
-  const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
-  fs.writeFileSync(EMBEDDED, `module.exports = ${JSON.stringify({ version, files })};\n`, 'utf8');
-  return { count: Object.keys(files).length, version };
+function sha256(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-async function main() {
-  fs.mkdirSync(DIST, { recursive: true });
-  fs.mkdirSync(path.dirname(OUT_EXE), { recursive: true });
+/** 生成 release/ 热更新包：业务服务端 bundle + H5 页面 + vt.js + manifest.json */
+async function buildRelease(version) {
+  fs.rmSync(RELEASE, { recursive: true, force: true });
+  fs.mkdirSync(RELEASE_APP, { recursive: true });
 
-  // 1. 内嵌静态资源
-  const embedded = buildEmbedded();
-  console.log(`[build] 内嵌资源 ${embedded.count} 个，版本 ${embedded.version}`);
-
-  // 2. 打成单文件 CJS（ws 的可选原生依赖标为 external，有 try/catch 兜底）
+  // 1) 业务服务端打成单文件 CJS（所有依赖打包进去，启动器直接加载；只依赖 Node 内置模块）
   await esbuild.build({
     entryPoints: [path.join(ROOT, 'server', 'index.js')],
     bundle: true,
     platform: 'node',
     target: 'node22',
     format: 'cjs',
-    outfile: BUNDLE,
+    outfile: path.join(RELEASE_APP, 'server.cjs'),
     external: ['bufferutil', 'utf-8-validate'],
     logLevel: 'warning',
   });
-  console.log(`[build] 服务端 bundle  ${path.relative(ROOT, BUNDLE)}  ${(fs.statSync(BUNDLE).size / 1024).toFixed(0)} KB`);
 
-  // 3. SEA 配置 + blob
+  // 2) 官方接入器与 H5 源码
+  fs.copyFileSync(AGENT_VT, path.join(RELEASE_APP, 'vt.js'));
+  fs.cpSync(PUBLIC, path.join(RELEASE_APP, 'public'), { recursive: true });
+
+  // 3) 计算文件清单与 releaseId（内容哈希；只要业务代码/页面/版本变化就会触发更新）
+  const files = {};
+  for (const full of walk(RELEASE_APP)) {
+    const rel = path.relative(RELEASE_APP, full).split(path.sep).join('/');
+    if (rel === 'version.json') continue;
+    const buf = fs.readFileSync(full);
+    files[rel] = { sha256: sha256(buf), size: buf.length };
+  }
+  const sorted = Object.keys(files).sort();
+  const releaseId = sha256([version, ...sorted.map((rel) => `${rel}:${files[rel].sha256}`)].join('\n'));
+  const builtAt = new Date().toISOString();
+
+  // 4) 本地版本信息 + 远程 manifest（manifest.files 不含 version.json，启动器下载后自行写入）
+  fs.writeFileSync(
+    path.join(RELEASE_APP, 'version.json'),
+    JSON.stringify({ app: 'VirtualTeam', version, releaseId, builtAt }, null, 2) + '\n',
+    'utf8'
+  );
+  const manifest = {
+    app: 'VirtualTeam',
+    version,
+    releaseId,
+    builtAt,
+    entry: 'server.cjs',
+    files,
+  };
+  fs.writeFileSync(path.join(RELEASE, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+
+  console.log(`[build] 热更新包 release/ · v${version} · ${sorted.length} 个文件 · releaseId=${releaseId.slice(0, 12)}`);
+  return { version, releaseId, builtAt, files: sorted };
+}
+
+/** 生成轻量启动器 exe（热更新 + 加载外部业务代码） */
+async function buildBootstrapExe(version) {
+  fs.mkdirSync(DIST, { recursive: true });
+  fs.mkdirSync(path.dirname(OUT_EXE), { recursive: true });
+
+  await esbuild.build({
+    entryPoints: [path.join(ROOT, 'bootstrap', 'main.js')],
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    outfile: BUNDLE,
+    logLevel: 'warning',
+  });
+  console.log(`[build] 启动器 bundle  ${path.relative(ROOT, BUNDLE)}  ${(fs.statSync(BUNDLE).size / 1024).toFixed(0)} KB`);
+
   fs.writeFileSync(
     SEA_CONFIG,
     JSON.stringify(
@@ -113,21 +154,18 @@ async function main() {
   execFileSync(process.execPath, ['--experimental-sea-config', SEA_CONFIG], { stdio: 'inherit' });
   console.log(`[build] SEA blob  ${(fs.statSync(BLOB).size / 1024).toFixed(0)} KB`);
 
-  // 4. 复制 node.exe，先替换图标（Node 默认图标 → 项目自己的 V 标）并写入产品信息
-  //    注意：必须在 postject 注入之前做——postject 注入后的 exe 用 rcedit 改资源会卡死
   fs.copyFileSync(process.execPath, OUT_EXE);
   const iconPath = path.join(ROOT, 'assets', 'icon.ico');
   if (fs.existsSync(iconPath)) {
     const { rcedit } = require('rcedit');
-    // rcedit 的版本号要求 4 段数字
-    const ver4 = /^\d+\.\d+\.\d+\.\d+$/.test(embedded.version) ? embedded.version : `${embedded.version}.0`;
+    const ver4 = /^\d+\.\d+\.\d+\.\d+$/.test(version) ? version : `${version}.0`;
     await rcedit(OUT_EXE, {
       icon: iconPath,
       'file-version': ver4,
       'product-version': ver4,
       'version-string': {
         ProductName: 'VirtualTeam',
-        FileDescription: 'VirtualTeam · AI 虚拟团队指挥台',
+        FileDescription: 'VirtualTeam · AI 虚拟团队指挥台（服务器 + 热更新启动器）',
         CompanyName: 'VirtualTeam',
         InternalName: 'VirtualTeam',
         OriginalFilename: 'VirtualTeam.exe',
@@ -138,36 +176,36 @@ async function main() {
     console.log('[build] 未找到 assets/icon.ico，跳过图标写入');
   }
 
-  // 5. 注入 SEA blob（postject 只追加 NODE_SEA_BLOB 资源，保留已有图标资源）
   const { inject } = require('postject');
   await inject(OUT_EXE, 'NODE_SEA_BLOB', fs.readFileSync(BLOB), {
     sentinelFuse: FUSE,
     overwrite: true,
   });
-  // 6. 改成 Windows GUI 子系统：双击 exe 不弹命令行黑窗，只显示前端应用窗口
   const sub = setGuiSubsystem(OUT_EXE);
-  console.log(`[build] 已完成（${sub}）  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
+  console.log(`[build] 启动器 exe 已完成（${sub}）  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
 
-  // 顺手在仓库 .vt-agent/ 放一份，方便直接双击；项目根目录不再放 exe
-  if (!process.env.VT_NO_ROOT_COPY && path.dirname(OUT_EXE) !== path.join(ROOT, '.vt-agent')) {
-    const rootDir = path.join(ROOT, '.vt-agent');
-    fs.mkdirSync(rootDir, { recursive: true });
-    const rootExe = path.join(rootDir, path.basename(OUT_EXE));
+  // 同步到仓库 .vt-agent/：方便本地直接运行打包布局（.vt-agent 被 git 忽略；不覆盖 state.json 等数据）
+  if (!process.env.VT_NO_ROOT_COPY) {
+    const vtDir = path.join(ROOT, '.vt-agent');
+    fs.mkdirSync(vtDir, { recursive: true });
+    const appDest = path.join(vtDir, 'app');
+    fs.rmSync(appDest, { recursive: true, force: true });
+    fs.cpSync(RELEASE_APP, appDest, { recursive: true });
+    const rootExe = path.join(vtDir, path.basename(OUT_EXE));
     fs.copyFileSync(OUT_EXE, rootExe);
-    console.log(`[build] 已复制到 ${rootExe}`);
+    console.log(`[build] 已同步到 ${rootExe} 与 ${appDest}`);
   }
 }
 
-main()
-  .catch((err) => {
-    console.error('[build] 失败：', err.message);
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    // 清理内嵌表，避免开发模式读到过期资源
-    try {
-      fs.rmSync(EMBEDDED, { force: true });
-    } catch {
-      /* ignore */
-    }
-  });
+async function main() {
+  const version = fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim();
+  await buildRelease(version);
+  await buildBootstrapExe(version);
+  // 旧版内嵌资源表不再生成；如残留则清掉，避免误导
+  try { fs.rmSync(path.join(ROOT, 'server', 'embedded.cjs'), { force: true }); } catch { /* ignore */ }
+}
+
+main().catch((err) => {
+  console.error('[build] 失败：', err.message);
+  process.exitCode = 1;
+});

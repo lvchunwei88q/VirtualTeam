@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>VirtualTeam · 虚拟团队指挥台</title>
+<link rel="icon" type="image/png" href="/brand.png" />
+<link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+<div class="shell">
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div class="brand-text">
+        <b>VIRTUAL TEAM</b>
+        <span>AI 协作指挥台</span>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-item is-active" data-view="chat">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h16v10.2H9.6L4 19.8V5.5Z"/><path d="M8 9.5h8M8 12.6h5"/></svg>
+        <span class="nav-label">指挥聊天</span>
+        <span class="nav-badge" id="badge-chat">0</span>
+      </button>
+      <button class="nav-item" data-view="roster">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="2.7"/><path d="M3.6 19c0-2.9 2.4-4.7 5.4-4.7s5.4 1.8 5.4 4.7"/><circle cx="17.2" cy="8.2" r="2.1"/><path d="M14.8 13.2c2.8-.4 5.6 1.2 5.6 3.9"/></svg>
+        <span class="nav-label">AI 成员</span>
+        <span class="nav-badge" id="badge-roster">0</span>
+      </button>
+      <button class="nav-item" data-view="tasks">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 6.8h15M4.5 12h15M4.5 17.2h9"/><circle cx="19" cy="17.2" r="1.4" fill="currentColor" stroke="none"/></svg>
+        <span class="nav-label">任务流水</span>
+        <span class="nav-badge" id="badge-tasks">0</span>
+      </button>
+      <button class="nav-item" data-view="memory">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 4.4h10.8v15.2l-5.4-3.1-5.4 3.1z"/></svg>
+        <span class="nav-label">重要记录</span>
+        <span class="nav-badge" id="badge-memory">0</span>
+      </button>
+    </nav>
+
+    <div class="rail-foot">
+      <button class="ghost-btn" id="btn-rules">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 19.6 7v6.2c0 3.4-3.2 6.2-7.6 7.2-4.4-1-7.6-3.8-7.6-7.2V7z"/><path d="M9.4 12.2l1.9 1.9 3.4-3.6"/></svg>
+        硬性规则
+      </button>
+      <button class="ghost-btn" id="btn-join">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.2 13.8 13.8 10.2"/><path d="M8.8 15.2a3.1 3.1 0 0 1 0-4.4l1.8-1.8a3.1 3.1 0 0 1 4.4 0"/><path d="M15.2 8.8a3.1 3.1 0 0 1 0 4.4l-1.8 1.8a3.1 3.1 0 0 1-4.4 0"/></svg>
+        接入指令
+      </button>
+      <button class="ghost-btn" id="btn-save">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7.2h14v12.4H5z"/><path d="M8 4.4h8M8.8 11.4h6.4M8.8 14.6h4.2"/></svg>
+        保存
+      </button>
+    </div>
+  </aside>
+
+  <main class="stage">
+    <header class="topbar">
+      <div class="crumb">
+        <h1 id="viewTitle">指挥聊天</h1>
+        <p id="viewSub">人类下达方向，经理统筹，员工执行</p>
+      </div>
+
+      <button class="directive-chip" id="directiveChip" title="当前方向">
+        <span class="dc-label">方向</span>
+        <span class="dc-text" id="directiveText">尚未下达方向</span>
+      </button>
+
+      <div class="top-actions">
+        <div class="pill" id="connPill"><i></i><span>连接中</span></div>
+        <div class="clock" id="clock">--:--:--</div>
+        <div class="version" id="version">v0.0.0.0</div>
+      </div>
+    </header>
+
+    <div class="views" id="views">
+      <!-- ===== 视图：指挥聊天 ===== -->
+      <section class="view is-active" id="view-chat">
+        <div class="chat">
+          <div class="chat-scroll" id="chatScroll">
+            <div class="chat-empty" id="chatEmpty">
+              <img class="empty-mark" src="/brand.png" alt="" />
+              <p>还没有成员接入</p>
+              <span>让 AI 连上 <code id="wsHint">ws://localhost/ws</code> 就会出现在这里。左下角「接入指令」只有几句话，复制给任意能执行代码的 AI 即可。</span>
+              <button class="soft-btn" id="btnJoinHint">查看接入指令</button>
+            </div>
+          </div>
+
+          <div class="chat-dock">
+            <div class="decision" id="decision" hidden></div>
+            <div class="composer">
+              <div class="composer-head">
+                <div class="modes" id="modes">
+                  <button data-mode="chat" class="is-on">发言</button>
+                  <button data-mode="directive">下达方向</button>
+                </div>
+                <span class="composer-hint">Enter 发送 · Shift + Enter 换行</span>
+              </div>
+              <div class="reply-bar" id="replyBar" hidden>
+                <span id="replyBarText"></span>
+                <button class="soft-btn" id="replyCancel" type="button">取消</button>
+              </div>
+              <textarea id="chatInput" rows="1" placeholder="向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…"></textarea>
+              <div class="composer-foot">
+                <span class="composer-note" id="composerNote">未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方</span>
+                <div class="send-group">
+                  <span class="voice-state" id="voiceState" hidden><i></i>正在听写</span>
+                  <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <rect x="9" y="3.4" width="6" height="10.2" rx="3"/>
+                      <path d="M5.6 11.4a6.4 6.4 0 0 0 12.8 0"/>
+                      <path d="M12 17.8V20.4"/>
+                    </svg>
+                  </button>
+                  <button class="primary" id="chatSend">发送</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===== 视图：AI 成员 ===== -->
+      <section class="view" id="view-roster">
+        <div class="toolbar">
+          <div class="stat-row" id="rosterStats"></div>
+        </div>
+        <div class="roster" id="rosterList"></div>
+      </section>
+
+      <!-- ===== 视图：任务流水 ===== -->
+      <section class="view" id="view-tasks">
+        <div class="task-bar">
+          <div class="seg" id="taskFilter"></div>
+          <div class="task-count" id="taskTotal"></div>
+        </div>
+        <div class="tbl" id="taskList"></div>
+      </section>
+
+      <!-- ===== 视图：重要记录 ===== -->
+      <section class="view" id="view-memory">
+        <div class="memory-bar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.2"/><path d="M15.6 15.6 20 20"/></svg>
+            <input id="noteSearch" placeholder="搜索标题、正文、标签" />
+          </div>
+          <div class="tagbar" id="tagBar"></div>
+          <div class="memory-hint">记录由 AI 经理写入，队长只读</div>
+        </div>
+        <div class="notes" id="noteList"></div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <div class="drawer-head">
+    <h3 id="drawerTitle">面板</h3>
+    <button class="icon-btn" id="drawerClose" aria-label="关闭">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="drawerBody"></div>
+</aside>
+<div class="scrim" id="scrim" hidden></div>
+
+<div class="modal" id="modal" hidden>
+  <div class="modal-card" id="modalCard"></div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

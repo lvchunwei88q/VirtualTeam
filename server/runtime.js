@@ -19,8 +19,11 @@ function detectPackaged() {
 
 /**
  * 新布局：软件自身和全部运行数据统一放在 <项目根目录>/.vt-agent/ 里。
- *   <项目根>/.vt-agent/VirtualTeam.exe   打包后的软件
- *   <项目根>/.vt-agent/vt.js             官方接入器
+ *   <项目根>/.vt-agent/VirtualTeam.exe   轻量启动器：热更新检查 + 加载 app/ 里的业务代码
+ *   <项目根>/.vt-agent/app/server.cjs    可热更新的业务服务端（单文件 bundle）
+ *   <项目根>/.vt-agent/app/public/       可热更新的 H5 页面源码（index.html/app.js/styles.css/图片）
+ *   <项目根>/.vt-agent/app/vt.js         官方接入器源文件（启动时释放到 .vt-agent/vt.js）
+ *   <项目根>/.vt-agent/vt.js             官方接入器（AI 直接调用这个路径）
  *   <项目根>/.vt-agent/runtime.json      本次运行的端口/地址
  *   <项目根>/.vt-agent/state.json        唯一一份保存数据（自动/手动保存，保存即覆盖）
  *   <项目根>/.vt-agent/agents/           接入器槽位数据
@@ -31,6 +34,7 @@ const VT_DIR_NAME = '.vt-agent';
 const packaged = detectPackaged();
 let projectRoot;
 let vtDir;
+let appDir;
 
 if (packaged) {
   const exeDir = path.dirname(process.execPath);
@@ -41,10 +45,16 @@ if (packaged) {
     projectRoot = exeDir;
     vtDir = path.join(projectRoot, VT_DIR_NAME);
   }
+  // 打包形态：业务源码与 H5 页面全部在 .vt-agent/app/，可由热更新整包替换
+  appDir = path.join(vtDir, 'app');
 } else {
   projectRoot = path.join(__dirname, '..');
   vtDir = path.join(projectRoot, VT_DIR_NAME);
+  // 开发形态：直接使用仓库里的源码
+  appDir = projectRoot;
 }
+const publicDir = path.join(appDir, 'public');
+const vtSourceFile = packaged ? path.join(appDir, 'vt.js') : path.join(projectRoot, 'agent', 'vt.js');
 
 /** 兼容旧布局：<项目根>/vt-agent/ 里如有旧存档/接入器数据，复制进 .vt-agent/ 后把旧目录收进 .vt-agent/legacy-backup */
 function migrateLegacyLayout() {
@@ -146,6 +156,9 @@ module.exports = {
   packaged,
   projectRoot,
   vtDir,
+  appDir,
+  publicDir,
+  vtSourceFile,
   VT_DIR_NAME,
   ctx,
   setEndpoint,

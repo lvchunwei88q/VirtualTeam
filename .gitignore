@@ -7,7 +7,6 @@ node_modules/
 dist/
 build/
 out/
-server/embedded.cjs
 *.tsbuildinfo
 
 # 日志与缓存

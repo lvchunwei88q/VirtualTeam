@@ -1,0 +1,37 @@
+{
+  "app": "VirtualTeam",
+  "version": "0.18.0.0",
+  "releaseId": "73c56e32c55d1c1ac92394ab3503fdf1b6db29248cddf80780ba2ca0f2e91142",
+  "builtAt": "2026-12-29T14:16:19.965Z",
+  "entry": "server.cjs",
+  "files": {
+    "public/app.js": {
+      "sha256": "6db86ac0196ad87bfc04c2aec1a51d9e2a85b55c6fdae32522649ea933cd5c0d",
+      "size": 57992
+    },
+    "public/brand.png": {
+      "sha256": "3eab99c7e0aff59c749a211eab00da027e53f94d1e289eadab91ca24ac0f90db",
+      "size": 100887
+    },
+    "public/favicon.png": {
+      "sha256": "eb8dd788a190960736415df1ef24ad1440d4dedc20bea1242257351f57178735",
+      "size": 7269
+    },
+    "public/index.html": {
+      "sha256": "99e09346afa1e30497a27f4e010281ddaeded26bdb77d5a6a65936f0fb0a6596",
+      "size": 7782
+    },
+    "public/styles.css": {
+      "sha256": "fcfaf5fccdcd1f9a52fb9f8b6152797aa0247a3528366bd64c5fd0c5f746354f",
+      "size": 40451
+    },
+    "server.cjs": {
+      "sha256": "f51490f18b9cdd4e7426f3c39a275e0000079eada8deb46f5db7cf6d8907b1ea",
+      "size": 246299
+    },
+    "vt.js": {
+      "sha256": "752386748d87803739f5a4792da3ed72d2130851a89d6e30f8ff7e0f9e11c32a",
+      "size": 55219
+    }
+  }
+}
