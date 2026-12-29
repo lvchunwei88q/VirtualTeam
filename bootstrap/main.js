@@ -16,9 +16,21 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
+const http = require('node:http');
+const https = require('node:https');
+const tls = require('node:tls');
 const { Module } = require('node:module');
 const { spawn } = require('node:child_process');
 const runtime = require('../server/runtime');
+
+// 用系统证书库 + Node 内置根证书做 HTTPS 校验：有些电脑装了代理/杀软根证书，Node 自带根证书不认会导致 fetch failed
+let SYSTEM_CA = [];
+try {
+  if (typeof tls.getCACertificates === 'function') SYSTEM_CA = tls.getCACertificates('system') || [];
+} catch {
+  /* 旧版 Node 没有系统证书 API，退回只用内置根证书 */
+}
+const TLS_CA = [...tls.rootCertificates, ...SYSTEM_CA];
 
 const REPO = String(process.env.VT_UPDATE_REPO || 'lvchunwei88q/VirtualTeam').trim();
 const BRANCH = String(process.env.VT_UPDATE_BRANCH || 'main').trim();
@@ -142,27 +154,59 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+/** 简单 HTTPS/HTTP GET（自动跟随重定向、带超时、使用系统+内置根证书），返回完整 Buffer */
+function httpGetBuffer(url, headers, timeoutMs, redirectsLeft = 3) {
+  return new Promise((resolve, reject) => {
+    let u;
+    try {
+      u = new URL(url);
+    } catch (e) {
+      return reject(new Error('非法地址：' + url));
+    }
+    const isHttps = u.protocol === 'https:';
+    if (!isHttps && u.protocol !== 'http:') return reject(new Error('不支持的协议：' + u.protocol));
+    const opts = {
+      method: 'GET',
+      headers: { ...headers, 'Accept-Encoding': 'identity' },
+    };
+    if (isHttps) opts.ca = TLS_CA;
+    const req = (isHttps ? https : http).request(u, opts, (res) => {
+      const status = res.statusCode || 0;
+      if (status >= 300 && status < 400 && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        const next = new URL(res.headers.location, u).toString();
+        return resolve(httpGetBuffer(next, headers, timeoutMs, redirectsLeft - 1));
+      }
+      if (status < 200 || status >= 300) {
+        res.resume();
+        return reject(new Error(`HTTP ${status}`));
+      }
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks)));
+      res.on('error', reject);
+    });
+    req.setTimeout(timeoutMs, () => {
+      req.destroy(new Error(`连接 GitHub 超时（${timeoutMs}ms）`));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 /** 探测单个源的 manifest；整体超时 timeoutMs */
 async function probeSource(source, timeoutMs) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetch(cacheBust(source.manifestUrl), {
-      signal: ctl.signal,
-      cache: 'no-store',
-      headers: authHeaders('application/vnd.github.raw'),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const manifest = await res.json();
+    const buf = await httpGetBuffer(cacheBust(source.manifestUrl), authHeaders('application/vnd.github.raw'), timeoutMs);
+    const manifest = JSON.parse(buf.toString('utf8').replace(/^\uFEFF/, ''));
     const entry = (manifest && manifest.entry) || 'server.cjs';
     if (!manifest || manifest.app !== 'VirtualTeam' || !manifest.releaseId || !manifest.files || !manifest.files[entry]) {
       throw new Error('manifest 格式不正确');
     }
     return { ok: true, source, manifest };
   } catch (e) {
-    return { ok: false, error: (e && e.name === 'AbortError') ? `连接 GitHub 超时（${timeoutMs}ms）` : ((e && e.message) || String(e)) };
-  } finally {
-    clearTimeout(timer);
+    const msg = (e && e.message) || String(e);
+    return { ok: false, error: msg.includes('超时') ? msg : (msg === 'fetch failed' ? '网络连接失败' : msg) };
   }
 }
 
@@ -198,21 +242,11 @@ function probeManifest(sources, timeoutMs) {
 }
 
 async function fetchBuffer(url, timeoutMs) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetch(cacheBust(url), {
-      signal: ctl.signal,
-      cache: 'no-store',
-      headers: authHeaders('application/vnd.github.raw'),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return Buffer.from(await res.arrayBuffer());
+    return await httpGetBuffer(cacheBust(url), authHeaders('application/vnd.github.raw'), timeoutMs);
   } catch (e) {
-    if (e && e.name === 'AbortError') throw new Error(`下载超时（${timeoutMs}ms）`);
-    throw e;
-  } finally {
-    clearTimeout(timer);
+    if (e && e.message && e.message.includes('超时')) throw e;
+    throw new Error((e && e.message) || String(e));
   }
 }
 
