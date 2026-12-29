@@ -116,6 +116,12 @@ function hhmmss(ts) {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+function hhmm(ts) {
+  const d = new Date(ts || Date.now());
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function since(ts) {
   if (!ts) return '—';
   const diff = Math.max(0, Date.now() - ts);
@@ -368,7 +374,20 @@ function renderDirective(directive) {
 
 /* --------------------------------------------------------- 聊天 */
 
-function messageNode(msg) {
+// 同一个人连续发言（≤2 分钟）归为一组：后续消息不再重复头像/姓名/角色/时间
+const CHAT_GROUP_GAP = 2 * 60 * 1000;
+
+function isGroupContinuation(prev, msg) {
+  if (!prev || !msg || !prev.from || !msg.from) return false;
+  if (prev.kind === 'system' || msg.kind === 'system') return false;
+  if (prev.kind === 'question' || msg.kind === 'question') return false;
+  if ((prev.kind || 'chat') !== (msg.kind || 'chat')) return false;
+  if (prev.from.id !== msg.from.id || prev.from.role !== msg.from.role) return false;
+  const gap = Number(msg.ts) - Number(prev.ts);
+  return gap >= 0 && gap <= CHAT_GROUP_GAP;
+}
+
+function messageNode(msg, cont = false) {
   const wrap = document.createElement('div');
   const isHuman = msg.from.role === 'human';
 
@@ -379,6 +398,7 @@ function messageNode(msg) {
   }
 
   wrap.className = `msg ${isHuman ? 'msg-human' : 'msg-ai'}`;
+  if (cont) wrap.classList.add('is-cont');
   if (msg.kind === 'directive') wrap.classList.add('msg-directive');
   if (msg.kind === 'question') wrap.classList.add('msg-question');
 
@@ -392,28 +412,45 @@ function messageNode(msg) {
 
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
-  meta.innerHTML = `${isHuman ? '' : `<b>${esc(msg.from.name)}</b>`}
+  meta.innerHTML = `<b>${esc(msg.from.name)}</b>
     <span class="tag">${isHuman ? 'HUMAN' : esc(roleTag(msg.from))}</span>
-    <time>${hhmmss(msg.ts)}</time>
-    ${isHuman ? `<b>${esc(msg.from.name)}</b>` : ''}`;
+    <time title="${hhmmss(msg.ts)}">${hhmm(msg.ts)}</time>`;
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
   if (msg.replyToPreview) {
     const quote = document.createElement('div');
     quote.className = 'reply-quote';
-    quote.textContent = `↪ 回复 ${msg.replyToFrom?.name || '成员'}：${msg.replyToPreview}`;
+    const who = String(msg.replyToFrom?.name || '成员');
+    const preview = String(msg.replyToPreview);
+    quote.title = `回复 ${who}：${preview}`;
+    const label = document.createElement('span');
+    label.className = 'reply-label';
+    label.textContent = `↪ ${who}`;
+    const text = document.createElement('span');
+    text.className = 'reply-text';
+    text.textContent = preview;
+    quote.append(label, text);
     bubble.appendChild(quote);
   }
-  bubble.appendChild(document.createTextNode(msg.text || ''));
-
-  const replyBtn = document.createElement('button');
-  replyBtn.className = 'msg-reply';
-  replyBtn.type = 'button';
-  replyBtn.textContent = '回复';
-  replyBtn.title = '回复这条消息';
-  replyBtn.addEventListener('click', () => setReplyTarget(msg));
-  meta.appendChild(replyBtn);
+  const bodyText = String(msg.text || '');
+  const textNode = document.createElement('div');
+  textNode.className = 'bubble-text';
+  textNode.textContent = bodyText;
+  bubble.appendChild(textNode);
+  // 超长消息（任务单、验收报告等）默认折叠 4 行，点击展开全文
+  if (bodyText.length > 220 || bodyText.split('\n').length > 5) {
+    bubble.classList.add('is-clamped');
+    const toggle = document.createElement('button');
+    toggle.className = 'msg-expand';
+    toggle.type = 'button';
+    toggle.textContent = '展开全文';
+    toggle.addEventListener('click', () => {
+      const clamped = bubble.classList.toggle('is-clamped');
+      toggle.textContent = clamped ? '展开全文' : '收起';
+    });
+    bubble.appendChild(toggle);
+  }
 
   if (msg.kind === 'question') {
     if (msg.options?.length) {
@@ -450,8 +487,16 @@ function messageNode(msg) {
     bubble.appendChild(ref);
   }
 
+  const replyBtn = document.createElement('button');
+  replyBtn.className = 'msg-reply';
+  replyBtn.type = 'button';
+  replyBtn.textContent = '回复';
+  replyBtn.title = '回复这条消息';
+  replyBtn.addEventListener('click', () => setReplyTarget(msg));
+
   main.appendChild(meta);
   main.appendChild(bubble);
+  main.appendChild(replyBtn);
   wrap.appendChild(avatar);
   wrap.appendChild(main);
   return wrap;
@@ -531,13 +576,15 @@ function renderChat(data) {
   const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
   let added = 0;
 
-  for (const msg of data.messages) {
+  for (let i = 0; i < data.messages.length; i += 1) {
+    const msg = data.messages[i];
+    const cont = isGroupContinuation(data.messages[i - 1], msg);
     const existing = app.msgNodes.get(msg.id);
     if (existing) {
       const answered = app.renderedQuestionAnswer.get(msg.id);
       const current = msg.answer ? msg.answer.text : null;
       if (msg.kind === 'question' && answered !== current) {
-        const fresh = messageNode(msg);
+        const fresh = messageNode(msg, cont);
         existing.replaceWith(fresh);
         app.msgNodes.set(msg.id, fresh);
         app.renderedQuestionAnswer.set(msg.id, current);
@@ -555,7 +602,7 @@ function renderChat(data) {
       sep.textContent = chatTimeLabel(msg.ts);
       scroll.appendChild(sep);
     }
-    const node = messageNode(msg);
+    const node = messageNode(msg, cont);
     app.msgNodes.set(msg.id, node);
     if (msg.kind === 'question') app.renderedQuestionAnswer.set(msg.id, msg.answer ? msg.answer.text : null);
     scroll.appendChild(node);
