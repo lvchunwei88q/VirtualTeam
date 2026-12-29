@@ -28,8 +28,12 @@ function broadcastState() {
   broadcast({ type: 'state', state: store.publicState() });
 }
 
-function error(client, code, message, ref) {
-  send(client, { type: 'error', code, message, ref: ref || null });
+function error(client, code, message, ref, extra) {
+  const payload = { type: 'error', code, message, ref: ref || null };
+  const seq = extra && extra.clientSeq !== undefined ? extra.clientSeq : client._curSeq;
+  if (seq !== undefined) payload.clientSeq = seq;
+  if (extra && extra.allowed) payload.allowed = extra.allowed;
+  send(client, payload);
 }
 
 const isManager = (c) => c.role === 'manager' || c.role === 'human';
@@ -61,14 +65,14 @@ function onHello(client, msg) {
 
   if (role !== 'manager' && role !== 'worker') {
     error(client, 'bad_role', 'role 只能是 human / manager / worker');
-    return client.ws.close();
+    return client.ws.close(4003, 'bad role');
   }
 
   try {
     let agent = store.findAgentByToken(msg.token);
     if (agent && agent.role !== role) {
       error(client, 'bad_role', `该 token 属于 ${agent.role}，不能以 ${role} 身份接入`);
-      return client.ws.close();
+      return client.ws.close(4003, 'bad role');
     }
     if (agent) {
       store.reviveAgent(agent);
@@ -90,7 +94,16 @@ function onHello(client, msg) {
     send(client, welcomeFor(client));
     broadcastState();
   } catch (err) {
-    if (err instanceof store.RuleError) return error(client, err.code, err.message);
+    if (err instanceof store.RuleError) {
+      error(client, err.code, err.message);
+      // hello 失败必须关连接，避免接入器既没 welcome 又一直挂着等
+      try {
+        client.ws.close(4003, 'hello rejected');
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     throw err;
   }
 }
@@ -146,7 +159,9 @@ function handleToolsList(client) {
 
 function handleChat(client, msg) {
   const text = store.cleanText(msg.text, 4000);
-  store.pushMessage({ from: actor(client), kind: 'text', text, mentions: msg.mentions });
+  const m = store.pushMessage({ from: actor(client), kind: 'text', text, mentions: msg.mentions });
+  const n = Number(String(m.id).split('_')[1]) || 0;
+  return { id: m.id, seq: n, at: m.ts };
 }
 
 function handleDirective(client, msg) {
@@ -233,7 +248,11 @@ function handleTaskReport(client, msg) {
 
 function handleTaskReview(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '验收任务')) return;
-  const approve = msg.decision !== 'reject';
+  const decision = String(msg.decision || '').trim().toLowerCase();
+  if (!['approve', 'reject'].includes(decision)) {
+    return error(client, 'bad_decision', 'decision 只能是 approve 或 reject', msg.type, { clientSeq: msg.clientSeq });
+  }
+  const approve = decision === 'approve';
   const task = store.reviewTask(msg.taskId, actor(client), approve, msg.note);
   store.pushMessage({
     from: actor(client),
@@ -271,11 +290,13 @@ function handleRename(client, msg) {
 
 function handleNoteAdd(client, msg) {
   if (client.role !== 'manager') {
-    send(client, {
-      type: 'error',
-      code: 'forbidden',
-      detail: '只有 AI 经理能写共享记录；队长只读，用方向（directive）或提问驱动经理写入',
-    });
+    error(
+      client,
+      'forbidden',
+      '只有 AI 经理能写共享记录；队长只读，用方向（directive）或提问驱动经理写入',
+      msg.type,
+      { clientSeq: msg.clientSeq }
+    );
     return;
   }
   const note = store.addNote({ title: msg.title, body: msg.body, tags: msg.tags, author: actor(client) });
@@ -358,6 +379,7 @@ function handleAgentKick(client, msg) {
 
 const handlers = {
   chat: handleChat,
+  message: handleChat, // 兼容常见误写：message 等同 chat
   directive: handleDirective,
   question: handleQuestion,
   answer: handleAnswer,
@@ -377,6 +399,7 @@ const handlers = {
   'snapshot.load': handleSnapshotLoad,
   'tools.list': handleToolsList,
 };
+const ALLOWED_TYPES = [...Object.keys(handlers), 'hello', 'heartbeat', 'listening', 'state.get'];
 
 /* ------------------------------------------------------------------ 入口 */
 
@@ -403,10 +426,13 @@ function attach(server) {
       }
       if (!msg || typeof msg.type !== 'string') return error(client, 'bad_message', '缺少 type 字段');
 
+      const curSeq = msg.clientSeq;
+      client._curSeq = curSeq;
       try {
         if (msg.type === 'hello') return onHello(client, msg);
         if (msg.type === 'heartbeat' || msg.type === 'pong') {
           if (client.agent) store.touch(client.agent);
+          if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
           return;
         }
         // 监听上报：官方接入器每次开始 wait 时发送，名册据此显示“监听中 / 未监听”
@@ -415,19 +441,34 @@ function attach(server) {
           const was = store.isListening(client.agent);
           store.markWait(client.agent);
           if (!was) broadcastState();
+          if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
           return;
         }
         if (!client.role) return error(client, 'not_joined', '请先发送 hello');
-        if (msg.type === 'state.get') return send(client, { type: 'state', state: store.publicState() });
+        if (msg.type === 'state.get') {
+          send(client, { type: 'state', state: store.publicState() });
+          if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
+          return;
+        }
 
         const handler = handlers[msg.type];
-        if (!handler) return error(client, 'unknown_type', `未知消息类型：${msg.type}`);
-        handler(client, msg);
+        if (!handler) {
+          return error(client, 'unknown_type', `未知消息类型：${msg.type}（可用：${ALLOWED_TYPES.join(' / ')}）`, msg.type);
+        }
+        const result = handler(client, msg);
+        // 带 clientSeq 的消息回执：发送方（vt.js send）据此确认服务端真的处理成功，而不是假成功
+        if (curSeq !== undefined) {
+          send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: result === undefined ? null : result });
+        }
         broadcastState();
       } catch (err) {
-        if (err instanceof store.RuleError) return error(client, err.code, err.message, msg.type);
+        if (err instanceof store.RuleError) {
+          return error(client, err.code, err.message, msg.type, { clientSeq: curSeq });
+        }
         console.error('[ws] 处理消息失败', msg.type, err);
-        error(client, 'internal', '服务端处理失败：' + err.message);
+        error(client, 'internal', '服务端处理失败：' + err.message, msg.type, { clientSeq: curSeq });
+      } finally {
+        delete client._curSeq;
       }
     });
 

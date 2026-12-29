@@ -848,6 +848,7 @@ code {
 .agent-foot .micro { font-size: 10px; color: var(--text-faint); white-space: nowrap; }
 .agent-foot .micro + .micro::before { content: "·"; margin-right: 6px; color: rgba(255, 255, 255, 0.16); }
 .agent-foot .micro.listen[data-on="1"] { color: var(--accent); }
+.agent-foot .micro.listen[data-on="2"] { color: #8fb4ff; }
 .agent-foot .micro.listen[data-on="0"] { color: #e8bd6a; }
 .agent-foot .spacer { flex: 1; }
 .agent-foot .soft-btn { height: 20px; padding: 0 7px; font-size: 10.5px; }

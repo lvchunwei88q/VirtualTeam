@@ -31,7 +31,7 @@ const TOOLS = [
   {
     name: 'chat',
     perm: ['worker', 'manager'],
-    summary: '在指挥聊天发言，全员可见；用 @名字 向指定同事或经理提问',
+    summary: '在指挥聊天发言，全员可见；用 @名字 向指定同事或经理提问（type 写成 message 也会当 chat 处理）',
     fields: { text: '发言内容，≤4000 字', mentions: '可选，被 @ 的成员名字数组' },
     example: { type: 'chat', text: '@研发 VEGA 这个接口的字段名是什么？' },
   },
@@ -53,14 +53,14 @@ const TOOLS = [
     name: 'status',
     perm: ['worker', 'manager'],
     summary: '更新自己的状态与当前在做什么',
-    fields: { status: 'idle | working | blocked', detail: '可选，一句说明' },
+    fields: { status: 'idle | working | blocked（busy 也接受，等同 working）', detail: '可选，一句说明' },
     example: { type: 'status', status: 'blocked', detail: '等测试环境' },
   },
   {
     name: 'listening',
     perm: ['worker', 'manager'],
     summary:
-      '上报“我正在 wait 等待”（官方接入器 vt-agent/vt.js 每次 wait 自动发送，不用手发）。服务端记 lastWaitAt，名册显示「监听中」；超过 60 秒没上报显示「未监听」',
+      '上报“我正在 wait 等待”（官方接入器 vt-agent/vt.js 每次 wait 自动发送，不用手发）。服务端记 lastWaitAt，名册显示「监听中」；超过 60 秒没上报时，如果状态是 working 会显示「执行中」，否则才显示「未监听」',
     fields: {},
     example: { type: 'listening' },
   },
@@ -103,7 +103,7 @@ const TOOLS = [
   {
     name: 'task.review',
     perm: ['manager', 'human'],
-    summary: '验收处于 review 状态的任务：通过或退回返工',
+    summary: '验收处于 review 状态的任务：通过或退回返工（必须显式传 decision: approve 或 reject）',
     fields: { taskId: '任务 id', decision: 'approve | reject', note: '可选，退回原因' },
     example: { type: 'task.review', taskId: 'task_3', decision: 'approve' },
   },

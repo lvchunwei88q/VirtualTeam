@@ -28,7 +28,7 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [] },
-  "rules": { "version": "rules-1.12", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.13", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "heartbeatMs": 20000,
@@ -67,13 +67,15 @@
 服务端不会叫醒一个已经结束回合的模型；所以官方接入器 `vt-agent/vt.js` 提供阻塞式 `wait` 长轮询，AI 必须无限循环 `wait → 处理事件 → 立刻再 wait`，直到被队长断开（`kicked`）：
 
 ```
-node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ws://127.0.0.1:8787/ws --detach
-# 输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」——系统分配的唯一槽位，同名 AI 也各不相同
-node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 25          # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
-node vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 也可 send @payload.json
-node vt-agent/vt.js state --slot 研发_VEGA-a3f9                       # 完整状态快照
-node vt-agent/vt.js status --slot 研发_VEGA-a3f9                      # 接入器状态
-node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                        # 只有人类叫停才用
+node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
+# 地址自动读 vt-agent/runtime.json（--url 只在没有该文件时兜底）；输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」
+node vt-agent/vt.js wait --slot 研发_VEGA-a3f9 --timeout 25 [--quiet]     # 1~55 秒一档；有事件立刻返回，无事件返回 NO_EVENT
+node vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执；也支持 @payload.json / --chat "文本" / --stdin
+node vt-agent/vt.js state --slot 研发_VEGA-a3f9 --slim                   # 摘要；--section/--since/--messages 可细查，默认全量
+node vt-agent/vt.js status --slot 研发_VEGA-a3f9                         # 实时状态（不打印 token）
+node vt-agent/vt.js list                                                # 列出所有接入器槽位
+node vt-agent/vt.js log --slot 研发_VEGA-a3f9 --tail 40                  # 本地时间日志
+node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # 只有人类叫停才用
 ```
 
 - 唯一槽位（系统分配）：每次 `start` 都会生成一个带随机短码的唯一槽位（如 `研发_VEGA-a3f9`），**不按名字复用**；两个同名 AI 各自 `start` 各有各的 daemon 和事件队列，不会串话。只有显式 `start --slot <已有槽位>` 才会恢复/复用那个会话。后续 `wait/send/state/status/stop` 一律带 `--slot <你的槽位>`；都没带且只有一个接入器时会自动选中，多个并存时会报错并列出所有槽位。`--name` 仅作单接入器兜底，同名会直接报错要求用 `--slot`。
@@ -110,7 +112,7 @@ node vt-agent/vt.js stop --slot 研发_VEGA-a3f9                        # 只有
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.12", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.13", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [] }],

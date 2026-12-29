@@ -132,6 +132,22 @@ function renameAgent(agent, name) {
   agent.name = finalName;
   if (agent.renamedFrom) delete agent.renamedFrom;
   if (finalName !== requested) agent.renamedFrom = requested;
+  if (finalName !== from) {
+    // 按成员 id 同步任务/记录/历史消息里的显示名，避免旧名字引用失效
+    for (const t of state.tasks) {
+      if (t.assigneeId === agent.id) t.assigneeName = finalName;
+      if (t.createdBy && t.createdBy.id === agent.id) t.createdBy.name = finalName;
+      for (const l of t.log || []) {
+        if (l.by && l.by.id === agent.id) l.by.name = finalName;
+      }
+    }
+    for (const n of state.notes) {
+      if (n.author && n.author.id === agent.id) n.author.name = finalName;
+    }
+    for (const m of state.messages) {
+      if (m.from && m.from.id === agent.id) m.from.name = finalName;
+    }
+  }
   return { name: finalName, requested, changed: finalName !== from, from };
 }
 
@@ -140,7 +156,8 @@ function reviveAgent(agent) {
   agent.archived = false;
   agent.connectedAt = now();
   agent.lastSeen = now();
-  agent.lastWaitAt = 0;
+  // 重连时如果上一次 listening 还在 60 秒有效期内就保留，避免刚重连短暂显示「未监听」
+  if (!agent.lastWaitAt || now() - agent.lastWaitAt >= LISTEN_STALE_MS) agent.lastWaitAt = 0;
   agent.status = agent.status === 'offline' ? 'idle' : agent.status;
 }
 
@@ -165,8 +182,11 @@ function isListening(agent) {
 }
 
 function setStatus(agent, status, detail) {
-  if (!['idle', 'working', 'blocked'].includes(status)) fail('bad_status', '状态只能是 idle / working / blocked');
-  agent.status = status;
+  const normalized = status === 'busy' ? 'working' : status;
+  if (!['idle', 'working', 'blocked'].includes(normalized)) {
+    fail('bad_status', '状态只能是 idle / working / blocked（也接受 busy 作为 working 别名）');
+  }
+  agent.status = normalized;
   if (detail !== undefined) agent.detail = detail ? String(detail).slice(0, 200) : null;
   agent.lastSeen = now();
 }
@@ -214,6 +234,10 @@ function getTask(taskId) {
 
 function createTask({ title, desc, assigneeId, priority, creator }) {
   const cleanTitle = cleanText(title, 120);
+  // 先校验指派人，避免任务已入列表后 assignTask 抛错留下孤儿任务
+  if (assigneeId && !state.agents.some((a) => a.id === assigneeId && a.role === 'worker')) {
+    fail('no_agent', '找不到该员工（assigneeId 应是 agent id，见 state.agents）');
+  }
   const task = {
     id: nextId('task'),
     title: cleanTitle,

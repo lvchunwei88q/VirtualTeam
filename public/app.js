@@ -521,6 +521,13 @@ function renderRoster(data) {
       const task = data.tasks.find((t) => t.id === a.taskId);
       const caps = (a.caps || []).join(' · ');
       const listen = isListening(a);
+      const busyWorking = a.status === 'working';
+      const listenLabel = listen ? '监听中' : busyWorking ? '执行中' : '未监听';
+      const listenTitle = listen
+        ? '正在 vt wait 长轮询等待事件'
+        : busyWorking
+          ? '任务执行中：超过 60 秒没有调用 wait（可能正在跑构建/改代码），并不代表掉线'
+          : '在线但 60 秒内没有 wait 上报（AI 可能已结束回合）';
       return `<article class="agent" data-role="${a.role}">
         <div class="agent-top">
           <div class="avatar" data-tone="${a.role === 'manager' ? 'manager' : /测|test|qa/i.test(a.duty) ? 'test' : 'worker'}">${esc(initials(a.name))}</div>
@@ -536,7 +543,7 @@ function renderRoster(data) {
         </div>
         <div class="agent-foot">
           <span class="micro">${STATUS_TEXT[a.status] || a.status}</span>
-          <span class="micro listen" data-on="${listen ? 1 : 0}" title="${listen ? '正在 vt wait 长轮询等待事件' : '在线但 60 秒内没有 wait 上报（AI 可能已结束回合）'}">${listen ? '监听中' : '未监听'}</span>
+          <span class="micro listen" data-on="${listen ? 1 : busyWorking ? 2 : 0}" title="${listenTitle}">${listenLabel}</span>
           <span class="micro">完成 ${a.doneCount}</span>
           <span class="spacer"></span>
           <button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
@@ -904,12 +911,12 @@ async function openJoin() {
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
 
   const vtStart = (c) =>
-    `node vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --url ${wsUrl} --detach`;
+    `node vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --detach`;
 
   const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}）。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
-端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，断线重连也会自动切到新端口，不需要手改地址。
+端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token，事件在内存里排队）：
    ${vtStart(c)}
@@ -921,8 +928,8 @@ async function openJoin() {
 - 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 25；state 用 node vt-agent/vt.js state --slot <槽位>；
 - wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位>；
-- 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位> --slim（加 --slim 精简，否则全量可能很大；--section tasks,messages / --messages 20 / --since <seq> 分片）；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」）。
 
 名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。`;
 
@@ -946,10 +953,10 @@ async function openJoin() {
   const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
-端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，断线重连也会自动切到新端口，不需要手改地址。
+端口每次启动可能不同：接入器会自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
 在项目根目录依次执行：
 1) 启动接入器（后台常驻，自动重连、保存 token）：
-   node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --url ${wsUrl} --detach
+   node vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
    启动成功后输出里有一行「你的槽位（唯一会话 ID）：xxx」。那个槽位是系统给这次会话分配的唯一 ID，记下它。
 2) 立刻进入强制等待循环（死规矩，一直循环到返回 kicked；把 <槽位> 换成你的槽位）：
    node vt-agent/vt.js wait --slot <槽位> --timeout 25
@@ -958,8 +965,8 @@ async function openJoin() {
 - 之后每条命令都必须带 --slot <槽位>：send 用 node vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node vt-agent/vt.js wait --slot <槽位> --timeout 25；state 用 node vt-agent/vt.js state --slot <槽位>；
 - wait 返回事件 → 处理 → 立刻再运行 node vt-agent/vt.js wait --slot <槽位> --timeout 25；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
-- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位>；
-- 禁止结束回合，禁止说“已待命/保持等待”后停下——超过 60 秒不调用 wait，名册会显示「未监听」。
+- 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；完整状态用 node vt-agent/vt.js state --slot <槽位> --slim（加 --slim 精简，否则全量可能很大；--section tasks,messages / --messages 20 / --since <seq> 分片）；
+- 禁止结束回合，禁止说“已待命/保持等待”后停下——空闲超过 60 秒不调用 wait 会显示「未监听」（正在执行任务时显示「执行中」）。
 
 名字只是显示用，可以自己取（如 小王、小吕、小张）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名自动加 -2 后缀），接入器也各用各的槽位。`;
 

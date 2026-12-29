@@ -29,7 +29,9 @@ const LISTEN_STALE_MS = 60000;
 /* ------------------------------------------------------------------ 工具 */
 
 function ts() {
-  return new Date().toISOString().slice(11, 23);
+  const d = new Date();
+  const p = (n, l = 2) => String(n).padStart(l, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
 }
 
 function dataDir(root) {
@@ -182,7 +184,7 @@ function resolveSlot(root, opts) {
   }
   if (files.length === 1) return files[0].replace(/\.json$/, '');
   if (!files.length) {
-    throw new Error('没有找到已启动的接入器。请先运行：node vt-agent/vt.js start --role worker --name "研发 VEGA" --url <ws地址> --detach');
+    throw new Error('没有找到已启动的接入器。请先运行：node vt-agent/vt.js start --role worker --name "研发 VEGA" --detach');
   }
   const list = files.map((f) => f.replace(/\.json$/, '')).join('、');
   throw new Error(`有多个接入器在运行（${list}）。请用 --slot <你的槽位> 指定——槽位在 start 输出里「你的槽位（唯一会话 ID）：xxx」那一行。`);
@@ -241,19 +243,34 @@ function cmdDaemon(opts) {
     kicked: false,
     stopped: false,
     welcomed: false,
+    fatal: null,
     reconnects: 0,
     lastError: null,
+    lastErrorAt: 0,
     lastWaitAt: 0,
+    lastEventAt: 0,
+    lastSendAt: 0,
+    eventsPushed: 0,
+    eventsDelivered: 0,
     state: null,
     seenMsg: new Set(),
     pending: [],
     waiters: [],
     seq: 0,
-    ctrlPort: 0,
+    sendSeq: 0,
+    sendWaiters: new Map(),
+    kickedExitTimer: null,
     reconnectTimer: null,
+    ctrlPort: 0,
   };
 
   const log = (...a) => console.log(`[daemon ${slot} ${ts()}]`, ...a);
+  const safeYou = () => (D.you ? { id: D.you.id, role: D.you.role, name: D.you.name } : null);
+
+  function scheduleKickedExit(ms) {
+    if (D.kickedExitTimer) clearTimeout(D.kickedExitTimer);
+    D.kickedExitTimer = setTimeout(() => shutdown('kicked'), ms);
+  }
 
   function persist() {
     const info = {
@@ -281,6 +298,7 @@ function cmdDaemon(opts) {
   function flushWaiters() {
     if (!D.waiters.length || !D.pending.length) return;
     const batch = D.pending.splice(0, D.pending.length);
+    D.eventsDelivered += batch.length;
     const waiters = D.waiters.splice(0, D.waiters.length);
     for (const w of waiters) {
       clearTimeout(w.timer);
@@ -293,13 +311,19 @@ function cmdDaemon(opts) {
     ev.seq = ++D.seq;
     ev.at = Date.now();
     D.pending.push(ev);
+    D.lastEventAt = ev.at;
+    D.eventsPushed++;
     // 防止没人取时无限堆积
     if (D.pending.length > 200) D.pending.splice(0, D.pending.length - 200);
     flushWaiters();
   }
 
   function waitForEvents(timeoutMs) {
-    if (D.pending.length) return Promise.resolve(D.pending.splice(0, D.pending.length));
+    if (D.pending.length) {
+      const batch = D.pending.splice(0, D.pending.length);
+      D.eventsDelivered += batch.length;
+      return Promise.resolve(batch);
+    }
     return new Promise((resolve) => {
       const w = { resolve, timer: null };
       w.timer = setTimeout(() => {
@@ -360,6 +384,12 @@ function cmdDaemon(opts) {
     if (!state) return;
     D.state = state;
     if (!D.you) return;
+    // 从最新 state 同步自己的显示名（改名后及时更新，@ 匹配才准）
+    const me = (state.agents || []).find((a) => a.id === D.you.id);
+    if (me && me.name && me.name !== D.you.name) {
+      D.you.name = me.name;
+      persist();
+    }
     const tasks = state.tasks || [];
     for (const m of state.messages || []) {
       if (D.seenMsg.has(m.id)) continue;
@@ -411,6 +441,8 @@ function cmdDaemon(opts) {
   function onWelcome(msg) {
     D.online = true;
     D.lastError = null;
+    D.lastErrorAt = 0;
+    D.fatal = null;
     D.you = msg.you;
     if (msg.you && msg.you.token) D.token = msg.you.token;
     persist();
@@ -425,7 +457,7 @@ function cmdDaemon(opts) {
     pushEvent({
       type: 'welcome',
       reconnected: !first,
-      you: { id: msg.you.id, role: msg.you.role, name: msg.you.name, token: msg.you.token, note: 'token 已由接入器保存在 vt-agent/agents/ 下，无需手动处理' },
+      you: { id: msg.you.id, role: msg.you.role, name: msg.you.name, note: 'token 已由接入器保存在 vt-agent/agents/ 下，无需手动处理' },
       notice: msg.notice || null,
       workspace: msg.workspace,
       endpoint: msg.endpoint,
@@ -444,7 +476,7 @@ function cmdDaemon(opts) {
   let reconnectTimer = null;
 
   function scheduleReconnect() {
-    if (D.stopped || D.kicked || reconnectTimer) return;
+    if (D.stopped || D.kicked || D.fatal || reconnectTimer) return;
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       connectWs();
@@ -462,7 +494,7 @@ function cmdDaemon(opts) {
   }
 
   function connectWs() {
-    if (D.stopped || D.kicked) return;
+    if (D.stopped || D.kicked || D.fatal) return;
     if (typeof globalThis.WebSocket !== 'function') {
       log('当前 Node 没有全局 WebSocket（需要 Node 22+）');
       process.exit(1);
@@ -502,16 +534,46 @@ function cmdDaemon(opts) {
       if (!msg || typeof msg.type !== 'string') return;
       if (msg.type === 'welcome') return onWelcome(msg);
       if (msg.type === 'state') return processState(msg.state);
+      if (msg.type === 'ack') {
+        const w = msg.clientSeq !== undefined ? D.sendWaiters.get(msg.clientSeq) : null;
+        if (w) w.resolve({ ok: true, result: msg.result });
+        return;
+      }
+      if (msg.type === 'renamed') {
+        if (D.you && msg.name) {
+          D.you.name = msg.name;
+          persist();
+        }
+        log(`已改名 → ${msg.name || msg.requested}`);
+        return;
+      }
       if (msg.type === 'error') {
         D.lastError = `${msg.code}: ${msg.message || ''}`;
+        D.lastErrorAt = Date.now();
         log('服务端返回 error', D.lastError);
+        if (msg.clientSeq !== undefined) {
+          const w = D.sendWaiters.get(msg.clientSeq);
+          if (w) w.resolve({ ok: false, code: msg.code, error: D.lastError });
+        }
         if (msg.code === 'kicked') {
           D.kicked = true;
           pushEvent({ type: 'kicked', code: 'kicked', message: msg.message || '队长断开了你的连接' });
+          scheduleKickedExit(60000);
+          return;
         }
+        // hello 阶段被拒绝（如第二个经理 manager_exists、bad_role）是致命错误：停止重连并退出，避免半死不活
+        if (!D.you && ['manager_exists', 'bad_role', 'already_joined'].includes(msg.code)) {
+          D.fatal = { code: msg.code, message: msg.message || '服务端拒绝接入' };
+          if (!D.fatalExitTimer) {
+            D.fatalExitTimer = setTimeout(() => shutdown('fatal: ' + msg.code), 8000);
+          }
+          return;
+        }
+        // 非 kicked 的服务端错误也放进事件流，下一次 wait 能看到，不再只藏在日志里
+        pushEvent({ type: 'server_error', code: msg.code, message: msg.message || '', ref: msg.ref || null });
         return;
       }
-      // 其它下行消息（task.created / renamed 等）不进事件队列，靠随后的 state 广播体现
+      // 其它下行消息（task.created / question.created 等）不进事件队列，靠随后的 state 广播和 send 回执体现
     });
 
     // Node 22 的全局 WebSocket 在“连接被拒绝”（软件重启/换端口）时只会触发 error 不会触发 close，
@@ -527,9 +589,15 @@ function cmdDaemon(opts) {
       if (kickedNow) {
         D.kicked = true;
         pushEvent({ type: 'kicked', code, message: D.lastError || '队长断开了你的连接' });
+        scheduleKickedExit(60000);
         return;
       }
-      if (D.stopped) return;
+      if (code === 4003 && !D.you) {
+        D.fatal = D.fatal || { code: 'hello_rejected', message: D.lastError || '服务端拒绝接入（hello 被拒绝）' };
+        if (!D.fatalExitTimer) D.fatalExitTimer = setTimeout(() => shutdown('fatal: hello_rejected'), 8000);
+        return;
+      }
+      if (D.stopped || D.fatal) return;
       D.reconnects++;
       pushEvent({
         type: 'disconnected',
@@ -572,8 +640,9 @@ function cmdDaemon(opts) {
       if (req.method === 'GET' && u.pathname === '/wait') {
         const timeout = clamp(u.searchParams.get('timeout'), 1, 55, 25);
         D.lastWaitAt = Date.now();
-        sendWs({ type: 'listening' });
+        if (D.online) sendWs({ type: 'listening' });
         const events = await waitForEvents(timeout * 1000);
+        log(`wait ${timeout}s → ${events.length ? events.length + ' 个事件' : 'NO_EVENT'}`);
         reply(200, {
           ok: true,
           waiting: events.length === 0,
@@ -583,6 +652,7 @@ function cmdDaemon(opts) {
           name: (D.you && D.you.name) || requestedName,
           role: (D.you && D.you.role) || role,
         });
+        if (D.kicked) scheduleKickedExit(1200);
         return;
       }
       if (req.method === 'POST' && u.pathname === '/send') {
@@ -598,12 +668,70 @@ function cmdDaemon(opts) {
           reply(400, { ok: false, error: '缺少 type 字段' });
           return;
         }
+        // 带 clientSeq 等服务端回执：成功 ack / 失败 error 都明确返回，不再“本地发出就算成功”
+        if (msg.clientSeq === undefined) msg.clientSeq = `c${Date.now().toString(36)}-${++D.sendSeq}`;
+        const seq = msg.clientSeq;
         const sent = sendWs(msg);
-        reply(200, { ok: sent, online: D.online, error: sent ? undefined : '当前未连接（接入器会在 1 秒内自动重连，稍后重试）' });
+        if (!sent) {
+          reply(200, { ok: false, online: D.online, error: '当前未连接（接入器会在 1 秒内自动重连，稍后重试）' });
+          return;
+        }
+        D.lastSendAt = Date.now();
+        const ack = await new Promise((resolve) => {
+          const timer = setTimeout(() => {
+            D.sendWaiters.delete(seq);
+            resolve({ ok: false, code: 'no_ack', error: '服务端 2 秒内没有回执（连接可能刚断开），请稍后重试' });
+          }, 2000);
+          D.sendWaiters.set(seq, {
+            resolve: (r) => {
+              clearTimeout(timer);
+              D.sendWaiters.delete(seq);
+              resolve(r);
+            },
+          });
+        });
+        log(`send ${msg.type} → ${ack.ok ? 'ack' : '失败 ' + (ack.error || '')}`);
+        if (ack.ok) reply(200, { ok: true, online: D.online, type: msg.type, ack: ack.result || null });
+        else reply(200, { ok: false, online: D.online, code: ack.code || null, error: ack.error || '发送失败' });
         return;
       }
       if (req.method === 'GET' && u.pathname === '/state') {
-        reply(200, { ok: true, online: D.online, kicked: D.kicked, you: D.you, state: D.state });
+        const fetchedAt = Date.now();
+        let st = null;
+        try {
+          st = D.state ? JSON.parse(JSON.stringify(D.state)) : null;
+        } catch {
+          st = null;
+        }
+        if (st) {
+          st.fetchedAt = fetchedAt;
+          if (st.server) st.server.now = fetchedAt;
+          if (D.you && Array.isArray(st.agents)) {
+            const me = st.agents.find((a) => a.id === D.you.id);
+            if (me) {
+              me.online = D.online;
+              me.lastWaitAt = D.lastWaitAt;
+              me.listening = !!(D.online && D.lastWaitAt && fetchedAt - D.lastWaitAt < LISTEN_STALE_MS);
+            }
+          }
+        }
+        reply(200, {
+          ok: true,
+          online: D.online,
+          kicked: D.kicked,
+          you: safeYou(),
+          fetchedAt,
+          state: st,
+          live: {
+            fetchedAt,
+            online: D.online,
+            kicked: D.kicked,
+            wsUrl: D.wsUrl,
+            lastWaitAt: D.lastWaitAt,
+            lastError: D.lastError,
+            lastErrorAt: D.lastErrorAt,
+          },
+        });
         return;
       }
       if (req.method === 'GET' && u.pathname === '/status') {
@@ -611,17 +739,25 @@ function cmdDaemon(opts) {
           ok: true,
           slot,
           name: (D.you && D.you.name) || requestedName,
-          you: D.you,
+          you: safeYou(),
           role: (D.you && D.you.role) || role,
           online: D.online,
           kicked: D.kicked,
+          healthy: !!(D.online && !D.fatal && !D.kicked),
+          fatal: D.fatal,
           wsUrl: D.wsUrl,
           pid: process.pid,
           reconnects: D.reconnects,
           pending: D.pending.length,
           lastError: D.lastError,
+          lastErrorAt: D.lastErrorAt,
           lastWaitAt: D.lastWaitAt,
+          lastEventAt: D.lastEventAt,
+          lastSendAt: D.lastSendAt,
+          eventsPushed: D.eventsPushed,
+          eventsDelivered: D.eventsDelivered,
           startedAt: saved.startedAt || null,
+          updatedAt: Date.now(),
         });
         return;
       }
@@ -640,6 +776,16 @@ function cmdDaemon(opts) {
     if (D.stopped) return;
     D.stopped = true;
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (D.kickedExitTimer) clearTimeout(D.kickedExitTimer);
+    if (D.fatalExitTimer) clearTimeout(D.fatalExitTimer);
+    for (const [, w] of D.sendWaiters) {
+      try {
+        w.resolve({ ok: false, code: 'stopped', error: '接入器已停止' });
+      } catch {
+        /* ignore */
+      }
+    }
+    D.sendWaiters.clear();
     log('停止：' + reason);
     try {
       if (D.ws && D.ws.readyState === 1) D.ws.close(1000, 'daemon stopped');
@@ -748,7 +894,7 @@ async function cmdStart(opts) {
   const logPath = logFile(root, slot);
   const fd = fs.openSync(logPath, 'a');
   try {
-    fs.writeSync(fd, `\n===== start ${new Date().toISOString()} =====\n`);
+    fs.writeSync(fd, `\n===== start ${ts()} =====\n`);
   } catch {
     /* ignore */
   }
@@ -774,6 +920,12 @@ async function cmdStart(opts) {
       const st = await httpJson(info.port, 'GET', '/status', null, 1200);
       if (st && st.ok) {
         last = st;
+        if (st.fatal) {
+          console.log(`接入被拒绝：${st.fatal.code} — ${st.fatal.message}`);
+          console.log('接入器已停止重连。请解决上述问题后重新 start。');
+          process.exitCode = 1;
+          return;
+        }
         if (st.kicked) {
           console.log(`接入器已启动，但身份被队长断开过（kicked）：${st.name}。`);
           console.log(`槽位：${slot}`);
@@ -781,8 +933,10 @@ async function cmdStart(opts) {
           return;
         }
         if (st.online) {
+          const portMatch = /\:(\d+)\/ws/.exec(st.wsUrl || wsUrl || '');
           console.log(`已接入 VirtualTeam：${st.name}（${st.role === 'manager' ? 'AI 经理' : 'AI 员工'}），系统分配 id=${st.you && st.you.id}`);
           console.log(`项目根目录：${root}`);
+          if (portMatch) console.log(`运行端口：${portMatch[1]}（自动读 vt-agent/runtime.json，重启换端口会自动跟随，不需要手写 --url）`);
           console.log(`WebSocket：${wsUrl}`);
           console.log(`接入器 pid=${st.pid}（后台常驻，日志 vt-agent/agents/${slot}.log）`);
           console.log(`你的槽位（唯一会话 ID）：${slot}`);
@@ -815,18 +969,28 @@ async function cmdWait(opts) {
   const slot = resolveSlot(root, opts);
   const info = loadCtrl(root, slot);
   const timeout = clamp(opts.timeout, 1, 55, 25);
+  const quiet = !!opts.quiet;
   let r;
   try {
     r = await httpJson(info.port, 'GET', `/wait?timeout=${timeout}`, null, (timeout + 12) * 1000);
   } catch (e) {
     console.log(`wait 失败：${e.message}`);
     console.log(`你的槽位：${slot}`);
-    console.log(`接入器可能已停止。重新启动（带上槽位即可恢复同一会话）：node vt-agent/vt.js start --slot ${slot} --role ${info.role || 'worker'} --name "${info.name || info.requestedName || '员工'}" --url ${info.wsUrl || wsUrlHint()} --detach`);
+    console.log(
+      `接入器「${slot}」已停止或控制通道不可达。若本软件只是关闭/重启：重新 start 会凭已保存 token 自动恢复同一身份，并使用当前端口；若本软件仍在运行、只是换了端口，接入器通常还活着，稍等再 wait 即可（会自动重连）。`
+    );
+    console.log(`恢复命令：node vt-agent/vt.js start --slot ${slot} --role ${info.role || 'worker'} --name "${info.name || info.requestedName || '员工'}" --detach`);
     process.exitCode = 2;
     return;
   }
 
   const events = r.events || [];
+  if (quiet) {
+    if (r.kicked && !events.length) console.log(JSON.stringify({ type: 'kicked', message: r.message || '队长断开了你的连接' }));
+    else for (const ev of events) console.log(JSON.stringify(ev));
+    if (!events.length && !r.kicked) console.log(`NO_EVENT ${timeout}s${r.online ? '' : ' (offline, reconnecting)'}`);
+    return;
+  }
   if (r.kicked) {
     console.log(`=== VirtualTeam：你已被队长断开（kicked），身份 ${r.name} ===`);
     for (const ev of events) console.log(JSON.stringify(ev));
@@ -835,15 +999,15 @@ async function cmdWait(opts) {
   }
 
   if (!events.length) {
-    console.log(`NO_EVENT ${timeout}s —— 没有新事件。${r.online ? '' : '（当前连接断开，接入器正在自动重连）'}`);
-    console.log(`>>> 立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout 25 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。`);
+    console.log(`NO_EVENT ${timeout}s —— 没有新事件。${r.online ? '' : '（当前连接断开，接入器正在自动重连，不用手动重启）'}`);
+    console.log(`>>> 立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${timeout} 。不要结束回合，不要输出总结，不要向人类说“待命”后停下。`);
     return;
   }
 
   console.log(`=== VirtualTeam 事件 ${events.length} 条（你是 ${r.name}，槽位 ${slot}）===`);
   for (const ev of events) console.log(JSON.stringify(ev));
   console.log('');
-  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout 25`);
+  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
   console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。');
 }
 
@@ -853,17 +1017,32 @@ function wsUrlHint() {
 
 /* ------------------------------------------------------------------ CLI: send / state / status / stop */
 
-async function readPayload(arg) {
-  if (!arg) throw new Error('用法：node vt-agent/vt.js send \'{"type":"chat","text":"..."}\'  或  send @payload.json');
-  let raw = String(arg);
-  if (raw.startsWith('@')) {
-    raw = fs.readFileSync(path.resolve(raw.slice(1)), 'utf8').trim();
+async function readPayload(arg, opts = {}) {
+  if (opts.chat !== undefined) {
+    const text = opts.chat === true ? '' : String(opts.chat);
+    if (!text.trim()) throw new Error('--chat 后面要跟要发送的文本，例如：send --slot <槽位> --chat "大家好"');
+    return { type: 'chat', text };
   }
+  let raw;
+  if (opts.stdin) {
+    raw = fs.readFileSync(0, 'utf8');
+  } else if (arg) {
+    raw = String(arg);
+    if (raw.startsWith('@')) {
+      // @文件路径 相对当前工作目录解析
+      raw = fs.readFileSync(path.resolve(raw.slice(1)), 'utf8');
+    }
+  } else {
+    throw new Error(
+      '用法：node vt-agent/vt.js send --slot <槽位> \'{"type":"chat","text":"..."}\'  或  send --slot <槽位> @payload.json  或  send --slot <槽位> --chat "文本"  或  send --slot <槽位> --stdin'
+    );
+  }
+  raw = String(raw).replace(/^\uFEFF/, '').trim();
   let msg;
   try {
     msg = JSON.parse(raw);
   } catch {
-    throw new Error('send 的载荷必须是 JSON，例如：node vt-agent/vt.js send \'{"type":"status","status":"idle"}\'');
+    throw new Error('send 的载荷必须是 UTF-8 JSON，例如：node vt-agent/vt.js send --slot <槽位> --chat "大家好" 或 \'{"type":"status","status":"idle"}\'');
   }
   if (!msg || typeof msg.type !== 'string') throw new Error('载荷缺少 type 字段');
   return msg;
@@ -873,14 +1052,100 @@ async function cmdSend(opts) {
   const root = cliRoot(opts);
   const slot = resolveSlot(root, opts);
   const info = loadCtrl(root, slot);
-  const msg = await readPayload(opts._[0]);
-  const r = await httpJson(info.port, 'POST', '/send', msg, 5000);
+  const msg = await readPayload(opts._[0], opts);
+  let r;
+  try {
+    r = await httpJson(info.port, 'POST', '/send', msg, 8000);
+  } catch (e) {
+    console.log(`发送失败：${e.message}`);
+    process.exitCode = 1;
+    return;
+  }
   if (!r.ok) {
     console.log(`发送失败：${r.error || '未连接'}`);
     process.exitCode = 1;
     return;
   }
-  console.log(`已发送 ${msg.type}${msg.taskId ? ' ' + msg.taskId : ''}`);
+  const ack = r.ack;
+  const detail = ack && ack.id ? ` ${ack.id}${ack.seq ? ' (seq ' + ack.seq + ')' : ''}` : msg.taskId ? ' ' + msg.taskId : '';
+  console.log(`已发送 ${msg.type}${detail}（服务端已确认）`);
+}
+
+function msgSeqOf(id) {
+  const n = Number(String(id || '').split('_')[1]);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** 按 --slim / --section / --since / --messages / --limit 裁剪 state，避免一口吃下 600KB */
+function projectState(state, opts) {
+  const sections =
+    typeof opts.section === 'string'
+      ? opts.section
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : null;
+  const since = opts.since !== undefined && Number.isFinite(Number(opts.since)) ? Number(opts.since) : null;
+  const limitRaw = opts.messages !== undefined ? opts.messages : opts.limit;
+  const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Math.max(0, parseInt(limitRaw, 10) || 0) : null;
+  const slim = !!opts.slim;
+  const want = (name) => !sections || sections.includes(name);
+  const out = {};
+  if (slim) {
+    if (want('server')) {
+      out.server = state.server;
+      out.fetchedAt = state.fetchedAt;
+      out.directive = state.directive;
+    }
+    if (want('agents')) {
+      out.agents = (state.agents || []).map((a) => ({
+        id: a.id,
+        name: a.name,
+        role: a.role,
+        online: a.online,
+        status: a.status,
+        taskId: a.taskId || null,
+        listening: !!a.listening,
+        lastWaitAt: a.lastWaitAt || 0,
+        duty: a.duty,
+        caps: a.caps,
+      }));
+    }
+    if (want('tasks')) {
+      out.tasks = (state.tasks || []).map((t) => ({
+        id: t.id,
+        title: t.title,
+        status: t.status,
+        priority: t.priority,
+        assigneeId: t.assigneeId || null,
+        assigneeName: t.assigneeName || null,
+        updatedAt: t.updatedAt,
+        logCount: Array.isArray(t.log) ? t.log.length : 0,
+      }));
+      out.totalTasks = (state.tasks || []).length;
+    }
+    if (want('notes')) {
+      out.notes = (state.notes || []).map((n) => ({ id: n.id, title: n.title, body: n.body, tags: n.tags, pinned: !!n.pinned }));
+      out.totalNotes = (state.notes || []).length;
+    }
+    if (want('messages')) {
+      out.messages = (state.messages || []).slice(-25);
+      out.totalMessages = (state.messages || []).length;
+    }
+    return out;
+  }
+  if (!sections && since === null && limit === null) return state;
+  for (const key of ['server', 'fetchedAt', 'directive', 'agents', 'tasks', 'notes']) {
+    if (want(key)) out[key] = state[key];
+  }
+  if (want('messages')) {
+    let ms = state.messages || [];
+    if (since !== null) ms = ms.filter((m) => msgSeqOf(m.id) > since);
+    if (limit !== null) ms = ms.slice(-limit);
+    out.messages = ms;
+    out.totalMessages = (state.messages || []).length;
+  }
+  return out;
 }
 
 async function cmdState(opts) {
@@ -893,7 +1158,68 @@ async function cmdState(opts) {
     process.exitCode = 1;
     return;
   }
-  console.log(JSON.stringify(r.state));
+  console.log(JSON.stringify(projectState(r.state, opts)));
+}
+
+async function cmdList(opts) {
+  const root = cliRoot(opts);
+  const dir = dataDir(root);
+  let files = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.json'));
+  } catch {
+    files = [];
+  }
+  if (!files.length) {
+    console.log(`没有接入器（${dir} 下无控制文件）。`);
+    return;
+  }
+  const rows = [];
+  for (const f of files) {
+    const slot = f.replace(/\.json$/, '');
+    let info = null;
+    try {
+      info = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+    } catch {
+      continue;
+    }
+    let st = null;
+    try {
+      st = await httpJson(info.port, 'GET', '/status', null, 800);
+    } catch {
+      /* 进程可能已退出或端口不可用 */
+    }
+    const nowTs = Date.now();
+    rows.push({
+      slot,
+      name: (st && st.name) || info.name || info.requestedName || '-',
+      role: (st && st.role) || info.role || '-',
+      online: !!(st && st.online),
+      listening: !!(st && st.online && st.lastWaitAt && nowTs - st.lastWaitAt < LISTEN_STALE_MS),
+      pid: (st && st.pid) || info.pid || '-',
+      state: !st ? '无响应/已停止' : st.kicked ? 'kicked' : st.fatal ? 'fatal:' + st.fatal.code : '运行中',
+    });
+  }
+  console.log('槽位 | 名字 | 角色 | 在线 | 监听中 | pid | 状态');
+  for (const r of rows) {
+    console.log(`${r.slot} | ${r.name} | ${r.role} | ${r.online ? '是' : '否'} | ${r.listening ? '是' : '否'} | ${r.pid} | ${r.state}`);
+  }
+}
+
+async function cmdLog(opts) {
+  const root = cliRoot(opts);
+  const slot = resolveSlot(root, opts);
+  const n = clamp(opts.tail, 1, 500, 40);
+  const f = logFile(root, slot);
+  let txt = '';
+  try {
+    txt = fs.readFileSync(f, 'utf8');
+  } catch {
+    console.log(`没有找到日志文件：${f}`);
+    return;
+  }
+  const lines = txt.replace(/\s+$/, '').split(/\r?\n/);
+  console.log(lines.slice(-n).join('\n'));
 }
 
 async function cmdStatus(opts) {
@@ -921,18 +1247,32 @@ async function cmdStop(opts) {
 function usage() {
   console.log(`VirtualTeam 官方接入器 vt-agent/vt.js
 
-  node vt-agent/vt.js start --role worker|manager --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps 编码,自测 --url ws://127.0.0.1:8787/ws --detach
+  node vt-agent/vt.js start --role worker|manager --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps 编码,自测 --detach
       后台启动接入器（保存 token、断线 1 秒自动重连），等到 welcome 后返回。
+      地址自动读取 vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url（只有没有 runtime.json 时才用 --url 兜底）。
       系统会给这次会话分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），同名 AI 各用各的槽位，不会共用。
-  node vt-agent/vt.js wait --slot <槽位> [--timeout 25]
+      恢复同一会话：start --slot <已有槽位> ...（只有显式 --slot 才复用；被拒绝的 hello 会明确报错并退出）。
+  node vt-agent/vt.js wait --slot <槽位> [--timeout 25] [--quiet]
       阻塞等待事件（1~55 秒，默认 25）。有事件立刻返回；没事件返回 NO_EVENT。
+      --quiet 只输出事件 JSON 或一行 NO_EVENT（不带引导文案）。
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。
-  node vt-agent/vt.js send --slot <槽位> '{"type":"task.ack","taskId":"task_1"}'
-      通过接入器的连接发协议消息（也支持 send @payload.json）
-  node vt-agent/vt.js state --slot <槽位>
-      打印完整状态快照
+  node vt-agent/vt.js send --slot <槽位> '<JSON>'
+      发送协议消息并等待服务端回执：成功打印「已发送 <type> ...（服务端已确认）」并返回 0；服务端报错会打印原因并退出 1。
+      支持：send --slot <槽位> @payload.json（@ 路径按当前工作目录解析）、send --slot <槽位> --chat "文本"（快捷发 chat）、send --slot <槽位> --stdin（从标准输入读 UTF-8 JSON）。
+  node vt-agent/vt.js state --slot <槽位> [--slim] [--section agents,tasks,notes,messages] [--since <消息序号>] [--messages N]
+      查看状态。默认输出完整快照；--slim 输出摘要（名册+任务板+记录+最近 25 条消息），大项目建议加 --slim。
+      常用 send 消息类型：chat（message 为别名）{"type":"chat","text":"..."}；status {"type":"status","status":"idle|working|blocked","detail":"..."}；
+      task.ack {"type":"task.ack","taskId":"task_1"}；task.report {"type":"task.report","taskId":"task_1","status":"review|in_progress|blocked","note":"..."}；
+      task.create {"type":"task.create","title":"...","desc":"...","assigneeId":"agent_2","priority":"normal"}（仅经理）；
+      task.assign {"type":"task.assign","taskId":"task_1","assigneeId":"agent_2"}；task.review {"type":"task.review","taskId":"task_1","decision":"approve|reject","note":"..."}；
+      task.cancel {"type":"task.cancel","taskId":"task_1"}；note.add {"type":"note.add","title":"...","body":"...","tags":[]}（仅经理）；
+      rename {"type":"rename","name":"新名字"}；tools.list {"type":"tools.list"}（完整字段与示例以 welcome.tools / tools.list 为准）。
   node vt-agent/vt.js status --slot <槽位>
-      看接入器状态（是否在线、是否被断开、重连次数、待处理事件数）
+      看接入器实时状态（online/healthy/kicked/lastWaitAt/lastError/lastErrorAt/事件计数等；token 不打印）
+  node vt-agent/vt.js list
+      列出本目录所有接入器槽位：名字、角色、在线、监听中、pid、状态（无响应/已停止等）
+  node vt-agent/vt.js log --slot <槽位> [--tail 40]
+      查看接入器日志末尾 N 行（本地时间 + 日期）
   node vt-agent/vt.js stop --slot <槽位>
       停掉接入器（只有人类叫你停才用）
 
@@ -951,6 +1291,8 @@ async function main() {
     if (cmd === 'send') return await cmdSend(opts);
     if (cmd === 'state') return await cmdState(opts);
     if (cmd === 'status') return await cmdStatus(opts);
+    if (cmd === 'list') return await cmdList(opts);
+    if (cmd === 'log') return await cmdLog(opts);
     if (cmd === 'stop') return await cmdStop(opts);
     console.log(`未知命令：${cmd}\n`);
     usage();
