@@ -63,19 +63,40 @@ function readStatus() {
   }
 }
 
-function authHeaders() {
-  const h = { 'Cache-Control': 'no-cache' };
+function authHeaders(accept) {
+  const h = {
+    'Cache-Control': 'no-cache',
+    'User-Agent': 'VirtualTeam-Updater',
+    Accept: accept || '*/*',
+  };
   if (TOKEN) h.Authorization = `Bearer ${TOKEN}`;
   return h;
 }
 
-function updateBases() {
+function cacheBust(url) {
+  return `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+}
+
+/** 更新源：raw / jsdelivr / fastly 三镜像 + GitHub Contents API（raw/CDN 被墙时 API 往往仍可访问） */
+function updateSources() {
   const custom = String(process.env.VT_UPDATE_BASE || '').trim().replace(/\/+$/, '');
-  if (custom) return [custom];
+  if (custom) {
+    return [{
+      name: '自定义源',
+      manifestUrl: `${custom}/manifest.json`,
+      fileUrl: (rel) => `${custom}/app/${rel.split('/').map(encodeURIComponent).join('/')}`,
+    }];
+  }
+  const raw = `https://raw.githubusercontent.com/${REPO}/${BRANCH}/release`;
+  const jsd = `https://cdn.jsdelivr.net/gh/${REPO}@${BRANCH}/release`;
+  const fastly = `https://fastly.jsdelivr.net/gh/${REPO}@${BRANCH}/release`;
+  const api = `https://api.github.com/repos/${REPO}/contents/release`;
+  const ref = `?ref=${encodeURIComponent(BRANCH)}`;
   return [
-    `https://raw.githubusercontent.com/${REPO}/${BRANCH}/release`,
-    `https://cdn.jsdelivr.net/gh/${REPO}@${BRANCH}/release`,
-    `https://fastly.jsdelivr.net/gh/${REPO}@${BRANCH}/release`,
+    { name: 'raw.githubusercontent', manifestUrl: `${raw}/manifest.json`, fileUrl: (rel) => `${raw}/app/${rel.split('/').map(encodeURIComponent).join('/')}` },
+    { name: 'jsdelivr', manifestUrl: `${jsd}/manifest.json`, fileUrl: (rel) => `${jsd}/app/${rel.split('/').map(encodeURIComponent).join('/')}` },
+    { name: 'fastly.jsdelivr', manifestUrl: `${fastly}/manifest.json`, fileUrl: (rel) => `${fastly}/app/${rel.split('/').map(encodeURIComponent).join('/')}` },
+    { name: 'api.github.com', manifestUrl: `${api}/manifest.json${ref}`, fileUrl: (rel) => `${api}/app/${rel.split('/').map(encodeURIComponent).join('/')}${ref}` },
   ];
 }
 
@@ -121,17 +142,39 @@ async function mapLimit(items, limit, fn) {
   return results;
 }
 
+/** 探测单个源的 manifest；整体超时 timeoutMs */
+async function probeSource(source, timeoutMs) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(cacheBust(source.manifestUrl), {
+      signal: ctl.signal,
+      cache: 'no-store',
+      headers: authHeaders('application/vnd.github.raw'),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const manifest = await res.json();
+    const entry = (manifest && manifest.entry) || 'server.cjs';
+    if (!manifest || manifest.app !== 'VirtualTeam' || !manifest.releaseId || !manifest.files || !manifest.files[entry]) {
+      throw new Error('manifest 格式不正确');
+    }
+    return { ok: true, source, manifest };
+  } catch (e) {
+    return { ok: false, error: (e && e.name === 'AbortError') ? `连接 GitHub 超时（${timeoutMs}ms）` : ((e && e.message) || String(e)) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** 同时请求各镜像的 manifest，整体超时 timeoutMs（默认 5 秒）；任一成功即返回 */
-function probeManifest(bases, timeoutMs) {
+function probeManifest(sources, timeoutMs) {
   return new Promise((resolve) => {
-    const ctl = new AbortController();
     let finished = false;
-    let pending = bases.length;
+    let pending = sources.length;
     let lastErr = 'timeout';
     const timer = setTimeout(() => {
       if (finished) return;
       finished = true;
-      ctl.abort();
       resolve({ ok: false, error: `连接 GitHub 超时（${timeoutMs}ms）` });
     }, timeoutMs);
 
@@ -139,31 +182,17 @@ function probeManifest(bases, timeoutMs) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      ctl.abort();
       resolve(result);
     };
 
-    bases.forEach((base) => {
-      (async () => {
-        try {
-          const res = await fetch(`${base}/manifest.json?t=${Date.now()}`, {
-            signal: ctl.signal,
-            cache: 'no-store',
-            headers: authHeaders(),
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const manifest = await res.json();
-          const entry = (manifest && manifest.entry) || 'server.cjs';
-          if (!manifest || manifest.app !== 'VirtualTeam' || !manifest.releaseId || !manifest.files || !manifest.files[entry]) {
-            throw new Error('manifest 格式不正确');
-          }
-          finish({ ok: true, base, manifest });
-        } catch (e) {
-          lastErr = (e && e.name === 'AbortError') ? '已取消' : ((e && e.message) || String(e));
-          pending -= 1;
-          if (pending <= 0) finish({ ok: false, error: lastErr });
-        }
-      })();
+    sources.forEach((source) => {
+      probeSource(source, timeoutMs).then((r) => {
+        if (finished) return;
+        if (r.ok) return finish(r);
+        lastErr = r.error;
+        pending -= 1;
+        if (pending <= 0) finish({ ok: false, error: lastErr });
+      });
     });
   });
 }
@@ -172,7 +201,11 @@ async function fetchBuffer(url, timeoutMs) {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ctl.signal, cache: 'no-store', headers: authHeaders() });
+    const res = await fetch(cacheBust(url), {
+      signal: ctl.signal,
+      cache: 'no-store',
+      headers: authHeaders('application/vnd.github.raw'),
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return Buffer.from(await res.arrayBuffer());
   } catch (e) {
@@ -194,7 +227,7 @@ function validateStagedApp(stage, manifest) {
 }
 
 async function downloadUpdate(probe) {
-  const { base, manifest } = probe;
+  const { source, manifest } = probe;
   const entries = Object.entries(manifest.files || {});
   if (!entries.length) throw new Error('manifest 里没有文件');
 
@@ -205,7 +238,7 @@ async function downloadUpdate(probe) {
     const rel = safeRelPath(relRaw);
     const info = meta || {};
     if (!info.sha256) throw new Error('manifest 缺少哈希：' + rel);
-    const url = `${base}/app/${rel.split('/').map(encodeURIComponent).join('/')}?t=${Date.now()}`;
+    const url = source.fileUrl(rel);
     const buf = await fetchBuffer(url, DOWNLOAD_TIMEOUT_MS);
     const actual = sha256(buf);
     if (actual !== String(info.sha256).toLowerCase()) {
@@ -252,8 +285,8 @@ async function downloadUpdate(probe) {
 async function checkAndUpdate() {
   const started = Date.now();
   const local = readLocalMeta();
-  const bases = updateBases();
-  const probe = await probeManifest(bases, CHECK_TIMEOUT_MS);
+  const sources = updateSources();
+  const probe = await probeManifest(sources, CHECK_TIMEOUT_MS);
   const durationMs = Date.now() - started;
 
   if (!probe.ok) {
@@ -265,6 +298,7 @@ async function checkAndUpdate() {
       currentVersion: local ? local.version : null,
       previousVersion: null,
       releaseId: local ? local.releaseId : null,
+      source: null,
       message: 'GitHub 不可达，已直接使用本地代码',
       durationMs,
     });
@@ -274,10 +308,11 @@ async function checkAndUpdate() {
   const remote = probe.manifest;
   const entry = remote.entry || 'server.cjs';
   if (local && local.releaseId === remote.releaseId && hasLocalApp()) {
-    log(`GitHub 可达，本地已是最新 ${remote.version || local.version}（releaseId=${String(remote.releaseId).slice(0, 12)}，${durationMs}ms）`);
+    log(`GitHub 可达（${probe.source.name}），本地已是最新 ${remote.version || local.version}（releaseId=${String(remote.releaseId).slice(0, 12)}，${durationMs}ms）`);
     writeStatus({
       reachable: true,
       updated: false,
+      source: probe.source.name,
       currentVersion: local.version,
       previousVersion: null,
       remoteVersion: remote.version || null,
@@ -289,17 +324,44 @@ async function checkAndUpdate() {
   }
 
   try {
-    log(`发现新版本 ${remote.version || '?'}（本地 ${local ? local.version : '无'}），开始下载…`);
-    await downloadUpdate(probe);
+    let chosen = probe;
+    let lastDownloadErr = null;
+    log(`发现新版本 ${chosen.manifest.version || '?'}（本地 ${local ? local.version : '无'}，源 ${chosen.source.name}），开始下载…`);
+    try {
+      await downloadUpdate(chosen);
+    } catch (firstErr) {
+      lastDownloadErr = firstErr;
+      log(`源 ${chosen.source.name} 下载失败（${(firstErr && firstErr.message) || firstErr}），尝试其他可用通道…`);
+      chosen = null;
+      // 某个镜像的 manifest 能通但下载文件被拦时，依次重试其他通道；GitHub API 放最前
+      const rest = sources
+        .filter((s) => s !== probe.source)
+        .sort((a, b) => Number(b.name === 'api.github.com') - Number(a.name === 'api.github.com'));
+      for (const src of rest) {
+        const alt = await probeSource(src, CHECK_TIMEOUT_MS);
+        if (!alt.ok) continue;
+        try {
+          await downloadUpdate(alt);
+          chosen = alt;
+          break;
+        } catch (e) {
+          lastDownloadErr = e;
+          log(`源 ${src.name} 下载失败（${(e && e.message) || e}），继续尝试…`);
+        }
+      }
+      if (!chosen) throw lastDownloadErr || firstErr;
+    }
+    const remoteUsed = chosen.manifest;
     const next = readLocalMeta();
-    log(`热更新完成 → ${next ? next.version : (remote.version || '?')}（releaseId=${String(remote.releaseId).slice(0, 12)}）`);
+    log(`热更新完成 → ${next ? next.version : (remoteUsed.version || '?')}（releaseId=${String(remoteUsed.releaseId).slice(0, 12)}，源 ${chosen.source.name}）`);
     writeStatus({
       reachable: true,
       updated: true,
-      currentVersion: next ? next.version : (remote.version || null),
+      source: chosen.source.name,
+      currentVersion: next ? next.version : (remoteUsed.version || null),
       previousVersion: local ? local.version : null,
-      remoteVersion: remote.version || null,
-      releaseId: remote.releaseId,
+      remoteVersion: remoteUsed.version || null,
+      releaseId: remoteUsed.releaseId,
       message: '已热更新到最新代码',
       durationMs: Date.now() - started,
     });
@@ -314,6 +376,7 @@ async function checkAndUpdate() {
       previousVersion: null,
       remoteVersion: remote.version || null,
       releaseId: local ? local.releaseId : null,
+      source: probe.source.name,
       message: '热更新失败，继续使用本地代码：' + msg,
       durationMs: Date.now() - started,
     });

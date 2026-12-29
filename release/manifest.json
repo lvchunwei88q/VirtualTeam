@@ -1,8 +1,8 @@
 {
   "app": "VirtualTeam",
-  "version": "0.18.0.0",
-  "releaseId": "73c56e32c55d1c1ac92394ab3503fdf1b6db29248cddf80780ba2ca0f2e91142",
-  "builtAt": "2026-12-29T14:16:19.965Z",
+  "version": "0.18.0.1",
+  "releaseId": "241c84835a82066438b77cc75a4fb3b5d72b698e06dbd3eb5845ddbdb38f6230",
+  "builtAt": "2026-12-29T14:20:27.640Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {

@@ -42,7 +42,7 @@ npm run build:exe    # → release/（可热更新业务包）+ dist/.vt-agent/V
   - `release/manifest.json`：版本号、`releaseId`（内容哈希）与每个文件的 sha256/大小；启动器按它判断是否需要更新
 - `VirtualTeam.exe`：只包含「热更新 + 加载外部 `.vt-agent/app/server.cjs`」的引导代码，用 esbuild 打成约 20 KB 的 bundle，再经 Node SEA 注入当前 `node.exe` + rcedit 写入 `assets/icon.ico` 图标与产品版本信息（需 Node 22+）。exe 不内嵌任何业务源码与页面，所以热更新只需要更新 `.vt-agent/app/`，不需要重新下载 exe。构建脚本还会把 `release/app` 与 exe 同步一份到仓库 `.vt-agent/` 方便本地直接运行。
 
-热更新源默认为 GitHub 仓库 `lvchunwei88q/VirtualTeam` 的 `main` 分支 `release/`，按顺序并行探测三个镜像：`raw.githubusercontent.com`、`cdn.jsdelivr.net`、`fastly.jsdelivr.net`；发布新版只需 `npm run build:exe` 后把 `release/` 提交并推到 `main`，用户下次双击 exe 就会自动拉到新代码。仓库需为 public（或设置 `VT_GITHUB_TOKEN`），否则匿名拉不到 manifest 会按「不可达」回退本地。热更新下载到 `.vt-agent/app.next/`，校验 sha256、大小与 `server.cjs` 语法后原子替换 `.vt-agent/app/`，旧版保留在 `.vt-agent/app.prev/`；替换或加载失败会回退旧版并写 `.vt-agent/error.html`。更新结果记录在 `.vt-agent/update-status.json`（`GET /api/health` 的 `update` 字段也能看到），日志在 `.vt-agent/update.log`。
+热更新源默认为 GitHub 仓库 `lvchunwei88q/VirtualTeam` 的 `main` 分支 `release/`，并行探测四个通道：`raw.githubusercontent.com`、`cdn.jsdelivr.net`、`fastly.jsdelivr.net`、以及 GitHub Contents API（`api.github.com`，raw/CDN 访问不了时往往还能走通），任一成功即用；发布新版只需 `npm run build:exe` 后把 `release/` 提交并推到 `main`，用户下次双击 exe 就会自动拉到新代码。仓库需为 public（或设置 `VT_GITHUB_TOKEN`），否则匿名拉不到 manifest 会按「不可达」回退本地。热更新下载到 `.vt-agent/app.next/`，校验 sha256、大小与 `server.cjs` 语法后原子替换 `.vt-agent/app/`，旧版保留在 `.vt-agent/app.prev/`；替换或加载失败会回退旧版并写 `.vt-agent/error.html`。更新结果记录在 `.vt-agent/update-status.json`（`GET /api/health` 的 `update` 字段也能看到），日志在 `.vt-agent/update.log`。
 
 ## 界面
 
