@@ -273,7 +273,41 @@ async function listenAuto() {
   throw new Error(`端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 199} 都被占用，可用环境变量 PORT 指定其他端口`);
 }
 
-/** 打包 exe 启动：控制台直接以独立桌面窗口打开（无地址栏/标签页，像内嵌在软件里），由系统自带 Edge/Chrome 的 app 模式承载 */
+/** 打包形态没有命令行黑窗：把启动信息/错误记到 vt-agent/app.log，方便排查 */
+function writeAppLog(text) {
+  try {
+    fs.mkdirSync(runtime.vtDir, { recursive: true });
+    fs.appendFileSync(path.join(runtime.vtDir, 'app.log'), `[${new Date().toISOString()}] ${text}\n`, 'utf8');
+  } catch {
+    /* ignore */
+  }
+}
+
+let appWindow = null;
+let shuttingDown = false;
+
+/** 关闭后台服务并退出进程（前端窗口关闭时调用） */
+function shutdown(code = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  try {
+    if (appWindow && !appWindow.killed) appWindow.kill();
+  } catch {
+    /* ignore */
+  }
+  try {
+    server.close();
+  } catch {
+    /* ignore */
+  }
+  setTimeout(() => process.exit(code), 150);
+}
+
+/**
+ * 打包 exe 启动：只开一个独立前端窗口（无地址栏/标签页、无后台命令行黑窗），
+ * 由系统自带 Edge/Chrome 的 app 模式承载；返回窗口进程（用它判断前端窗口是否被关闭）。
+ * 使用 vt-agent/window-profile 独立配置目录，保证窗口进程生命周期只跟这个窗口走，不受用户日常浏览器影响。
+ */
 function openAppWindow(url) {
   try {
     if (process.platform === 'win32') {
@@ -289,28 +323,40 @@ function openAppWindow(url) {
         path.join(pf86, 'Google', 'Chrome', 'Application', 'chrome.exe'),
         local && path.join(local, 'Google', 'Chrome', 'Application', 'chrome.exe'),
       ].filter(Boolean);
+      const profileDir = path.join(runtime.vtDir, 'window-profile');
       for (const exe of candidates) {
         if (!fs.existsSync(exe)) continue;
         try {
-          spawn(exe, [`--app=${url}`, '--window-size=1460,940', '--no-first-run', '--disable-features=Translate'], {
-            detached: true,
-            stdio: 'ignore',
-          }).unref();
-          return true;
+          fs.mkdirSync(profileDir, { recursive: true });
+          const child = spawn(
+            exe,
+            [
+              `--app=${url}`,
+              '--window-size=1460,940',
+              '--no-first-run',
+              `--user-data-dir=${profileDir}`,
+              '--disable-background-mode',
+              '--disable-features=Translate,msEdgeStartupBoost',
+              '--hide-crash-restore-bubble',
+            ],
+            { stdio: 'ignore', windowsHide: false }
+          );
+          return child;
         } catch {
           /* 试下一个 */
         }
       }
+      // 兜底：系统默认浏览器打开（无法跟随窗口关闭，后台保持运行）
       spawn('cmd', ['/c', 'start', '""', url], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     } else if (process.platform === 'darwin') {
       spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
     } else {
       spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
-  } catch {
-    /* 打不开窗口不算错误，URL 已打印在控制台 */
+  } catch (e) {
+    writeAppLog(`打开前端窗口失败：${e.message}`);
   }
-  return false;
+  return null;
 }
 
 /** 把本次运行的端口与地址写进 vt-agent/runtime.json：官方接入器重连时会自动读取它跟随新端口 */
@@ -361,17 +407,33 @@ listenAuto()
       '',
     ];
     console.log(lines.join('\n'));
+    if (runtime.packaged) writeAppLog(`启动 ${version} · ${runtime.httpUrl()} · 项目根目录 ${runtime.projectRoot}`);
 
-    // 打包成 exe 双击启动时用独立应用窗口打开控制台；设 VT_NO_OPEN=1 可关闭
-    if (runtime.packaged && !process.env.VT_NO_OPEN) openAppWindow(runtime.httpUrl());
+    // 打包成 exe 双击启动时：只显示前端窗口，关掉窗口后台服务一起退出；设 VT_NO_OPEN=1 可只起后台（测试用）
+    if (runtime.packaged && !process.env.VT_NO_OPEN) {
+      appWindow = openAppWindow(runtime.httpUrl());
+      if (appWindow) {
+        appWindow.once('exit', (code, signal) => {
+          writeAppLog(`前端窗口已关闭（code=${code} signal=${signal || ''}），后台服务随之退出`);
+          shutdown(0);
+        });
+        appWindow.once('error', (err) => {
+          writeAppLog(`前端窗口进程错误：${err.message}`);
+          shutdown(1);
+        });
+      } else {
+        writeAppLog('没有可用 Edge/Chrome app 窗口，已回退系统默认浏览器（后台不会随窗口关闭）');
+      }
+    }
   })
   .catch((err) => {
     console.error('[server] 启动失败：', err.message);
+    if (runtime.packaged) writeAppLog(`[server] 启动失败：${err.message}`);
     process.exit(1);
   });
 
 process.on('SIGINT', () => {
   console.log('\n[server] 收到中断，内存状态丢弃，退出。');
-  process.exit(0);
+  shutdown(0);
 });
-process.on('SIGTERM', () => process.exit(0));
+process.on('SIGTERM', () => shutdown(0));

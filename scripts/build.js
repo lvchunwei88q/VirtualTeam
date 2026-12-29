@@ -31,6 +31,23 @@ const SEA_CONFIG = path.join(DIST, 'sea-config.json');
 const OUT_EXE = path.join(DIST, process.env.VT_EXE_NAME || 'VirtualTeam.exe');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
+/** 把 exe 的 PE 子系统改成 WINDOWS_GUI(2)：启动时只出现前端窗口，不再弹命令行黑窗 */
+function setGuiSubsystem(exePath) {
+  const buf = fs.readFileSync(exePath);
+  if (buf.length < 0x40 || buf.toString('ascii', 0, 2) !== 'MZ') throw new Error('不是有效的 PE 文件');
+  const pe = buf.readUInt32LE(0x3c);
+  if (buf.toString('ascii', pe, pe + 4) !== 'PE\0\0') throw new Error('找不到 PE 头');
+  const opt = pe + 24;
+  const magic = buf.readUInt16LE(opt);
+  if (magic !== 0x10b && magic !== 0x20b) throw new Error('未知的可选头格式');
+  const subsystemOff = opt + 68; // PE32 与 PE32+ 的 Subsystem 都在可选头偏移 68
+  const before = buf.readUInt16LE(subsystemOff);
+  if (before === 2) return '已是 GUI';
+  buf.writeUInt16LE(2, subsystemOff);
+  fs.writeFileSync(exePath, buf);
+  return `子系统 ${before} → 2(GUI)`;
+}
+
 function walk(dir, base = dir, out = []) {
   for (const name of fs.readdirSync(dir)) {
     const full = path.join(dir, name);
@@ -125,7 +142,9 @@ async function main() {
     sentinelFuse: FUSE,
     overwrite: true,
   });
-  console.log(`[build] 完成  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
+  // 6. 改成 Windows GUI 子系统：双击 exe 不弹命令行黑窗，只显示前端应用窗口
+  const sub = setGuiSubsystem(OUT_EXE);
+  console.log(`[build] 已完成（${sub}）  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
 
   // 顺手在仓库根目录放一份，方便直接双击（exe 所在目录即项目根目录）
   if (!process.env.VT_NO_ROOT_COPY && path.dirname(OUT_EXE) !== ROOT) {
