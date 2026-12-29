@@ -8,8 +8,8 @@
  *        release/app/vt.js           官方接入器源码
  *        release/manifest.json       版本号 / releaseId / 每个文件的 sha256 与大小
  *        release/app/version.json    本地已安装版本信息（不列入 manifest.files）
- *   2. 生成轻量启动器 exe（只包含「热更新 + 加载 .vt-agent/app/server.cjs」的引导代码，不内嵌业务源码）
- *        dist/.vt-agent/VirtualTeam.exe
+ *   2. 生成轻量启动器 exe（只包含「热更新 + 加载 .vt-agent/app/server.cjs」的引导代码，不内嵌业务源码，保留控制台子系统显示命令行窗口）
+ *        dist/.vt-agent/VirtualTeam.exe（保留控制台子系统：双击会显示命令行窗口）
  *        同时复制一份到仓库 .vt-agent/VirtualTeam.exe，并把 release/app 同步到 .vt-agent/app
  *
  * 热更新流程（用户机器上的 VirtualTeam.exe）：
@@ -36,8 +36,8 @@ const SEA_CONFIG = path.join(DIST, 'sea-config.json');
 const OUT_EXE = path.join(DIST, '.vt-agent', process.env.VT_EXE_NAME || 'VirtualTeam.exe');
 const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
 
-/** 把 exe 的 PE 子系统改成 WINDOWS_GUI(2)：只作为后台服务器运行，不弹命令行黑窗 */
-function setGuiSubsystem(exePath) {
+/** 读取 exe 的 PE 子系统（3 = WINDOWS_CUI 控制台，保持显示控制台窗口，不做 GUI 隐藏） */
+function reportSubsystem(exePath) {
   const buf = fs.readFileSync(exePath);
   if (buf.length < 0x40 || buf.toString('ascii', 0, 2) !== 'MZ') throw new Error('不是有效的 PE 文件');
   const pe = buf.readUInt32LE(0x3c);
@@ -45,12 +45,8 @@ function setGuiSubsystem(exePath) {
   const opt = pe + 24;
   const magic = buf.readUInt16LE(opt);
   if (magic !== 0x10b && magic !== 0x20b) throw new Error('未知的可选头格式');
-  const subsystemOff = opt + 68;
-  const before = buf.readUInt16LE(subsystemOff);
-  if (before === 2) return '已是 GUI';
-  buf.writeUInt16LE(2, subsystemOff);
-  fs.writeFileSync(exePath, buf);
-  return `子系统 ${before} → 2(GUI)`;
+  const subsystem = buf.readUInt16LE(opt + 68);
+  return subsystem === 3 ? '子系统 3(控制台，显示命令行窗口)' : `子系统 ${subsystem}`;
 }
 
 function walk(dir, base = dir, out = []) {
@@ -165,7 +161,7 @@ async function buildBootstrapExe(version) {
       'product-version': ver4,
       'version-string': {
         ProductName: 'VirtualTeam',
-        FileDescription: 'VirtualTeam · AI 虚拟团队指挥台（服务器 + 热更新启动器）',
+        FileDescription: 'VirtualTeam · AI 虚拟团队指挥台（服务器 + 热更新启动器，显示控制台）',
         CompanyName: 'VirtualTeam',
         InternalName: 'VirtualTeam',
         OriginalFilename: 'VirtualTeam.exe',
@@ -181,7 +177,7 @@ async function buildBootstrapExe(version) {
     sentinelFuse: FUSE,
     overwrite: true,
   });
-  const sub = setGuiSubsystem(OUT_EXE);
+  const sub = reportSubsystem(OUT_EXE);
   console.log(`[build] 启动器 exe 已完成（${sub}）  ${OUT_EXE}  ${(fs.statSync(OUT_EXE).size / 1024 / 1024).toFixed(1)} MB`);
 
   // 同步到仓库 .vt-agent/：方便本地直接运行打包布局（.vt-agent 被 git 忽略；不覆盖 state.json 等数据）
@@ -192,8 +188,16 @@ async function buildBootstrapExe(version) {
     fs.rmSync(appDest, { recursive: true, force: true });
     fs.cpSync(RELEASE_APP, appDest, { recursive: true });
     const rootExe = path.join(vtDir, path.basename(OUT_EXE));
-    fs.copyFileSync(OUT_EXE, rootExe);
-    console.log(`[build] 已同步到 ${rootExe} 与 ${appDest}`);
+    try {
+      fs.copyFileSync(OUT_EXE, rootExe);
+      console.log(`[build] 已同步到 ${rootExe} 与 ${appDest}`);
+    } catch (e) {
+      if (e && e.code === 'EBUSY') {
+        console.log(`[build] 注意：${rootExe} 正在运行，跳过覆盖（新产物在 ${OUT_EXE}；关闭正在运行的软件后可重新 build）`);
+      } else {
+        throw e;
+      }
+    }
   }
 }
 

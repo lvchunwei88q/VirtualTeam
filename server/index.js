@@ -289,8 +289,13 @@ async function listenAuto() {
   throw new Error(`端口 ${PREFERRED_PORT}~${PREFERRED_PORT + 199} 都被占用，可用环境变量 PORT 指定其他端口`);
 }
 
-/** 打包形态没有命令行黑窗：把启动信息/错误记到 .vt-agent/app.log，方便排查 */
+/** 运行日志同时写到控制台与 .vt-agent/app.log，方便排查 */
 function writeAppLog(text) {
+  try {
+    console.log(`[app] ${text}`);
+  } catch {
+    /* ignore */
+  }
   try {
     fs.mkdirSync(runtime.vtDir, { recursive: true });
     fs.appendFileSync(path.join(runtime.vtDir, 'app.log'), `[${new Date().toISOString()}] ${text}\n`, 'utf8');
@@ -412,7 +417,8 @@ listenAuto()
       `  上次保存    ${restoredMeta ? `已恢复 ${restoredMeta.messageCount} 条聊天、${restoredMeta.taskCount} 个任务、${restoredMeta.noteCount} 条记录、${restoredMeta.agentCount} 位成员` : '暂无（首次保存后下次启动自动恢复）'}`,
       ...(runtime.packaged ? [`  Git 排除    .gitignore ${gi === 'created' ? '已创建' : gi === 'updated' ? '已更新' : '已包含'}（仅排除 .vt-agent/）`] : []),
       `  接入器      .vt-agent/vt.js${agentFiles.length ? ' 已释放/更新' : ' 已就绪'}`,
-      ...(runtime.packaged ? [] : ['', '  等待 AI 连接。Ctrl+C 结束（会先保存当前状态再退出）', '']),
+      '',
+      '  等待 AI 连接。Ctrl+C 结束（会先保存当前状态再退出）；关闭浏览器页面不会停服务器',
       '',
     ];
     console.log(lines.join('\n'));

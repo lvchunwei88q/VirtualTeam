@@ -55,6 +55,11 @@ function log(text) {
   } catch {
     /* ignore */
   }
+  try {
+    console.log(`[update] ${text}`);
+  } catch {
+    /* ignore */
+  }
 }
 
 function writeStatus(patch) {
@@ -474,6 +479,7 @@ function tryRestorePrevApp() {
 }
 
 (async () => {
+  try { process.title = 'VirtualTeam'; } catch { /* ignore */ }
   ensureVtDir();
   try {
     await checkAndUpdate();
