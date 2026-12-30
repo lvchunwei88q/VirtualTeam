@@ -325,6 +325,108 @@ function restoreViewScroll(view) {
   node.scrollTop = Number.isFinite(app.viewScroll[view]) ? app.viewScroll[view] : 0;
 }
 
+const ROVING_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
+
+function rovingTarget(ev, items) {
+  if (!ROVING_KEYS.has(ev.key) || !items.length) return null;
+  const cur = items.indexOf(document.activeElement);
+  if (cur < 0) return null;
+  let next = cur;
+  if (ev.key === 'Home') next = 0;
+  else if (ev.key === 'End') next = items.length - 1;
+  else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') next = (cur - 1 + items.length) % items.length;
+  else next = (cur + 1) % items.length;
+  return items[next];
+}
+
+function handleRovingKeydown(ev, container, selector) {
+  const items = $$(selector, container).filter(
+    (node) => !node.disabled && node.getAttribute('aria-disabled') !== 'true'
+  );
+  const target = rovingTarget(ev, items);
+  if (!target) return;
+  ev.preventDefault();
+  target.focus();
+  target.click();
+}
+
+/** 导航 Tabs：补齐 tablist/tab/tabpanel、aria-selected 与 roving tabindex（不改 DOM 结构/class） */
+function setupNavTabs() {
+  if (!el.nav) return;
+  el.nav.setAttribute('role', 'tablist');
+  el.nav.setAttribute('aria-orientation', 'vertical');
+  el.nav.setAttribute('data-slot', 'tabs-list');
+  el.nav.setAttribute('data-orientation', 'vertical');
+  $$('.nav-item', el.nav).forEach((btn) => {
+    const view = btn.dataset.view;
+    if (!view) return;
+    if (!btn.id) btn.id = `nav-tab-${view}`;
+    btn.setAttribute('type', 'button');
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('data-slot', 'tabs-trigger');
+    btn.setAttribute('aria-controls', `view-${view}`);
+    const panel = document.getElementById(`view-${view}`);
+    if (panel) {
+      panel.setAttribute('role', 'tabpanel');
+      panel.setAttribute('aria-labelledby', btn.id);
+      panel.setAttribute('tabindex', '0');
+      panel.setAttribute('data-slot', 'tabs-content');
+    }
+  });
+  el.nav.addEventListener('keydown', (ev) => handleRovingKeydown(ev, el.nav, '.nav-item'));
+}
+
+/** 分段筛选/切换组：保留既有 aria-pressed，补 roving tabindex 与方向键选择 */
+function setupSegmented(container, selector) {
+  if (!container) return;
+  container.addEventListener('keydown', (ev) => handleRovingKeydown(ev, container, selector));
+}
+
+function syncTriggerExpanded(trigger, expanded) {
+  if (!trigger || typeof trigger.setAttribute !== 'function') return;
+  if (trigger.hasAttribute('aria-expanded') || trigger.hasAttribute('aria-haspopup')) {
+    trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+}
+
+function initDialogTriggers() {
+  $$('button:not([type])').forEach((btn) => btn.setAttribute('type', 'button'));
+  if (el.modal) {
+    el.modal.setAttribute('data-state', el.modal.hidden ? 'closed' : 'open');
+    el.modal.setAttribute('data-slot', 'dialog-overlay');
+  }
+  if (el.modalCard) {
+    el.modalCard.setAttribute('data-slot', 'dialog-content');
+    el.modalCard.setAttribute('data-state', el.modal.hidden ? 'closed' : 'open');
+  }
+  if (el.drawer) {
+    el.drawer.setAttribute('data-slot', 'sheet-content');
+    el.drawer.setAttribute('data-state', el.drawer.classList.contains('is-open') ? 'open' : 'closed');
+    el.drawer.setAttribute('aria-describedby', 'drawerBody');
+  }
+  [['#btn-rules'], ['#btn-join'], ['#btn-save'], ['#btnJoinHint']].forEach(([sel]) => {
+    const node = $(sel);
+    if (!node) return;
+    node.setAttribute('aria-haspopup', 'dialog');
+    node.setAttribute('aria-controls', 'drawer');
+    node.setAttribute('aria-expanded', 'false');
+  });
+  if (el.directiveChip) {
+    el.directiveChip.setAttribute('aria-haspopup', 'dialog');
+    el.directiveChip.setAttribute('aria-expanded', 'false');
+    if (el.directiveChip.tagName !== 'BUTTON') {
+      el.directiveChip.setAttribute('role', 'button');
+      if (!el.directiveChip.hasAttribute('tabindex')) el.directiveChip.tabIndex = 0;
+      el.directiveChip.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          el.directiveChip.click();
+        }
+      });
+    }
+  }
+}
+
 function setView(view) {
   if (!VIEW_META[view]) view = 'chat';
   if (app.view && app.view !== view) saveViewScroll(app.view);
@@ -332,10 +434,18 @@ function setView(view) {
   $$('.nav-item', el.nav).forEach((btn) => {
     const active = btn.dataset.view === view;
     btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    btn.setAttribute('data-state', active ? 'active' : 'inactive');
+    btn.tabIndex = active ? 0 : -1;
     if (active) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   });
-  $$('.view').forEach((node) => node.classList.toggle('is-active', node.id === `view-${view}`));
+  $$('.view').forEach((node) => {
+    const active = node.id === `view-${view}`;
+    node.classList.toggle('is-active', active);
+    node.setAttribute('aria-hidden', active ? 'false' : 'true');
+    node.setAttribute('data-state', active ? 'active' : 'inactive');
+  });
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
@@ -428,11 +538,13 @@ function renderDirective(directive) {
     chip.classList.add('is-empty');
     el.directiveText.textContent = '尚未下达方向';
     chip.title = '尚未下达方向';
+    chip.setAttribute('aria-label', '尚未下达方向');
     return;
   }
   chip.classList.remove('is-empty');
   el.directiveText.textContent = directive.text;
   chip.title = `${directive.text}\n—— ${directive.by?.name || '队长'} · ${hhmmss(directive.at)}`;
+  chip.setAttribute('aria-label', `查看当前方向：${directive.text}`);
 }
 
 /* --------------------------------------------------------- 聊天 */
@@ -1062,9 +1174,9 @@ function renderDecision(data) {
     <span class="d-label">待决策</span>
     <span class="d-text" title="${esc(pending.text)}">${esc(pending.from.name)}：${esc(pending.text)}</span>
     ${(pending.options || [])
-      .map((opt, i) => `<button class="soft-btn" data-decision="${i}" data-tone="accent">${esc(opt)}</button>`)
+      .map((opt, i) => `<button type="button" class="soft-btn" data-decision="${i}" data-tone="accent">${esc(opt)}</button>`)
       .join('')}
-    <button class="soft-btn" data-decision="free">答复…</button>`;
+    <button type="button" class="soft-btn" data-decision="free">答复…</button>`;
 
   $$('[data-decision]', el.decision).forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1150,8 +1262,8 @@ function renderRoster(data) {
           <span class="micro listen" data-on="${listen ? 1 : busyWorking ? 2 : 0}" title="${listenTitle}">${listenLabel}</span>
           <span class="micro">完成 ${a.doneCount}</span>
           <span class="spacer"></span>
-          <button class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
-          <button class="soft-btn" data-act="kick" data-id="${a.id}" data-tone="danger">断开</button>
+          <button type="button" class="soft-btn" data-act="ping" data-id="${a.id}">@ 提醒</button>
+          <button type="button" class="soft-btn" data-act="kick" data-id="${a.id}" data-tone="danger">断开</button>
         </div>
       </article>`;
     })
@@ -1186,17 +1298,22 @@ function renderTasks(data) {
   const rows = current.statuses ? all.filter((t) => current.statuses.includes(t.status)) : all;
   const countOf = (f) => (f.statuses ? all.filter((t) => f.statuses.includes(t.status)).length : all.length);
 
+  const filterHadFocus = el.taskFilter.contains(document.activeElement);
   el.taskFilter.innerHTML = TASK_FILTERS.map(
     (f) =>
-      `<button type="button" data-f="${f.key}" class="${f.key === current.key ? 'is-on' : ''}" aria-pressed="${f.key === current.key ? 'true' : 'false'}">${f.label}<span class="n">${countOf(f)}</span></button>`
+      `<button type="button" data-f="${f.key}" class="${f.key === current.key ? 'is-on' : ''}" aria-pressed="${f.key === current.key ? 'true' : 'false'}" data-state="${f.key === current.key ? 'on' : 'off'}" tabindex="${f.key === current.key ? '0' : '-1'}">${f.label}<span class="n">${countOf(f)}</span></button>`
   ).join('');
 
-  $$('[data-f]', el.taskFilter).forEach((btn) =>
+  $$('[data-f]', el.taskFilter).forEach((btn) => {
     btn.addEventListener('click', () => {
       app.taskFilter = btn.dataset.f;
       renderTasks(app.data);
-    })
-  );
+    });
+  });
+  if (filterHadFocus) {
+    const activeBtn = $(`[data-f="${current.key}"]`, el.taskFilter);
+    if (activeBtn) activeBtn.focus({ preventScroll: true });
+  }
 
   el.taskTotal.textContent = `${rows.length} / ${all.length} 条`;
   el.taskList.innerHTML = `
@@ -1252,7 +1369,7 @@ function taskRow(task) {
   const acts = [];
   const tid = `#${task.id.replace('task_', 'T')}`;
   const actBtn = (tact, label, extra = '') =>
-    `<button class="soft-btn" data-tact="${tact}" data-task="${task.id}"${extra} aria-label="${esc(`${label} ${tid}`)}">${label}</button>`;
+    `<button type="button" class="soft-btn" data-tact="${tact}" data-task="${task.id}"${extra} aria-label="${esc(`${label} ${tid}`)}">${label}</button>`;
   if (task.status === 'review') {
     acts.push(actBtn('approve', '通过', ' data-tone="accent"'));
     acts.push(actBtn('reject', '退回', ' data-tone="danger"'));
@@ -1643,8 +1760,8 @@ function renderNotes(data) {
         <div class="tags">${(n.tags || []).map((t) => `<span class="cap">#${esc(t)}</span>`).join('')}</div>
         <span>${esc(n.author?.name || '—')} · ${hhmmss(n.createdAt)}</span>
         <div class="note-actions">
-          <button class="soft-btn" data-note-pin="${n.id}">${n.pinned ? '取消置顶' : '置顶'}</button>
-          <button class="soft-btn" data-note-del="${n.id}" data-tone="danger">删除</button>
+          <button type="button" class="soft-btn" data-note-pin="${n.id}">${n.pinned ? '取消置顶' : '置顶'}</button>
+          <button type="button" class="soft-btn" data-note-del="${n.id}" data-tone="danger">删除</button>
         </div>
       </div>
     </article>`
@@ -1690,6 +1807,14 @@ function trapTabFocus(ev, container) {
     ev.preventDefault();
     first.focus();
   }
+}
+
+function syncBackgroundInert() {
+  const blocked = Boolean((el.modal && !el.modal.hidden) || (el.drawer && el.drawer.classList.contains('is-open')));
+  $$('.rail, .stage').forEach((node) => {
+    if (blocked) node.setAttribute('inert', '');
+    else node.removeAttribute('inert');
+  });
 }
 
 function openModal({ title, fields, submitText = '确认', onSubmit, footnote, danger = false }) {
@@ -1741,6 +1866,7 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote, d
 
   if (footnote) {
     const f = document.createElement('p');
+    f.id = 'modalFootnote';
     f.style.cssText = 'margin:0 0 10px;font-size:11px;color:var(--text-faint)';
     f.textContent = footnote;
     form.appendChild(f);
@@ -1754,8 +1880,17 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote, d
 
   el.modalCard.innerHTML = '';
   el.modalCard.appendChild(form);
+  el.modalCard.setAttribute('role', 'dialog');
+  el.modalCard.setAttribute('aria-modal', 'true');
   el.modalCard.setAttribute('aria-labelledby', 'modalTitle');
+  if (footnote) el.modalCard.setAttribute('aria-describedby', 'modalFootnote');
+  else el.modalCard.removeAttribute('aria-describedby');
   el.modal.hidden = false;
+  el.modal.removeAttribute('aria-hidden');
+  el.modal.setAttribute('data-state', 'open');
+  el.modalCard.setAttribute('data-state', 'open');
+  syncBackgroundInert();
+  syncTriggerExpanded(modalOpener, true);
   const first = form.querySelector('input, textarea, select, button');
   if (first) setTimeout(() => first.focus(), 40);
 
@@ -1772,9 +1907,14 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote, d
 function closeModal() {
   if (el.modal.hidden) return;
   el.modal.hidden = true;
+  el.modal.setAttribute('aria-hidden', 'true');
+  el.modal.setAttribute('data-state', 'closed');
+  el.modalCard.setAttribute('data-state', 'closed');
   el.modalCard.innerHTML = '';
+  syncBackgroundInert();
   const back = modalOpener;
   modalOpener = null;
+  syncTriggerExpanded(back, false);
   if (back && typeof back.focus === 'function' && document.contains(back)) back.focus({ preventScroll: true });
 }
 
@@ -1846,10 +1986,16 @@ function openDrawer(kind, title) {
   if (!el.drawer.classList.contains('is-open')) drawerOpener = document.activeElement;
   drawerKind = kind;
   el.drawerTitle.textContent = title;
+  el.drawer.setAttribute('role', 'dialog');
+  el.drawer.setAttribute('aria-modal', 'true');
+  if (!el.drawer.hasAttribute('aria-labelledby')) el.drawer.setAttribute('aria-labelledby', 'drawerTitle');
   el.drawer.classList.add('is-open');
   el.drawer.removeAttribute('inert');
   el.drawer.setAttribute('aria-hidden', 'false');
+  el.drawer.setAttribute('data-state', 'open');
   el.scrim.hidden = false;
+  syncBackgroundInert();
+  syncTriggerExpanded(drawerOpener, true);
   const closeBtn = $('#drawerClose');
   if (closeBtn) closeBtn.focus({ preventScroll: true });
 }
@@ -1859,10 +2005,13 @@ function closeDrawer() {
   drawerKind = null;
   el.drawer.classList.remove('is-open');
   el.drawer.setAttribute('aria-hidden', 'true');
+  el.drawer.setAttribute('data-state', 'closed');
   el.drawer.setAttribute('inert', '');
   el.scrim.hidden = true;
+  syncBackgroundInert();
   const back = drawerOpener;
   drawerOpener = null;
+  syncTriggerExpanded(back, false);
   if (wasOpen && back && typeof back.focus === 'function' && document.contains(back)) back.focus({ preventScroll: true });
 }
 
@@ -1982,7 +2131,7 @@ async function openJoin() {
     ${cardsHtml}
     <h4>通用接入指令</h4>
     <p class="drawer-note">不想用卡片时用这段：启动官方接入器 + 进入 wait 等待循环。规则、能力、项目根目录都内置在服务端，第一次 wait 就拿到。</p>
-    <button class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
+    <button type="button" class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
     <pre>${esc(text)}</pre>
     <h4>本次运行</h4>
     <div class="kv-list">
@@ -2056,13 +2205,13 @@ async function openSaveDrawer() {
     <p class="drawer-note" style="margin:0 0 10px">每 ${minutes} 分钟自动保存一次，退出/停止服务器前也会保存；全部状态（方向、聊天记录、任务、共享记录、成员）固定保存在 <code>.vt-agent/state.json</code>，下次启动自动恢复，不需要起名字，也没有多存档。</p>
     <h4>当前保存</h4>
     ${info}
-    <div class="save-actions"><button class="primary sm" id="saveNow">立即保存</button></div>
+    <div class="save-actions"><button type="button" class="primary sm" id="saveNow">立即保存</button></div>
     <h4>清空</h4>
     <p class="drawer-note" style="margin:0 0 10px">清空当前全部状态（方向、聊天、任务、记录、成员）并删除 <code>.vt-agent/state.json</code>；在线 AI 会被断开，无法撤销。</p>
-    <div class="save-actions"><button class="soft-btn" id="clearAll" data-tone="danger">清空全部</button></div>
+    <div class="save-actions"><button type="button" class="soft-btn" id="clearAll" data-tone="danger">清空全部</button></div>
     <h4>服务器</h4>
     <p class="drawer-note" style="margin:0 0 10px">关闭浏览器页面不会停止服务器；需要停止时点下面按钮（会先保存当前状态）。下次双击 <code>.vt-agent/VirtualTeam.exe</code> 启动时会先检查热更新。</p>
-    <div class="save-actions"><button class="soft-btn" id="stopServer" data-tone="danger">停止服务器</button></div>`;
+    <div class="save-actions"><button type="button" class="soft-btn" id="stopServer" data-tone="danger">停止服务器</button></div>`;
 
   $('#saveNow').addEventListener('click', () => {
     send({ type: 'state.save' });
@@ -2741,6 +2890,7 @@ function renderSkills(data) {
   }
 
   if (ui.filter) {
+    const filterHadFocus = ui.filter.contains(document.activeElement);
     ui.filter.textContent = '';
     for (const def of SKILL_FILTERS) {
       const btn = document.createElement('button');
@@ -2749,6 +2899,8 @@ function renderSkills(data) {
       btn.dataset.skillF = def.key;
       btn.className = on ? 'is-on' : '';
       btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.setAttribute('data-state', on ? 'on' : 'off');
+      btn.tabIndex = on ? 0 : -1;
       btn.appendChild(document.createTextNode(def.label));
       const n = document.createElement('span');
       n.className = 'n';
@@ -2759,6 +2911,10 @@ function renderSkills(data) {
         renderSkills(app.data);
       });
       ui.filter.appendChild(btn);
+    }
+    if (filterHadFocus) {
+      const activeBtn = ui.filter.querySelector(`[data-skill-f="${app.skillFilter}"]`);
+      if (activeBtn) activeBtn.focus({ preventScroll: true });
     }
   }
 
@@ -3003,22 +3159,31 @@ function initSkillsUi() {
 
 function bindUi() {
   $$('.nav-item', el.nav).forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  setupNavTabs();
+  setupSegmented(el.taskFilter, '[data-f]');
+  setupSegmented($('#skillFilter'), '[data-skill-f]');
+  if (el.modes) setupSegmented(el.modes, 'button[data-mode]');
+  initDialogTriggers();
 
-  $$('.modes button', el.modes).forEach((btn) =>
+  $$('.modes button', el.modes).forEach((btn) => {
+    btn.tabIndex = btn.classList.contains('is-on') ? 0 : -1;
+    btn.setAttribute('data-state', btn.classList.contains('is-on') ? 'on' : 'off');
     btn.addEventListener('click', () => {
       app.mode = btn.dataset.mode;
       $$('.modes button', el.modes).forEach((b) => {
         const on = b === btn;
         b.classList.toggle('is-on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.setAttribute('data-state', on ? 'on' : 'off');
+        b.tabIndex = on ? 0 : -1;
       });
       updateComposerState();
       el.chatInput.placeholder =
         app.mode === 'directive'
           ? '给经理一个大方向：目标、边界、验收标准…'
           : '向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…';
-    })
-  );
+    });
+  });
 
   el.chatSend.addEventListener('click', submitComposer);
   const composer = $('.composer');

@@ -1,13 +1,13 @@
 {
   "app": "VirtualTeam",
-  "version": "0.23.0.0",
-  "releaseId": "1d790fca2fb48990bccf783bba393f3f831688d5e060d6b43b9248f2806eba56",
-  "builtAt": "2026-12-30T09:35:55.848Z",
+  "version": "0.24.0.0",
+  "releaseId": "4dd5ddaee6d38effd4e101592580ec7e0b1763fa73380f1bcc8280555a2eca36",
+  "builtAt": "2026-12-30T14:23:49.798Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {
-      "sha256": "7a73b4fcad2e7ca895c179a1bbb1b179c968331987da51e9f18ab89605d794a3",
-      "size": 116333
+      "sha256": "b8ff701bd7f4f0402eace1c308f2c58fc3f95be58ec61b0538be5ba2f51a4cfa",
+      "size": 123521
     },
     "public/brand.png": {
       "sha256": "451164ebeb8e1b1ceb697d21ce0f74431321d27f9e8a134865b00742ef718e4d",
@@ -22,8 +22,8 @@
       "size": 14121
     },
     "public/styles.css": {
-      "sha256": "10a46cdc2b22a2ff8084621e66e7563b9248a78d72c62d647fbda107793202f1",
-      "size": 79045
+      "sha256": "00ad20035c12f7daba9a61acf047c3d300a3c187f58b4233ec92574c0ada0022",
+      "size": 92082
     },
     "server.cjs": {
       "sha256": "663bab4135448c1a3c0665c92bdabc1b65aad514ecaf054b12275b62bda783ec",
