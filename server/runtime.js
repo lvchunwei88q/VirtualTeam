@@ -102,8 +102,11 @@ function migrateLegacyLayout() {
 }
 migrateLegacyLayout();
 
-const VT_IGNORE_MARK_START = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
-const VT_IGNORE_MARK_END = '# <<< VirtualTeam <<<';
+const VT_IGNORE_MARK_START = '# >>> VirtualTeam runtime files (software itself, do not commit) >>>';
+const VT_IGNORE_MARK_END = '# <<< VirtualTeam runtime files <<<';
+// 旧版中文标记块：仅用于启动时把旧项目 .gitignore 里的旧块原地迁移为英文块
+const VT_IGNORE_MARK_START_LEGACY = '# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>';
+const VT_IGNORE_MARK_END_LEGACY = '# <<< VirtualTeam <<<';
 const VT_IGNORE_ENTRIES = ['/.vt-agent/'];
 
 /** 本次运行的地址信息（server.listen 成功前 port 为 0） */
@@ -125,29 +128,63 @@ function wsUrl() {
 /** 确保项目根目录的 .gitignore 里有一段稳定的 VirtualTeam 忽略块（只排除 .vt-agent/） */
 function ensureGitignore() {
   const file = path.join(projectRoot, '.gitignore');
-  const block = [VT_IGNORE_MARK_START, ...VT_IGNORE_ENTRIES, VT_IGNORE_MARK_END].join('\n') + '\n';
+  const blockLines = [VT_IGNORE_MARK_START, ...VT_IGNORE_ENTRIES, VT_IGNORE_MARK_END];
   try {
     let cur = '';
     let exists = false;
-    try { cur = fs.readFileSync(file, 'utf8'); exists = true; } catch { /* 不存在则新建 */ }
-    const start = cur.indexOf(VT_IGNORE_MARK_START);
-    const end = start >= 0 ? cur.indexOf(VT_IGNORE_MARK_END, start) : -1;
-    let next;
-    let status;
-    if (start >= 0 && end >= 0) {
-      const after = end + VT_IGNORE_MARK_END.length;
-      next = cur.slice(0, start) + block.replace(/\n$/, '') + cur.slice(after);
-      status = next === cur ? 'present' : 'updated';
-      if (status === 'present') return status;
-    } else {
-      const trimmed = cur.replace(/\s+$/, '');
-      next = (trimmed ? trimmed + '\n\n' : '') + block;
-      status = exists ? 'updated' : 'created';
+    try {
+      cur = fs.readFileSync(file, 'utf8');
+      exists = true;
+    } catch {
+      /* 不存在则新建 */
     }
-    fs.writeFileSync(file, next.replace(/\n+$/, '\n'), 'utf8');
-    return status;
+    const lines = cur.split(/\r?\n/);
+    if (lines.length && lines[lines.length - 1] === '') lines.pop();
+    while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+
+    // 找出所有完整标记块（新英文块 + 旧中文块），兼容旧块迁移并避免重复块
+    const blocks = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
+      let endMark = null;
+      if (line === VT_IGNORE_MARK_START) endMark = VT_IGNORE_MARK_END;
+      else if (line === VT_IGNORE_MARK_START_LEGACY) endMark = VT_IGNORE_MARK_END_LEGACY;
+      if (!endMark) continue;
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() !== endMark) j++;
+      if (j < lines.length) {
+        blocks.push({ start: i, end: j });
+        i = j;
+      }
+    }
+
+    if (blocks.length) {
+      // 就地在第一段标记块的位置写入最新英文块；其余旧块/重复块整段移除，用户其他规则不动
+      const first = blocks[0];
+      const skip = new Set();
+      for (const r of blocks) for (let i = r.start; i <= r.end; i++) skip.add(i);
+      const out = [];
+      for (let i = 0; i < lines.length; i++) {
+        if (i === first.start) {
+          out.push(...blockLines);
+          continue;
+        }
+        if (skip.has(i)) continue;
+        out.push(lines[i]);
+      }
+      const next = out.join('\n') + '\n';
+      if (next === cur) return 'present';
+      fs.writeFileSync(file, next, 'utf8');
+      return 'updated';
+    }
+
+    // 没有新/旧标记块：保留原有规则并追加英文块
+    const trimmed = lines.join('\n').replace(/\s+$/, '');
+    const next = (trimmed ? trimmed + '\n\n' : '') + blockLines.join('\n') + '\n';
+    fs.writeFileSync(file, next, 'utf8');
+    return exists ? 'updated' : 'created';
   } catch (e) {
-    console.error('[gitignore] 更新失败：' + e.message);
+    console.error('[gitignore] update failed: ' + e.message);
     return 'error';
   }
 }

@@ -35,6 +35,6 @@ Thumbs.db
 # vcalc 版本类型缓存（本地缓存，不提交）
 # .git/vcalc/ 本身就在 .git 目录内，无需忽略
 
-# >>> VirtualTeam 运行文件（软件自身，不属于项目，禁止提交）>>>
+# >>> VirtualTeam runtime files (software itself, do not commit) >>>
 /.vt-agent/
-# <<< VirtualTeam <<<
+# <<< VirtualTeam runtime files <<<

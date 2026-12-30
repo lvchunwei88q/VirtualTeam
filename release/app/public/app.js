@@ -100,6 +100,7 @@ const app = {
   skillsCache: null,
   skillFilter: 'all',
   skillBusy: false,
+  viewScroll: { tasks: 0, memory: 0, skills: 0 },
   sig: { roster: '', tasks: '', notes: '', noteTags: '', badges: '', directive: '', skills: '' },
 };
 
@@ -302,8 +303,28 @@ function handleServerMessage(msg) {
 
 /* --------------------------------------------------------- 视图 */
 
+function viewScrollNode(view) {
+  if (view === 'tasks') return el.taskList ? el.taskList.querySelector('.tbl-body') : null;
+  if (view === 'memory') return el.noteList;
+  if (view === 'skills') return $('#skillList');
+  return null;
+}
+
+function saveViewScroll(view) {
+  const node = viewScrollNode(view);
+  if (node) app.viewScroll[view] = node.scrollTop || 0;
+}
+
+function restoreViewScroll(view) {
+  if (!Object.prototype.hasOwnProperty.call(app.viewScroll, view)) return;
+  const node = viewScrollNode(view);
+  if (!node) return;
+  node.scrollTop = Number.isFinite(app.viewScroll[view]) ? app.viewScroll[view] : 0;
+}
+
 function setView(view) {
   if (!VIEW_META[view]) view = 'chat';
+  if (app.view && app.view !== view) saveViewScroll(app.view);
   app.view = view;
   $$('.nav-item', el.nav).forEach((btn) => {
     const active = btn.dataset.view === view;
@@ -315,6 +336,8 @@ function setView(view) {
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+  restoreViewScroll(view);
+  if (view === 'chat') autoGrow();
   if (view === 'skills') refreshSkills();
 }
 
@@ -1010,7 +1033,9 @@ function renderTasks(data) {
         rows.length
           ? rows.map(taskRow).join('')
           : `<div class="empty-box" style="margin:18px;border-style:dashed">${
-              all.length ? '这个状态下没有任务' : '还没有任务。经理接入后，由它派活；队长只负责方向、改派、终止与验收。'
+              all.length
+                ? '这个状态下没有任务<button type="button" class="soft-btn" data-empty-act="tasks-all">查看全部任务</button>'
+                : '还没有任务。经理接入后，由它派活；队长只负责方向、改派、终止与验收。'
             }</div>`
       }
     </div>`;
@@ -1033,21 +1058,31 @@ function renderTasks(data) {
       if (act === 'detail') openTaskDetail(task.id);
     });
   });
+  const emptyBtn = $('[data-empty-act="tasks-all"]', el.taskList);
+  if (emptyBtn) {
+    emptyBtn.onclick = () => {
+      app.taskFilter = 'all';
+      renderTasks(app.data);
+    };
+  }
 }
 
 function taskRow(task) {
   const acts = [];
+  const tid = `#${task.id.replace('task_', 'T')}`;
+  const actBtn = (tact, label, extra = '') =>
+    `<button class="soft-btn" data-tact="${tact}" data-task="${task.id}"${extra} aria-label="${esc(`${label} ${tid}`)}">${label}</button>`;
   if (task.status === 'review') {
-    acts.push(`<button class="soft-btn" data-tact="approve" data-task="${task.id}" data-tone="accent">通过</button>`);
-    acts.push(`<button class="soft-btn" data-tact="reject" data-task="${task.id}" data-tone="danger">退回</button>`);
+    acts.push(actBtn('approve', '通过', ' data-tone="accent"'));
+    acts.push(actBtn('reject', '退回', ' data-tone="danger"'));
   } else if (task.status === 'cancelled') {
-    acts.push(`<button class="soft-btn" data-tact="reopen" data-task="${task.id}" data-tone="accent">重开</button>`);
-    acts.push(`<button class="soft-btn" data-tact="archive" data-task="${task.id}">归档</button>`);
+    acts.push(actBtn('reopen', '重开', ' data-tone="accent"'));
+    acts.push(actBtn('archive', '归档'));
   } else if (task.status !== 'done') {
-    acts.push(`<button class="soft-btn" data-tact="assign" data-task="${task.id}">改派</button>`);
-    acts.push(`<button class="soft-btn" data-tact="cancel" data-task="${task.id}" data-tone="danger">终止</button>`);
+    acts.push(actBtn('assign', '改派'));
+    acts.push(actBtn('cancel', '终止', ' data-tone="danger"'));
   }
-  acts.push(`<button class="soft-btn" data-tact="detail" data-task="${task.id}">详情</button>`);
+  acts.push(actBtn('detail', '详情'));
 
   return `<div class="row" data-st="${task.status}" data-task="${task.id}">
     <div class="cell-status" data-st="${task.status}"><i></i>${TASK_STATUS_TEXT[task.status] || task.status}</div>
@@ -1109,7 +1144,18 @@ function renderNotes(data) {
   app.sig.notes = listSig;
 
   if (!filtered.length) {
-    el.noteList.innerHTML = `<div class="empty-box">${all.length ? '没有匹配的记录' : '共享黑板还是空的。记录由 AI 经理写入：它会在验收、拍板、踩坑后把结论留在这里，所有成员和队长都能读到。'}</div>`;
+    el.noteList.innerHTML = all.length
+      ? '<div class="empty-box">没有匹配的记录<button type="button" class="soft-btn" data-empty-act="notes-clear">清除筛选</button></div>'
+      : '<div class="empty-box">共享黑板还是空的。记录由 AI 经理写入：它会在验收、拍板、踩坑后把结论留在这里，所有成员和队长都能读到。</div>';
+    const clearBtn = $('[data-empty-act="notes-clear"]', el.noteList);
+    if (clearBtn) {
+      clearBtn.onclick = () => {
+        app.noteFilter.q = '';
+        app.noteFilter.tag = null;
+        if (el.noteSearch) el.noteSearch.value = '';
+        renderNotes(app.data);
+      };
+    }
     return;
   }
 
@@ -1174,7 +1220,7 @@ function trapTabFocus(ev, container) {
   }
 }
 
-function openModal({ title, fields, submitText = '确认', onSubmit, footnote }) {
+function openModal({ title, fields, submitText = '确认', onSubmit, footnote, danger = false }) {
   if (el.modal.hidden) modalOpener = document.activeElement;
   const form = document.createElement('form');
   form.innerHTML = `<h3 id="modalTitle">${esc(title)}</h3>`;
@@ -1231,7 +1277,7 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote })
   const foot = document.createElement('div');
   foot.className = 'modal-foot';
   foot.innerHTML = `<button type="button" class="soft-btn" data-close>取消</button>
-    <button type="submit" class="primary sm">${esc(submitText)}</button>`;
+    <button type="submit" class="primary sm${danger ? ' danger' : ''}">${esc(submitText)}</button>`;
   form.appendChild(foot);
 
   el.modalCard.innerHTML = '';
@@ -1293,6 +1339,7 @@ function openRejectModal(taskId) {
     title: '退回返工',
     fields: [{ name: 'note', label: '退回原因', type: 'textarea', rows: 3, placeholder: '指出哪里不达标，员工据此返工' }],
     submitText: '退回',
+    danger: true,
     onSubmit: (v) => {
       send({ type: 'task.review', taskId, decision: 'reject', note: v.note });
       return true;
@@ -1550,8 +1597,25 @@ async function openSaveDrawer() {
   });
 
   $('#clearAll').addEventListener('click', () => {
-    if (!confirm('确定清空当前全部状态并删除保存数据吗？在线 AI 也会被断开，无法恢复。')) return;
-    send({ type: 'state.clear' });
+    openModal({
+      title: '清空全部',
+      fields: [
+        {
+          name: 'confirm',
+          label: '确认清空',
+          type: 'textarea',
+          rows: 2,
+          value: '确定清空当前全部状态并删除保存数据吗？在线 AI 也会被断开，无法恢复。',
+          readOnly: true,
+        },
+      ],
+      submitText: '清空全部',
+      danger: true,
+      onSubmit: () => {
+        send({ type: 'state.clear' });
+        return true;
+      },
+    });
   });
 
   $('#stopServer').addEventListener('click', async () => {
@@ -1656,8 +1720,53 @@ function toggleVoice() {
 /* --------------------------------------------------------- 交互绑定 */
 
 function autoGrow() {
+  if (!el.chatInput) return;
   el.chatInput.style.height = 'auto';
-  el.chatInput.style.height = `${Math.min(el.chatInput.scrollHeight, 160)}px`;
+  const next = Math.max(40, Math.min(el.chatInput.scrollHeight || 40, 140));
+  el.chatInput.style.height = `${next}px`;
+}
+
+/* --------------------------------------------------------- 输入区状态（发送禁用 / 字数 / 上传忙态） */
+
+const COMPOSER_MAX = 4000;
+const COMPOSER_WARN_AT = 3200;
+
+function composerModeNote() {
+  return app.mode === 'directive'
+    ? '这条会作为「当前方向」置顶，并广播给所有人'
+    : '未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方';
+}
+
+function composerOutgoingLength() {
+  const text = el.chatInput.value.trim();
+  const readyImg = !!(upload.url && ATT_FILE_PATH_RE.test(upload.url));
+  if (!readyImg) return text.length;
+  const attach = `[img] ${upload.url}`;
+  return (text ? text.length + 1 : 0) + attach.length;
+}
+
+function updateComposerState() {
+  if (!el.chatInput || !el.chatSend) return;
+  const hasText = !!el.chatInput.value.trim();
+  const readyImg = !!(upload.url && ATT_FILE_PATH_RE.test(upload.url));
+  const busy = !!upload.uploading;
+  el.chatSend.disabled = busy || (!hasText && !readyImg);
+  if (busy) el.chatSend.setAttribute('aria-busy', 'true');
+  else el.chatSend.removeAttribute('aria-busy');
+  if (el.composerNote) {
+    const len = composerOutgoingLength();
+    const over = len > COMPOSER_MAX;
+    const warn = len >= COMPOSER_WARN_AT && !over;
+    el.composerNote.classList.toggle('is-warn', warn);
+    el.composerNote.classList.toggle('is-over', over);
+    if (len >= COMPOSER_WARN_AT) {
+      el.composerNote.textContent = over
+        ? `已超出 ${len - COMPOSER_MAX} 字`
+        : `剩余 ${COMPOSER_MAX - len} 字`;
+    } else {
+      el.composerNote.textContent = composerModeNote();
+    }
+  }
 }
 
 /* --------------------------------------------------------- 图片上传（人→AI） */
@@ -1717,11 +1826,15 @@ function uploadReset() {
     upload.objectUrl = '';
   }
   const ui = uploadUi();
-  if (ui.btn) ui.btn.classList.remove('has-file');
+  if (ui.btn) {
+    ui.btn.classList.remove('has-file', 'is-busy');
+    ui.btn.removeAttribute('aria-busy');
+  }
   if (ui.bar) {
     ui.bar.hidden = true;
     delete ui.bar.dataset.state;
     ui.bar.classList.remove('is-busy', 'is-err');
+    ui.bar.removeAttribute('aria-busy');
   }
   if (ui.img) ui.img.removeAttribute('src');
   if (ui.name) ui.name.textContent = '';
@@ -1731,6 +1844,7 @@ function uploadReset() {
     delete ui.state.dataset.tone;
   }
   if (ui.input) ui.input.value = '';
+  updateComposerState();
   uploadKeepBottom(stick);
 }
 
@@ -1765,8 +1879,13 @@ async function uploadStart(file) {
     ui.bar.dataset.state = 'busy';
     ui.bar.classList.add('is-busy');
     ui.bar.classList.remove('is-err');
+    ui.bar.setAttribute('aria-busy', 'true');
   }
-  if (ui.btn) ui.btn.classList.add('has-file');
+  if (ui.btn) {
+    ui.btn.classList.add('has-file', 'is-busy');
+    ui.btn.setAttribute('aria-busy', 'true');
+  }
+  updateComposerState();
   uploadKeepBottom(stick);
   if (ui.img) ui.img.src = upload.objectUrl || '';
   if (ui.name) ui.name.textContent = file.name || '待发送图片';
@@ -1798,12 +1917,19 @@ async function uploadStart(file) {
     if (ui.bar) {
       ui.bar.dataset.state = 'ok';
       ui.bar.classList.remove('is-busy', 'is-err');
+      ui.bar.removeAttribute('aria-busy');
+    }
+    if (ui.btn) {
+      ui.btn.classList.remove('is-busy');
+      ui.btn.removeAttribute('aria-busy');
+      ui.btn.classList.add('has-file');
     }
     if (ui.state) {
       ui.state.textContent = '已就绪';
       ui.state.dataset.state = 'ready';
       ui.state.dataset.tone = 'ok';
     }
+    updateComposerState();
   } catch {
     if (seq !== upload.seq) return;
     toast('图片上传失败，请重试', 'err');
@@ -1877,6 +2003,7 @@ function submitComposer() {
   clearReply();
   if (upload.url) uploadReset();
   autoGrow();
+  updateComposerState();
 }
 
 /* --------------------------------------------------------- 技能（Agent Skills） */
@@ -1927,6 +2054,8 @@ function formatSkillTime(ts) {
 
 async function refreshSkills() {
   const seq = ++skillFetchSeq;
+  const list = skillUi().list;
+  if (list) list.setAttribute('aria-busy', 'true');
   try {
     const res = await fetch('/api/skills');
     let data = null;
@@ -1945,7 +2074,30 @@ async function refreshSkills() {
     if (app.data && app.view === 'skills') renderSkills(app.data);
   } catch {
     /* 技能内容缓存刷新失败时静默保留旧缓存或仅展示元数据 */
+  } finally {
+    if (seq === skillFetchSeq && list) list.removeAttribute('aria-busy');
   }
+}
+
+function skillCardNode(id) {
+  const list = skillUi().list;
+  if (!list) return null;
+  return $$('.skill-card', list).find((card) => card.dataset.skillId === id) || null;
+}
+
+function setSkillCardBusy(card, busy) {
+  if (!card) return;
+  if (busy) card.setAttribute('aria-busy', 'true');
+  else card.removeAttribute('aria-busy');
+  for (const ctrl of $$('button, select', card)) ctrl.disabled = !!busy;
+}
+
+function setModalSubmitBusy(busy) {
+  const btn = el.modalCard ? el.modalCard.querySelector('button[type="submit"]') : null;
+  if (!btn) return;
+  btn.disabled = !!busy;
+  if (busy) btn.setAttribute('aria-busy', 'true');
+  else btn.removeAttribute('aria-busy');
 }
 
 function rememberSkill(skill) {
@@ -2021,7 +2173,8 @@ function buildSkillCard(skill) {
 
   const name = document.createElement('span');
   name.className = 'skill-name';
-  name.textContent = skill.name || '未命名技能';
+  const displayName = skill.name || '未命名技能';
+  name.textContent = displayName;
   name.title = skill.name || '';
   titleRow.appendChild(name);
 
@@ -2051,12 +2204,13 @@ function buildSkillCard(skill) {
   actions.className = 'skill-actions';
 
   const viewBtn = skillActionButton('view', '查看');
+  viewBtn.setAttribute('aria-label', `查看技能 ${displayName}`);
   viewBtn.addEventListener('click', () => openSkillView(skill.id));
   actions.appendChild(viewBtn);
 
   const scope = document.createElement('select');
   scope.className = 'skill-scope-select';
-  scope.setAttribute('aria-label', '适用范围');
+  scope.setAttribute('aria-label', `适用范围：${displayName}`);
   for (const key of ['manager', 'worker', 'all']) {
     const opt = document.createElement('option');
     opt.value = key;
@@ -2075,6 +2229,7 @@ function buildSkillCard(skill) {
   actions.appendChild(scope);
 
   const toggleBtn = skillActionButton('toggle', skill.enabled ? '停用' : '启用');
+  toggleBtn.setAttribute('aria-label', `${skill.enabled ? '停用' : '启用'}技能 ${displayName}`);
   toggleBtn.addEventListener('click', () => {
     if (app.skillBusy) {
       toast('正在处理，请稍候', 'warn');
@@ -2085,6 +2240,7 @@ function buildSkillCard(skill) {
   actions.appendChild(toggleBtn);
 
   const deleteBtn = skillActionButton('delete', '删除', 'danger');
+  deleteBtn.setAttribute('aria-label', `删除技能 ${displayName}`);
   deleteBtn.addEventListener('click', () => openDeleteSkillModal(skill));
   actions.appendChild(deleteBtn);
 
@@ -2139,7 +2295,26 @@ function renderSkills(data) {
   if (!filtered.length) {
     const empty = document.createElement('div');
     empty.className = 'skill-empty';
-    empty.textContent = skills.length ? '该筛选下没有技能' : '还没有技能，点击右上角上传 .md 技能';
+    const msg = document.createElement('span');
+    msg.textContent = skills.length ? '该筛选下没有技能' : '还没有技能，点击右上角上传 .md 技能';
+    empty.appendChild(msg);
+    const emptyBtn = document.createElement('button');
+    emptyBtn.type = 'button';
+    emptyBtn.className = 'soft-btn';
+    if (skills.length) {
+      emptyBtn.textContent = '查看全部技能';
+      emptyBtn.onclick = () => {
+        app.skillFilter = 'all';
+        renderSkills(app.data);
+      };
+    } else {
+      emptyBtn.textContent = '上传 .md 技能';
+      emptyBtn.onclick = () => {
+        const uiBox = skillUi();
+        if (uiBox.fileInput) uiBox.fileInput.click();
+      };
+    }
+    empty.appendChild(emptyBtn);
     ui.list.appendChild(empty);
     return;
   }
@@ -2180,6 +2355,7 @@ function openDeleteSkillModal(skill) {
       },
     ],
     submitText: '删除',
+    danger: true,
     onSubmit: () => {
       deleteSkill(skill);
       return false;
@@ -2189,14 +2365,20 @@ function openDeleteSkillModal(skill) {
 
 async function updateSkill(id, patch) {
   if (app.skillBusy) return;
+  let card = skillCardNode(id);
   app.skillBusy = true;
+  setSkillCardBusy(card, true);
   try {
     const data = await skillJson(`/api/skills/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(patch),
     });
-    if (data.skill) applySkillMeta(data.skill);
+    if (data.skill) {
+      applySkillMeta(data.skill);
+      card = skillCardNode(id) || card;
+      setSkillCardBusy(card, true);
+    }
     if (patch.enabled !== undefined) toast(patch.enabled ? '技能已启用' : '技能已停用', 'ok');
     else if (patch.target !== undefined) toast('适用范围已更新', 'ok');
     else if (patch.name !== undefined) toast('技能名称已更新', 'ok');
@@ -2206,13 +2388,17 @@ async function updateSkill(id, patch) {
     app.sig.skills = '';
     if (app.data) renderSkills(app.data);
   } finally {
+    setSkillCardBusy(skillCardNode(id) || card, false);
     app.skillBusy = false;
   }
 }
 
 async function deleteSkill(skill) {
   if (app.skillBusy) return;
+  const card = skillCardNode(skill.id);
   app.skillBusy = true;
+  setSkillCardBusy(card, true);
+  setModalSubmitBusy(true);
   try {
     await skillJson(`/api/skills/${encodeURIComponent(skill.id)}`, { method: 'DELETE' });
     if (app.data && Array.isArray(app.data.skills)) {
@@ -2231,6 +2417,8 @@ async function deleteSkill(skill) {
   } catch (err) {
     toast(skillErrorText(err), 'err');
   } finally {
+    setModalSubmitBusy(false);
+    setSkillCardBusy(card, false);
     app.skillBusy = false;
   }
 }
@@ -2241,6 +2429,7 @@ async function uploadSkill(payload) {
     return;
   }
   app.skillBusy = true;
+  setModalSubmitBusy(true);
   try {
     const data = await skillJson('/api/skills', {
       method: 'POST',
@@ -2254,6 +2443,7 @@ async function uploadSkill(payload) {
   } catch (err) {
     toast(skillErrorText(err), 'err');
   } finally {
+    setModalSubmitBusy(false);
     app.skillBusy = false;
   }
 }
@@ -2349,10 +2539,7 @@ function bindUi() {
         b.classList.toggle('is-on', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
       });
-      el.composerNote.textContent =
-        app.mode === 'directive'
-          ? '这条会作为「当前方向」置顶，并广播给所有人'
-          : '未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方';
+      updateComposerState();
       el.chatInput.placeholder =
         app.mode === 'directive'
           ? '给经理一个大方向：目标、边界、验收标准…'
@@ -2361,6 +2548,15 @@ function bindUi() {
   );
 
   el.chatSend.addEventListener('click', submitComposer);
+  const composer = $('.composer');
+  if (composer) {
+    composer.onclick = (ev) => {
+      const t = ev.target;
+      if (!(t instanceof Element)) return;
+      if (t.closest('button, input, textarea, select, a, label')) return;
+      el.chatInput.focus();
+    };
+  }
   el.chatVoice.addEventListener('click', toggleVoice);
   if (el.replyCancel) el.replyCancel.addEventListener('click', clearReply);
   $('#btnJoinHint').addEventListener('click', openJoin);
@@ -2372,9 +2568,13 @@ function bindUi() {
     if (ev.key === 'Escape' && voiceLive) stopVoice();
     if (ev.key === 'Escape' && app.replyTo) clearReply();
   });
-  el.chatInput.addEventListener('input', autoGrow);
+  el.chatInput.addEventListener('input', () => {
+    autoGrow();
+    updateComposerState();
+  });
   initUploadUi();
   initSkillsUi();
+  updateComposerState();
 
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-join').addEventListener('click', openJoin);

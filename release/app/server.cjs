@@ -4154,7 +4154,7 @@ ${CAPS2.about(rt)}
 
 12. \u7528 Git \u65F6\u5FC5\u987B\u628A\u672C\u8F6F\u4EF6\u81EA\u8EAB\u7684\u6587\u4EF6\u6392\u9664\u51FA\u53BB\uFF08\u6B7B\u89C4\u77E9\uFF09
     \u8FD9\u4E2A\u76EE\u5F55\u91CC\u540C\u65F6\u653E\u7740\u4F60\u7684\u9879\u76EE\u548C\u300CVirtualTeam \u865A\u62DF\u56E2\u961F\u6307\u6325\u53F0\u300D\u8FD9\u4E2A\u8F6F\u4EF6\u672C\u8EAB\u3002\u8F6F\u4EF6\u548C\u5168\u90E8\u8FD0\u884C\u6570\u636E\u90FD\u6536\u5728\u9879\u76EE\u6839\u76EE\u5F55\u7684 .vt-agent/ \u6587\u4EF6\u5939\u91CC\uFF08VirtualTeam.exe\u3001\u70ED\u66F4\u65B0\u7684\u4E1A\u52A1\u4EE3\u7801\u4E0E\u9875\u9762 .vt-agent/app/\u3001\u63A5\u5165\u5668 .vt-agent/vt.js\u3001runtime.json\u3001\u4FDD\u5B58\u6570\u636E .vt-agent/state.json\u3001\u63A5\u5165\u5668\u6570\u636E .vt-agent/agents/ \u7B49\uFF09\uFF0C\u5B83\u4E0D\u5C5E\u4E8E\u9879\u76EE\u4EA7\u7269\uFF0C\u7EDD\u4E0D\u80FD\u63D0\u4EA4\u8FDB\u9879\u76EE\u7684 Git \u4ED3\u5E93\uFF1A
-    - \u672C\u8F6F\u4EF6\u6BCF\u6B21\u542F\u52A8\u4F1A\u5728\u9879\u76EE\u6839\u76EE\u5F55\u7684 .gitignore \u91CC\u7EF4\u62A4\u4E00\u6BB5\u5E26\u300CVirtualTeam \u8FD0\u884C\u6587\u4EF6\u300D\u6807\u8BB0\u7684\u5757\uFF0C\u5757\u91CC\u53EA\u6709\u4E00\u6761 /.vt-agent/\uFF0C\u4E0D\u8981\u5220\u6389\u5B83\uFF0C\u4E5F\u4E0D\u8981\u6539\u52A8\u5757\u5185\u6761\u76EE\uFF1B
+    - \u672C\u8F6F\u4EF6\u6BCF\u6B21\u542F\u52A8\u4F1A\u5728\u9879\u76EE\u6839\u76EE\u5F55\u7684 .gitignore \u91CC\u7EF4\u62A4\u4E00\u6BB5\u5E26\u300CVirtualTeam runtime files\u300D\u82F1\u6587\u6807\u8BB0\u7684\u5757\uFF0C\u5757\u91CC\u53EA\u6709\u4E00\u6761 /.vt-agent/\uFF0C\u4E0D\u8981\u5220\u6389\u5B83\uFF0C\u4E5F\u4E0D\u8981\u6539\u52A8\u5757\u5185\u6761\u76EE\uFF1B
     - .gitignore \u53EF\u80FD\u88AB\u8BEF\u5220\u6216\u88AB\u8986\u76D6\uFF1A\u6BCF\u6B21 git add \u4E4B\u524D\u5148\u68C0\u67E5\u8FD9\u6BB5\u5757\u662F\u5426\u8FD8\u5728\u3001\u662F\u5426\u88AB git \u5FFD\u7565\uFF1B\u7F3A\u4E86\u5C31\u628A /.vt-agent/ \u8865\u8FDB .gitignore\uFF1B
     - \u7981\u6B62\u7528\u7ED5\u8FC7\u5FFD\u7565\u89C4\u5219\u7684\u65B9\u5F0F\u628A\u8F6F\u4EF6\u6587\u4EF6\u5E26\u8FDB\u4ED3\u5E93\uFF08\u5982 git add -A \u524D\u4E0D\u68C0\u67E5\u3001git add -f \u8FD9\u4E9B\u8DEF\u5F84\uFF09\uFF1B
     - \u6BCF\u6B21\u63D0\u4EA4\u524D\u7528 git status \u6838\u5BF9\uFF1A\u53EA\u5E94\u5305\u542B\u9879\u76EE\u81EA\u5DF1\u7684\u6E90\u7801\u548C\u6587\u6863\uFF0C\u4E0D\u5F97\u51FA\u73B0 .vt-agent/ \u4E0B\u7684\u4EFB\u4F55\u6587\u4EF6\u3002
@@ -4260,8 +4260,10 @@ var require_runtime = __commonJS({
       }
     }
     migrateLegacyLayout();
-    var VT_IGNORE_MARK_START = "# >>> VirtualTeam \u8FD0\u884C\u6587\u4EF6\uFF08\u8F6F\u4EF6\u81EA\u8EAB\uFF0C\u4E0D\u5C5E\u4E8E\u9879\u76EE\uFF0C\u7981\u6B62\u63D0\u4EA4\uFF09>>>";
-    var VT_IGNORE_MARK_END = "# <<< VirtualTeam <<<";
+    var VT_IGNORE_MARK_START = "# >>> VirtualTeam runtime files (software itself, do not commit) >>>";
+    var VT_IGNORE_MARK_END = "# <<< VirtualTeam runtime files <<<";
+    var VT_IGNORE_MARK_START_LEGACY = "# >>> VirtualTeam \u8FD0\u884C\u6587\u4EF6\uFF08\u8F6F\u4EF6\u81EA\u8EAB\uFF0C\u4E0D\u5C5E\u4E8E\u9879\u76EE\uFF0C\u7981\u6B62\u63D0\u4EA4\uFF09>>>";
+    var VT_IGNORE_MARK_END_LEGACY = "# <<< VirtualTeam <<<";
     var VT_IGNORE_ENTRIES = ["/.vt-agent/"];
     var ctx = { host: "127.0.0.1", port: 0 };
     function setEndpoint(host, port) {
@@ -4279,7 +4281,7 @@ var require_runtime = __commonJS({
     }
     function ensureGitignore() {
       const file = path2.join(projectRoot, ".gitignore");
-      const block = [VT_IGNORE_MARK_START, ...VT_IGNORE_ENTRIES, VT_IGNORE_MARK_END].join("\n") + "\n";
+      const blockLines = [VT_IGNORE_MARK_START, ...VT_IGNORE_ENTRIES, VT_IGNORE_MARK_END];
       try {
         let cur = "";
         let exists = false;
@@ -4288,24 +4290,47 @@ var require_runtime = __commonJS({
           exists = true;
         } catch {
         }
-        const start = cur.indexOf(VT_IGNORE_MARK_START);
-        const end = start >= 0 ? cur.indexOf(VT_IGNORE_MARK_END, start) : -1;
-        let next;
-        let status;
-        if (start >= 0 && end >= 0) {
-          const after = end + VT_IGNORE_MARK_END.length;
-          next = cur.slice(0, start) + block.replace(/\n$/, "") + cur.slice(after);
-          status = next === cur ? "present" : "updated";
-          if (status === "present") return status;
-        } else {
-          const trimmed = cur.replace(/\s+$/, "");
-          next = (trimmed ? trimmed + "\n\n" : "") + block;
-          status = exists ? "updated" : "created";
+        const lines = cur.split(/\r?\n/);
+        if (lines.length && lines[lines.length - 1] === "") lines.pop();
+        while (lines.length && lines[lines.length - 1].trim() === "") lines.pop();
+        const blocks = [];
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i].trim();
+          let endMark = null;
+          if (line === VT_IGNORE_MARK_START) endMark = VT_IGNORE_MARK_END;
+          else if (line === VT_IGNORE_MARK_START_LEGACY) endMark = VT_IGNORE_MARK_END_LEGACY;
+          if (!endMark) continue;
+          let j = i + 1;
+          while (j < lines.length && lines[j].trim() !== endMark) j++;
+          if (j < lines.length) {
+            blocks.push({ start: i, end: j });
+            i = j;
+          }
         }
-        fs2.writeFileSync(file, next.replace(/\n+$/, "\n"), "utf8");
-        return status;
+        if (blocks.length) {
+          const first = blocks[0];
+          const skip = /* @__PURE__ */ new Set();
+          for (const r of blocks) for (let i = r.start; i <= r.end; i++) skip.add(i);
+          const out = [];
+          for (let i = 0; i < lines.length; i++) {
+            if (i === first.start) {
+              out.push(...blockLines);
+              continue;
+            }
+            if (skip.has(i)) continue;
+            out.push(lines[i]);
+          }
+          const next2 = out.join("\n") + "\n";
+          if (next2 === cur) return "present";
+          fs2.writeFileSync(file, next2, "utf8");
+          return "updated";
+        }
+        const trimmed = lines.join("\n").replace(/\s+$/, "");
+        const next = (trimmed ? trimmed + "\n\n" : "") + blockLines.join("\n") + "\n";
+        fs2.writeFileSync(file, next, "utf8");
+        return exists ? "updated" : "created";
       } catch (e) {
-        console.error("[gitignore] \u66F4\u65B0\u5931\u8D25\uFF1A" + e.message);
+        console.error("[gitignore] update failed: " + e.message);
         return "error";
       }
     }

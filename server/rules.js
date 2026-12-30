@@ -83,7 +83,7 @@ ${CAPS.about(rt)}
 
 12. 用 Git 时必须把本软件自身的文件排除出去（死规矩）
     这个目录里同时放着你的项目和「VirtualTeam 虚拟团队指挥台」这个软件本身。软件和全部运行数据都收在项目根目录的 .vt-agent/ 文件夹里（VirtualTeam.exe、热更新的业务代码与页面 .vt-agent/app/、接入器 .vt-agent/vt.js、runtime.json、保存数据 .vt-agent/state.json、接入器数据 .vt-agent/agents/ 等），它不属于项目产物，绝不能提交进项目的 Git 仓库：
-    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam 运行文件」标记的块，块里只有一条 /.vt-agent/，不要删掉它，也不要改动块内条目；
+    - 本软件每次启动会在项目根目录的 .gitignore 里维护一段带「VirtualTeam runtime files」英文标记的块，块里只有一条 /.vt-agent/，不要删掉它，也不要改动块内条目；
     - .gitignore 可能被误删或被覆盖：每次 git add 之前先检查这段块是否还在、是否被 git 忽略；缺了就把 /.vt-agent/ 补进 .gitignore；
     - 禁止用绕过忽略规则的方式把软件文件带进仓库（如 git add -A 前不检查、git add -f 这些路径）；
     - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 .vt-agent/ 下的任何文件。
