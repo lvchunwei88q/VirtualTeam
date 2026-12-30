@@ -96,7 +96,7 @@ const app = {
   pendingQuestion: null,
   noteFilter: { q: '', tag: null },
   rulesCache: null,
-  sig: { roster: '', tasks: '', notes: '', badges: '', directive: '' },
+  sig: { roster: '', tasks: '', notes: '', noteTags: '', badges: '', directive: '' },
 };
 
 /* --------------------------------------------------------- 工具 */
@@ -164,13 +164,23 @@ function initials(name) {
   return String(name || '?').slice(0, 1);
 }
 
+/** 按岗位给头像挑一个低饱和身份色（纯展示，不影响任何业务数据） */
+function agentTone(agent) {
+  if (!agent) return 'worker';
+  if (agent.role === 'manager') return 'manager';
+  const profile = `${agent.duty || ''} ${(agent.caps || []).join(' ')}`;
+  if (/测试|测开|test|qa/i.test(profile)) return 'test';
+  if (/美术|视觉|设计|\bui\b|\bart\b/i.test(profile)) return 'art';
+  if (/\bci\b|构建|发布/i.test(profile)) return 'ci';
+  return 'worker';
+}
+
 function toneOf(from) {
   if (!from) return 'worker';
   if (from.role === 'manager') return 'manager';
   if (from.role === 'human') return 'human';
   const agent = (app.data?.agents || []).find((a) => a.id === from.id);
-  if (agent && /测|test|qa/i.test(agent.duty + agent.caps.join(' '))) return 'test';
-  return 'worker';
+  return agentTone(agent);
 }
 
 function roleTag(from) {
@@ -287,7 +297,12 @@ function handleServerMessage(msg) {
 function setView(view) {
   if (!VIEW_META[view]) view = 'chat';
   app.view = view;
-  $$('.nav-item', el.nav).forEach((btn) => btn.classList.toggle('is-active', btn.dataset.view === view));
+  $$('.nav-item', el.nav).forEach((btn) => {
+    const active = btn.dataset.view === view;
+    btn.classList.toggle('is-active', active);
+    if (active) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  });
   $$('.view').forEach((node) => node.classList.toggle('is-active', node.id === `view-${view}`));
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
@@ -664,10 +679,13 @@ const LISTEN_STALE_MS = 60000;
 const isListening = (a) => !!(a.online && a.lastWaitAt && Date.now() - a.lastWaitAt < LISTEN_STALE_MS);
 
 function renderRoster(data) {
+  // 签名只取卡片真正展示的字段 + 监听态布尔值（不含每 15 秒随 listening 上报变化的 lastWaitAt）：
+  // 避免无视觉变化时整表重写；60 秒监听态翻转的那一秒由现有 1s 定时器触发重建。
   const sig = JSON.stringify([
-    data.agents,
+    data.agents.map((a) => [
+      a.id, a.role, a.name, a.duty, (a.caps || []).join('·'), a.online, a.status, a.taskId, a.doneCount, isListening(a),
+    ]),
     data.tasks.map((t) => [t.id, t.status, t.title]),
-    data.agents.map((a) => isListening(a)),
   ]);
   if (sig === app.sig.roster) return;
   app.sig.roster = sig;
@@ -707,12 +725,12 @@ function renderRoster(data) {
           : '在线但 60 秒内没有 wait 上报（AI 可能已结束回合）';
       return `<article class="agent" data-role="${a.role}">
         <div class="agent-top">
-          <div class="avatar" data-tone="${a.role === 'manager' ? 'manager' : /测|test|qa/i.test(a.duty) ? 'test' : 'worker'}">${esc(initials(a.name))}</div>
+          <div class="avatar" data-tone="${agentTone(a)}" aria-hidden="true">${esc(initials(a.name))}</div>
           <div class="who">
             <b title="${esc(a.name)}">${esc(a.name)}</b>
             <span class="role">${a.role === 'manager' ? 'AI 经理' : 'AI 员工'}${caps ? ' · ' + esc(caps) : ''}</span>
           </div>
-          <i class="dot" data-s="${a.status}"></i>
+          <i class="dot" data-s="${a.status}" aria-hidden="true"></i>
         </div>
         <div class="agent-rows">
           <div class="r"><span class="k">职责</span><span class="v" title="${esc(a.duty)}">${esc(a.duty)}</span></div>
@@ -761,7 +779,7 @@ function renderTasks(data) {
 
   el.taskFilter.innerHTML = TASK_FILTERS.map(
     (f) =>
-      `<button data-f="${f.key}" class="${f.key === current.key ? 'is-on' : ''}">${f.label}<span class="n">${countOf(f)}</span></button>`
+      `<button type="button" data-f="${f.key}" class="${f.key === current.key ? 'is-on' : ''}" aria-pressed="${f.key === current.key ? 'true' : 'false'}">${f.label}<span class="n">${countOf(f)}</span></button>`
   ).join('');
 
   $$('[data-f]', el.taskFilter).forEach((btn) =>
@@ -843,7 +861,8 @@ function taskRow(task) {
 function highlightTask(taskId) {
   const node = el.taskList.querySelector(`[data-task="${taskId}"]`);
   if (!node) return;
-  node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  node.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
   node.classList.add('is-flash');
   setTimeout(() => node.classList.remove('is-flash'), 1600);
 }
@@ -853,30 +872,36 @@ function highlightTask(taskId) {
 function renderNotes(data) {
   const { q, tag } = app.noteFilter;
   const all = data.notes;
-  const sig = JSON.stringify([all, q, tag]);
-  if (sig === app.sig.notes) return;
-  app.sig.notes = sig;
 
   const tags = [...new Set(all.flatMap((n) => n.tags || []))].sort();
+  const tagsSig = JSON.stringify([tags, tag]);
+  if (tagsSig !== app.sig.noteTags) {
+    app.sig.noteTags = tagsSig;
+    el.tagBar.innerHTML = tags.length
+      ? tags
+          .map((t) => `<button type="button" class="tag-btn ${tag === t ? 'is-on' : ''}" data-tag="${esc(t)}" aria-pressed="${tag === t ? 'true' : 'false'}">#${esc(t)}</button>`)
+          .join('')
+      : '<span class="task-id">暂无标签</span>';
 
-  el.tagBar.innerHTML = tags.length
-    ? tags
-        .map((t) => `<button class="tag-btn ${tag === t ? 'is-on' : ''}" data-tag="${esc(t)}">#${esc(t)}</button>`)
-        .join('')
-    : '<span class="task-id">暂无标签</span>';
-
-  $$('[data-tag]', el.tagBar).forEach((btn) => {
-    btn.addEventListener('click', () => {
-      app.noteFilter.tag = app.noteFilter.tag === btn.dataset.tag ? null : btn.dataset.tag;
-      renderNotes(app.data);
+    $$('[data-tag]', el.tagBar).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        app.noteFilter.tag = app.noteFilter.tag === btn.dataset.tag ? null : btn.dataset.tag;
+        renderNotes(app.data);
+      });
     });
-  });
+  }
 
   const keyword = q.trim().toLowerCase();
   const filtered = all
     .filter((n) => (tag ? (n.tags || []).includes(tag) : true))
     .filter((n) => (keyword ? (n.title + n.body + (n.tags || []).join(' ')).toLowerCase().includes(keyword) : true))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.createdAt - a.createdAt);
+
+  // 列表签名只看过滤后的结果：搜索词变化但结果集不变时跳过 innerHTML 重写与事件重绑
+  // （空态文案区分"黑板上没有记录"与"没有匹配"，所以把 all.length 是否为空也纳入签名）
+  const listSig = JSON.stringify([all.length > 0, filtered]);
+  if (listSig === app.sig.notes) return;
+  app.sig.notes = listSig;
 
   if (!filtered.length) {
     el.noteList.innerHTML = `<div class="empty-box">${all.length ? '没有匹配的记录' : '共享黑板还是空的。记录由 AI 经理写入：它会在验收、拍板、踩坑后把结论留在这里，所有成员和队长都能读到。'}</div>`;
@@ -916,15 +941,46 @@ function renderNotes(data) {
 
 /* --------------------------------------------------------- 弹窗 */
 
+// 打开弹窗/抽屉前的焦点位置，关闭时还给触发元素（纯展示层无障碍处理）
+let modalOpener = null;
+
+/** 把 Tab 焦点限制在当前打开的弹窗/抽屉内（复用已有的 document keydown 监听，不新增监听器） */
+function trapTabFocus(ev, container) {
+  if (!container) return;
+  const nodes = $$(
+    'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    container
+  ).filter((node) => !node.hidden && node.offsetParent !== null);
+  if (!nodes.length) return;
+  const first = nodes[0];
+  const last = nodes[nodes.length - 1];
+  const active = document.activeElement;
+  if (!container.contains(active)) {
+    ev.preventDefault();
+    (ev.shiftKey ? last : first).focus();
+    return;
+  }
+  if (ev.shiftKey && active === first) {
+    ev.preventDefault();
+    last.focus();
+  } else if (!ev.shiftKey && active === last) {
+    ev.preventDefault();
+    first.focus();
+  }
+}
+
 function openModal({ title, fields, submitText = '确认', onSubmit, footnote }) {
+  if (el.modal.hidden) modalOpener = document.activeElement;
   const form = document.createElement('form');
-  form.innerHTML = `<h3>${esc(title)}</h3>`;
+  form.innerHTML = `<h3 id="modalTitle">${esc(title)}</h3>`;
 
   for (const field of fields) {
     const wrap = document.createElement('div');
     wrap.className = 'field';
+    const fieldId = `modal-field-${field.name}`;
     const label = document.createElement('label');
     label.textContent = field.label;
+    label.htmlFor = fieldId;
     wrap.appendChild(label);
 
     let input;
@@ -943,8 +999,17 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote })
       input = document.createElement('input');
       input.type = 'text';
     }
+    input.id = fieldId;
     input.name = field.name;
-    input.value = field.value ?? '';
+    if (input.tagName === 'SELECT') {
+      // select 不能像 input 一样直接赋 ''，否则会把浏览器默认选中的首个 option 清成空白
+      const options = Array.from(input.options);
+      const wanted = field.value != null ? String(field.value) : '';
+      const hit = options.find((o) => o.value === wanted);
+      input.value = hit ? hit.value : options.length ? options[0].value : '';
+    } else {
+      input.value = field.value ?? '';
+    }
     if (field.placeholder) input.placeholder = field.placeholder;
     wrap.appendChild(input);
     form.appendChild(wrap);
@@ -965,8 +1030,9 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote })
 
   el.modalCard.innerHTML = '';
   el.modalCard.appendChild(form);
+  el.modalCard.setAttribute('aria-labelledby', 'modalTitle');
   el.modal.hidden = false;
-  const first = form.querySelector('input, textarea, select');
+  const first = form.querySelector('input, textarea, select, button');
   if (first) setTimeout(() => first.focus(), 40);
 
   foot.querySelector('[data-close]').addEventListener('click', closeModal);
@@ -980,8 +1046,12 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote })
 }
 
 function closeModal() {
+  if (el.modal.hidden) return;
   el.modal.hidden = true;
   el.modalCard.innerHTML = '';
+  const back = modalOpener;
+  modalOpener = null;
+  if (back && typeof back.focus === 'function' && document.contains(back)) back.focus({ preventScroll: true });
 }
 
 el.modal.addEventListener('click', (ev) => {
@@ -1041,24 +1111,34 @@ function openTaskDetail(taskId) {
 /* --------------------------------------------------------- 抽屉 */
 
 let drawerKind = null;
+let drawerOpener = null;
 
 function isDrawerOpen(kind) {
   return el.drawer.classList.contains('is-open') && drawerKind === kind;
 }
 
 function openDrawer(kind, title) {
+  if (!el.drawer.classList.contains('is-open')) drawerOpener = document.activeElement;
   drawerKind = kind;
   el.drawerTitle.textContent = title;
   el.drawer.classList.add('is-open');
+  el.drawer.removeAttribute('inert');
   el.drawer.setAttribute('aria-hidden', 'false');
   el.scrim.hidden = false;
+  const closeBtn = $('#drawerClose');
+  if (closeBtn) closeBtn.focus({ preventScroll: true });
 }
 
 function closeDrawer() {
+  const wasOpen = el.drawer.classList.contains('is-open');
   drawerKind = null;
   el.drawer.classList.remove('is-open');
   el.drawer.setAttribute('aria-hidden', 'true');
+  el.drawer.setAttribute('inert', '');
   el.scrim.hidden = true;
+  const back = drawerOpener;
+  drawerOpener = null;
+  if (wasOpen && back && typeof back.focus === 'function' && document.contains(back)) back.focus({ preventScroll: true });
 }
 
 async function openRules() {
@@ -1403,7 +1483,11 @@ function bindUi() {
   $$('.modes button', el.modes).forEach((btn) =>
     btn.addEventListener('click', () => {
       app.mode = btn.dataset.mode;
-      $$('.modes button', el.modes).forEach((b) => b.classList.toggle('is-on', b === btn));
+      $$('.modes button', el.modes).forEach((b) => {
+        const on = b === btn;
+        b.classList.toggle('is-on', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
       el.composerNote.textContent =
         app.mode === 'directive'
           ? '这条会作为「当前方向」置顶，并广播给所有人'
@@ -1455,6 +1539,11 @@ function bindUi() {
     if (ev.key === 'Escape') {
       if (!el.modal.hidden) closeModal();
       else if (el.drawer.classList.contains('is-open')) closeDrawer();
+      return;
+    }
+    if (ev.key === 'Tab') {
+      if (!el.modal.hidden) trapTabFocus(ev, el.modalCard);
+      else if (el.drawer.classList.contains('is-open')) trapTabFocus(ev, el.drawer);
     }
   });
 
