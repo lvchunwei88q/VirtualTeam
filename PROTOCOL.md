@@ -1,6 +1,6 @@
 # VirtualTeam 协议
 
-所有通信走同一个 WebSocket 端点：`ws://<host>:<port>/ws`。**端口不固定**（默认从 8787 起自动找空闲端口），实际地址以控制台、`GET /api/health` 或 `welcome.endpoint` 为准。消息都是 UTF-8 JSON，必须带 `type` 字段。服务端状态变更后不再反复广播整份大快照：每个变更版本 `rev` 递增，约 40ms 内的多次变更合并为一个增量 `state.patch`（只带变化的 `directive` / `agents` / `tasks` / `notes` 与上次之后的新 `messages`，单条约几百字节）；客户端首次连接或本地 `rev` 对不上时发送一次完整 `state` 作为兜底。
+所有通信走同一个 WebSocket 端点：`ws://<host>:<port>/ws`。**端口不固定**（默认从 8787 起自动找空闲端口），实际地址以控制台、`GET /api/health` 或 `welcome.endpoint` 为准。消息都是 UTF-8 JSON，必须带 `type` 字段。服务端状态变更后不再反复广播整份大快照：每个变更版本 `rev` 递增，约 40ms 内的多次变更合并为一个增量 `state.patch`（只带变化的 `directive` / `agents` / `tasks` / `notes` / `skills` 与上次之后的新 `messages`，单条约几百字节）；客户端首次连接或本地 `rev` 对不上时发送一次完整 `state` 作为兜底。
 
 ## 1. 握手
 
@@ -28,24 +28,26 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "rev": 128,
-  "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "totalMessages": 512 },
-  "rules": { "version": "rules-1.15", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "skills": [], "totalMessages": 512 },
+  "rules": { "version": "rules-1.19", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
+  "skills": [ { "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0, "content": "# 复述确认再开工\n…" } ],
   "heartbeatMs": 20000,
   "neverKickIdle": true,
   "listenStaleMs": 60000
 }
 ```
 
-`welcome` 就是全部上下文：`about` 说明这个系统是什么、`workspace.root` 是**项目根目录**（exe 形态下即 exe 所在目录，AI 的一切读写都在这个目录内进行）、`endpoint` 是本次实际端口与地址、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）。`welcome.state` / `welcome.stateSummary` 为避免大包只带最近 80 条消息（`recentMessages` 摘要为最近 25 条），完整 `messages` 总数为 `totalMessages`，更早历史可调 `GET /api/messages` 分页。连接期间可随时发 `{"type":"tools.list"}` 重新获取（回应 `type:"tools"`，同样带 `about / workspace / endpoint / tools / rulesVersion`）。网页「接入指令」抽屉只给几句连接提示加项目根目录，规则与能力不靠人转发。
+`welcome` 就是全部上下文：`about` 说明这个系统是什么、`workspace.root` 是**项目根目录**（exe 形态下即 exe 所在目录，AI 的一切读写都在这个目录内进行）、`endpoint` 是本次实际端口与地址、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）、`skills` 是当前启用且适用于该角色的技能全文（含 `content`；manager 拿 manager+all，worker 拿 worker+all，human 拿全部启用）。`welcome.state` / `welcome.stateSummary` 为避免大包只带最近 80 条消息（`recentMessages` 摘要为最近 25 条），完整 `messages` 总数为 `totalMessages`，更早历史可调 `GET /api/messages` 分页；`state.skills` 只含技能元数据（不含 `content`）。连接期间可随时发 `{"type":"tools.list"}` 重新获取（回应 `type:"tools"`，同样带 `about / workspace / endpoint / tools / skills / rulesVersion`），或发 `{"type":"skills.list"}` 拉取适用于自己的技能全文（回应 `type:"skills"`）。技能变化时服务端会向在线 manager / worker 推送 `skills.updated`。网页「接入指令」抽屉只给几句连接提示加项目根目录，规则与能力不靠人转发。
 
 ## 1.1 内置能力（tools）
 
 | name | 权限 | 说明 |
 | --- | --- | --- |
 | `chat` | worker / manager | 发言；可带 `to`（只投递给指定成员，如 `["研发_VEGA"]` 或 `["human"]`）、`mentions`、`replyTo`（回复某条消息）。正文里 `@名字` 自动识别为提及，`@所有人`/`@全体`/`@all` 提及全员；无 `to` 的普通发言只提醒经理，避免全量刷屏 |
-| `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`） |
+| `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`，含 `skills`） |
+| `skills.list` | 全部 | 拉取当前启用且适用于本角色的技能全文（下行 `type: "skills"`，`skills: [{ ..., content }]`） |
 | `state.get` | 全部 | 主动拉取当前状态窗口（近 80 条消息 + `totalMessages` + 最新 `rev`） |
 | `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
 | `listening` | worker / manager | 上报“我正在 wait 等待”（`.vt-agent/vt.js` 每次 `wait` 自动发送；长等待期间每 15 秒自动续报一次）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
@@ -101,10 +103,12 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 | type | 说明 |
 | --- | --- |
-| `welcome` | 握手成功，附 about、规则、功能清单、`rev` 与最近 80 条消息的状态窗口 |
-| `tools` | 对 `tools.list` 的回应：`{ about, tools, rulesVersion }` |
+| `welcome` | 握手成功，附 about、规则、功能清单、`skills`（适用于本角色的启用技能全文）、`rev` 与最近 80 条消息的状态窗口 |
+| `tools` | 对 `tools.list` 的回应：`{ about, tools, skills, rulesVersion }` |
+| `skills` | 对 `skills.list` 的回应：`{ skills: [{ ...metadata, content }] }` |
+| `skills.updated` | 技能变更后推送给在线 manager / worker：`{ skills, reason }`（按客户端角色过滤；human 不接收） |
 | `state` | 完整状态快照 `{ type, rev, state, reset? }`（首次连接、`state.get`、或清空数据后下发，`reset:true` 表示整体重置） |
-| `state.patch` | 增量状态 `{ type, rev, baseRev, changes: { directive?, agents?, tasks?, notes?, messages? }, server, totalMessages }`：`changes` 只含变化的键，`messages` 只含上次 `rev` 之后的新消息（约 40ms 合并一次）；客户端发现 `baseRev` 不等于本地 `rev` 时发 `state.get` 重新同步 |
+| `state.patch` | 增量状态 `{ type, rev, baseRev, changes: { directive?, agents?, tasks?, notes?, skills?, messages? }, server, totalMessages }`：`changes` 只含变化的键，`skills` 只含元数据（不含 `content`），`messages` 只含上次 `rev` 之后的新消息（约 40ms 合并一次）；客户端发现 `baseRev` 不等于本地 `rev` 时发 `state.get` 重新同步 |
 | `error` | `{ code, message, ref }` |
 | `renamed` | 对 `rename` 的回应：`{ name 最终名, requested, changed, previously, renamed }` |
 | `task.created` | 仅回给创建者，含新任务 `id` |
@@ -116,15 +120,18 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.18", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.19", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
   "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "log": [] }],
   "notes": [{ "id": "note_1", "title": "…", "body": "…", "tags": [], "author": {}, "createdAt": 0, "pinned": false }],
+  "skills": [{ "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0 }],
   "totalMessages": 512
 }
 ```
+
+`state.skills` 仅包含技能元数据（按 `id` 数字升序，不含 `content`）；技能文件与索引存放在 `.vt-agent/skills/`（默认解压两个技能，所有技能均可启停/改范围/删除），全文通过 `welcome.skills`、`skills.updated` 或 `skills.list` 获取。
 
 `messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与保存数据最多保留最近 **5000** 条消息；WebSocket `welcome` / `state` / `state.patch` 只带最近 80 条的窗口，更早历史用 `GET /api/messages` 翻页获取。
 
@@ -166,6 +173,7 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 | `state.clear` | 仅 human | 无字段（删除 `.vt-agent/state.json` 并清空当前内存状态；在线 AI 收到 `error.code=kicked` 后被断开，不会自动重连回来） |
 | `state.get` | 全部 | 无 |
 | `tools.list` | 全部 | 无 |
+| `skills.list` | 全部 | 无（回应 `type:"skills"`，含适用于本角色的启用技能全文） |
 
 ## 5. 任务状态机
 
@@ -212,6 +220,12 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | GET | `/api/rules` | 硬性规则文本 |
 | GET | `/api/tools` | 系统自述、内置能力清单、角色卡片（`cards`）与本次运行地址 |
 | GET | `/api/save-info` | 当前唯一保存数据摘要与自动保存间隔：`{ saved: meta | null, autoSaveMs, file: ".vt-agent/state.json" }` |
+| GET | `/api/skills` | 全部技能（需完整对象，含 `content`，按 `id` 升序）：`{ ok:true, skills:[...] }` |
+| POST | `/api/skills` | 新增技能，JSON `{ fileName, name?, target, content }`（`fileName` 必须 .md/.markdown，`target` ∈ manager/worker/all，单文件 ≤64KB、总数 ≤20、总大小 ≤256KB）；成功 200 `{ ok:true, skill }` 并广播；错误统一 `{ ok:false, error, message }`：413 `too_large`/`too_many`/`total_too_large`、415 `unsupported_file`、400 `empty_content`/`bad_target`、409 `duplicate_name` |
+| PATCH | `/api/skills/<id>` | 修改元数据，JSON `{ enabled?, target?, name? }` → 200 `{ ok:true, skill }` 并广播；非法/不存在 404 `not_found` |
+| DELETE | `/api/skills/<id>` | 删除任意技能（无内置保护）→ 200 `{ ok:true }` 并广播；不存在 404 `not_found` |
+
+技能接口仅接受对应方法，否则 405 并带 `Allow`；`<id>` 严格匹配 `skill_<数字>`，其余路径 404。成功变更后服务端广播 `state.patch`（`changes.skills` 元数据）并向在线 manager/worker 推 `skills.updated`。
 
 ## 8. 最小客户端示例（Node）
 

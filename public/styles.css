@@ -368,7 +368,7 @@ code {
 
 /* ========================================================= 视图容器 */
 
-.views { position: relative; flex: 1; min-height: 0; }
+.views { position: relative; flex: 1; min-height: 0; anchor-name: --vt-views; }
 
 .view {
   position: absolute;
@@ -892,6 +892,209 @@ code {
 .voice-state[hidden] { display: none; }
 .voice-state i { width: 6px; height: 6px; border-radius: 50%; background: #ff8577; }
 
+/* 上传入口：回形针按钮（与 .mic-btn 同规格） */
+.attach-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition: color 0.14s var(--ease), border-color 0.14s var(--ease), background-color 0.14s var(--ease);
+}
+.attach-btn svg { width: 17px; height: 17px; }
+.attach-btn:hover { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+.attach-btn:active { background: rgba(47, 227, 194, 0.18); }
+.attach-btn.has-file { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
+
+/* 已选图片预览条（回复条与输入框之间） */
+.upload-preview {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 7px;
+  padding: 6px 6px 6px 8px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.upload-preview[hidden] { display: none; }
+#uploadPreviewImg,
+.upload-preview .upload-thumb {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-1);
+}
+.upload-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+#uploadPreviewName,
+.upload-preview .upload-name {
+  display: block;
+  font-size: 12px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upload-state {
+  display: block;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upload-state:empty { display: none; }
+.upload-state[data-tone="busy"],
+.upload-state[data-tone="ok"],
+.upload-state[data-state="uploading"],
+.upload-state[data-state="ready"],
+.upload-preview[data-state="ready"] .upload-state { color: var(--accent-ink); }
+.upload-state[data-tone="err"],
+.upload-preview.is-err .upload-state,
+.upload-preview[data-state="err"] .upload-state { color: #ff9aa4; }
+.upload-hint {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.upload-preview.is-err,
+.upload-preview[data-state="err"] { border-color: rgba(244, 122, 134, 0.45); }
+.upload-preview.is-busy,
+.upload-preview[data-state="busy"],
+.upload-preview[data-state="ok"] { border-color: var(--accent-line); }
+.upload-remove {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: color 0.14s var(--ease), border-color 0.14s var(--ease), background-color 0.14s var(--ease);
+}
+.upload-remove svg { width: 14px; height: 14px; }
+.upload-remove:hover { color: #ffb7bd; border-color: rgba(244, 122, 134, 0.32); background: rgba(244, 122, 134, 0.08); }
+
+/* 聊天资源卡：图片 / 压缩包 / 网页链接 / 加载失败占位 */
+.att-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.att-image {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: inherit;
+  line-height: 0;
+  text-decoration: none;
+  cursor: zoom-in;
+  overflow: hidden;
+  align-self: flex-start;
+  transition: border-color 0.14s var(--ease);
+}
+.att-image:hover { border-color: var(--line-strong); }
+.att-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 7px;
+  background: var(--surface-1);
+}
+.att-image.is-loading { min-width: 160px; min-height: 96px; }
+
+.att-fallback,
+.att-file,
+.att-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.att-file:hover,
+.att-link:hover { border-color: var(--line-strong); background: var(--surface-3); }
+.att-link:hover { border-color: var(--accent-line); }
+.att-fallback {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  color: var(--text-dim);
+}
+.att-fallback:hover { border-color: var(--accent-line); color: var(--text); }
+
+.att-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-faint);
+}
+.att-icon svg { width: 18px; height: 18px; }
+.att-file .att-icon { color: var(--gold); }
+.att-link .att-icon { color: var(--accent-ink); }
+.att-fallback .att-icon { color: var(--text-faint); }
+
+.att-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.att-name {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.att-meta {
+  display: block;
+  font-size: 11px;
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .chat-empty .soft-btn { display: inline-block; margin-top: 14px; }
 
 /* ========================================================= 名册 */
@@ -1223,6 +1426,228 @@ code {
 .note-actions { margin-left: auto; display: flex; gap: 5px; }
 .note-actions .soft-btn { height: 24px; padding: 0 8px; font-size: 11.5px; }
 
+/* ========================================================= 技能 */
+
+.skills-head {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex: none;
+  min-width: 0;
+}
+.skill-mode-card {
+  flex: 1 1 360px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-1);
+}
+.skill-mode-label {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+.skill-mode-title { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.skill-mode-sub { font-size: 12px; line-height: 1.6; color: var(--text-dim); overflow-wrap: anywhere; }
+.skill-mode-sub #skillRulesVersion {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--accent-ink);
+  background: rgba(47, 227, 194, 0.08);
+  border: 1px solid rgba(47, 227, 194, 0.18);
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+.skill-stats { display: flex; gap: 8px; flex: none; min-width: 0; }
+.skill-stat {
+  min-width: 92px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-1);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+.skill-stat b {
+  display: block;
+  font-family: var(--mono);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--text);
+  white-space: nowrap;
+}
+.skill-stat span { font-size: 11.5px; color: var(--text-faint); line-height: 1.35; }
+
+.skills-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  flex: none;
+  min-width: 0;
+}
+.skills-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.skills-hint { font-size: 11.5px; color: var(--text-faint); line-height: 1.5; overflow-wrap: anywhere; }
+.skills-actions .primary { flex: none; }
+
+.skills-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+  align-content: start;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.skill-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-1);
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease);
+}
+.skill-card:hover { border-color: var(--line-strong); background: var(--surface-2); }
+/* 停用：整体弱化但仍保持可读（文字不隐藏、按钮仍可用） */
+.skill-card.is-off { opacity: 0.66; }
+.skill-card.is-off:hover { opacity: 0.85; }
+
+.skill-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.skill-title-row {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.skill-name {
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.skill-badge.is-manager { color: var(--gold); border-color: var(--gold-line); background: var(--gold-soft); }
+.skill-badge.is-worker { color: var(--blue); border-color: var(--blue-line); background: var(--blue-soft); }
+.skill-badge.is-all { color: var(--accent-ink); border-color: var(--accent-line); background: var(--accent-soft); }
+
+.skill-state { flex: none; font-size: 11.5px; line-height: 1.6; white-space: nowrap; }
+.skill-state.is-on { color: var(--ok); }
+.skill-state.is-off { color: var(--text-faint); }
+
+.skill-desc {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-meta {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
+.skill-actions {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.skill-actions .soft-btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.skill-actions .soft-btn.danger { color: #ffb7bd; border-color: rgba(244, 122, 134, 0.32); }
+.skill-actions .soft-btn.danger:hover { background: rgba(244, 122, 134, 0.1); border-color: rgba(244, 122, 134, 0.5); color: #ffd0d4; }
+
+.skill-scope-select {
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-dim);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  color-scheme: dark;
+  transition: border-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.skill-scope-select:hover { border-color: var(--line-strong); color: var(--text); }
+.skill-scope-select:focus { border-color: rgba(47, 227, 194, 0.75); }
+.skill-scope-select option { background: var(--surface-2); color: var(--text); }
+
+.skill-empty {
+  grid-column: 1 / -1;
+  min-height: 120px;
+  padding: 22px 20px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  display: grid;
+  place-items: center;
+  text-align: center;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-faint);
+}
+
 /* ========================================================= 抽屉 */
 
 /* 关闭时 visibility:hidden，避免隐藏抽屉内的按钮仍能被 Tab 聚焦 */
@@ -1394,15 +1819,27 @@ code {
 
 /* ========================================================= Toast */
 
+/* 提示条放在视图区右上角（顶部栏正下方），不遮挡输入区发送/回形针按钮，也不压住顶栏按钮；
+   支持 CSS 锚点定位（Chromium 125+）时跟随视图区顶部动态偏移，顶栏换行变高也不会重叠；
+   旧浏览器回退到 top: 68px（>860px 时顶栏固定 56px，仍在顶栏下方） */
 .toasts {
   position: fixed;
+  top: 68px;
   right: 20px;
-  bottom: 20px;
   z-index: 80;
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+}
+
+@supports (position-anchor: --vt-views) and (top: anchor(top)) {
+  .toasts {
+    position-anchor: --vt-views;
+    top: calc(anchor(top) + 12px);
+    right: calc(anchor(right) + 12px);
+  }
 }
 
 .toast {
@@ -1450,10 +1887,23 @@ code {
   .msg { max-width: 94%; padding-right: 40px; }
   .msg-human { padding-left: 40px; }
   .composer-hint { display: none; }
+  .skills-head { flex-direction: column; }
+  .skill-mode-card { flex: none; }
+  .skill-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .skill-stat { min-width: 0; }
 }
 
 @media (max-width: 560px) {
   .clock { display: none; }
+  .att-image img { max-height: 180px; }
+  .att-file, .att-link, .att-fallback { gap: 7px; padding: 7px 8px; }
+  .upload-preview { gap: 7px; }
+  .skills-actions { margin-left: 0; width: 100%; }
+  .skills-actions .skills-hint { flex: 1 1 120px; }
+  .skill-stat { padding: 7px 9px; }
+  .skill-stat b { font-size: 15px; }
+  .skill-stat span { font-size: 11px; }
+  .skill-card { padding: 11px 12px 10px; }
 }
 
 /* 尊重系统减少动态效果设置：关闭所有动画、过渡与平滑滚动位移 */

@@ -4,11 +4,13 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const { URL } = require('node:url');
 const { spawn } = require('node:child_process');
 
 const ws = require('./ws');
 const store = require('./store');
+const skills = require('./skills');
 const persist = require('./persist');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
@@ -142,8 +144,308 @@ function readBody(req) {
   });
 }
 
+/* ------------------------------------------------------------ 图片上传与同源读取 */
+
+// 仅接受真实图片魔数：类型与扩展名由文件头决定，不信任客户端声明的 Content-Type（拒绝 SVG/HTML/可执行/伪装类型）
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MiB；写入 .vt-agent/uploads（运行时目录，不入库、不进 release）
+const UPLOAD_DIR = path.join(runtime.vtDir, 'uploads');
+const IMAGE_TYPES = {
+  png: { mime: 'image/png' },
+  jpg: { mime: 'image/jpeg' },
+  jpeg: { mime: 'image/jpeg' },
+  gif: { mime: 'image/gif' },
+  webp: { mime: 'image/webp' },
+};
+// 只服务上传接口自己生成的文件名：随机 UUID v4 + 图片白名单扩展名
+const UPLOAD_NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$/;
+const UNSUPPORTED_IMAGE = { ok: false, error: 'unsupported_type', message: '仅支持 PNG / JPEG / GIF / WebP 图片' };
+
+/** 按文件头魔数识别图片；前缀不足 12 字节且暂未命中返回 'need_more'，非白名单类型返回 null */
+function sniffImage(buf) {
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47 &&
+    buf[4] === 0x0d && buf[5] === 0x0a && buf[6] === 0x1a && buf[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  if (buf.length >= 6) {
+    const head6 = buf.subarray(0, 6).toString('latin1');
+    if (head6 === 'GIF87a' || head6 === 'GIF89a') return { ext: 'gif', mime: 'image/gif' };
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return buf.length < 12 ? 'need_more' : null;
+}
+
+function methodNotAllowed(res, allow) {
+  res.setHeader('Allow', allow);
+  return json(res, 405, { ok: false, error: 'method_not_allowed', message: `仅支持 ${allow}` });
+}
+
+// 上传提前拒绝（413/415/400）时：先回 JSON，再排空丢弃剩余请求体，不能立刻 destroy/Connection: close，
+// 否则客户端仍在上传时连接被复位，fetch/http.request 会报 ECONNRESET 而拿不到约定的 JSON。
+// 为防止恶意超大流长期占用连接：排空超过 32MB 或 5 秒仍未结束则强制断开。
+const MAX_REJECT_DRAIN_BYTES = 32 * 1024 * 1024;
+const REJECT_DRAIN_TIMEOUT_MS = 5000;
+
+function rejectAndDrain(req, res, status, payload) {
+  let settled = false;
+  let drained = 0;
+  let timer = null;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+  };
+  const abort = () => {
+    if (settled) return;
+    settle();
+    const sock = res.socket;
+    if (sock && !sock.destroyed) sock.destroy();
+  };
+  json(res, status, payload);
+  if (req.readableEnded) return;
+  req.on('data', (chunk) => {
+    drained += chunk.length;
+    if (drained > MAX_REJECT_DRAIN_BYTES) abort();
+  });
+  req.once('end', settle);
+  req.once('error', settle);
+  req.once('aborted', settle);
+  req.once('close', settle);
+  timer = setTimeout(abort, REJECT_DRAIN_TIMEOUT_MS);
+  if (timer.unref) timer.unref();
+  req.resume();
+}
+
+/**
+ * POST /api/upload：原始二进制请求体（非 multipart、非 JSON），上限 5 MiB。
+ * 流式累计字节：识别到图片魔数后才落盘；超限/类型不符/中途断开都会停止写入并删除半成品。
+ */
+function handleUpload(req, res) {
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+    rejectAndDrain(req, res, 413, { ok: false, error: 'too_large', message: '图片不能超过 5MB' });
+    return;
+  }
+
+  let head = Buffer.alloc(0); // 类型识别前的前缀缓冲（最多 12 字节）
+  let total = 0;
+  let kind = null;
+  let target = null; // 已落盘的文件路径（失败/中断时删除）
+  let out = null;
+  let done = false;
+
+  const cleanup = () => {
+    if (out) {
+      try { out.destroy(); } catch { /* ignore */ }
+      out = null;
+    }
+    if (target) {
+      const file = target;
+      target = null;
+      try { fs.unlinkSync(file); } catch { /* ignore */ }
+    }
+  };
+
+  const fail = (status, payload) => {
+    if (done) return;
+    done = true;
+    cleanup();
+    try {
+      rejectAndDrain(req, res, status, payload);
+    } catch { /* 响应已断开，忽略 */ }
+  };
+
+  const startFile = () => {
+    try {
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    } catch {
+      fail(500, { ok: false, error: 'internal', message: '无法创建附件目录' });
+      return false;
+    }
+    target = path.join(UPLOAD_DIR, `${crypto.randomUUID()}.${kind.ext}`);
+    out = fs.createWriteStream(target, { flags: 'wx' });
+    out.on('error', () => fail(500, { ok: false, error: 'internal', message: '写入附件失败' }));
+    return true;
+  };
+
+  const write = (chunk) => {
+    if (out.write(chunk)) return;
+    req.pause();
+    out.once('drain', () => req.resume());
+  };
+
+  req.on('data', (chunk) => {
+    if (done) return;
+    total += chunk.length;
+    if (total > MAX_UPLOAD_BYTES) {
+      fail(413, { ok: false, error: 'too_large', message: '图片不能超过 5MB' });
+      return;
+    }
+    if (kind) {
+      write(chunk);
+      return;
+    }
+    head = Buffer.concat([head, chunk]);
+    const detected = sniffImage(head);
+    if (detected === null) {
+      fail(415, UNSUPPORTED_IMAGE);
+      return;
+    }
+    if (detected === 'need_more') return;
+    kind = detected;
+    if (!startFile()) return;
+    const prefix = head;
+    head = Buffer.alloc(0);
+    write(prefix);
+  });
+
+  req.on('end', () => {
+    if (done) return;
+    if (!kind) {
+      if (!head.length) {
+        fail(400, { ok: false, error: 'empty_body', message: '请求体为空' });
+        return;
+      }
+      const detected = sniffImage(head);
+      if (!detected || detected === 'need_more') {
+        fail(415, UNSUPPORTED_IMAGE);
+        return;
+      }
+      kind = detected;
+      if (!startFile()) return;
+      write(head);
+      head = Buffer.alloc(0);
+    }
+    const finishing = out;
+    const payload = { ok: true, url: `/api/files/${path.basename(target)}`, mime: kind.mime, size: total };
+    finishing.end(() => {
+      if (done) return;
+      done = true;
+      out = null;
+      target = null; // 正常完成，保留文件
+      json(res, 200, payload);
+    });
+  });
+
+  req.on('error', () => fail(400, { ok: false, error: 'bad_request', message: '请求读取失败' }, false));
+  req.on('aborted', () => {
+    if (done) return;
+    done = true;
+    cleanup();
+  });
+  res.on('close', () => {
+    if (done) return;
+    done = true;
+    cleanup();
+  });
+}
+
+/** GET/HEAD /api/files/<uuid>.<ext>：只读上传目录内的白名单图片，失败一律 404 */
+function handleFileRequest(req, res, url) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
+  let name;
+  try {
+    name = decodeURIComponent(url.pathname.slice('/api/files/'.length));
+  } catch {
+    return json(res, 404, { ok: false, error: 'not_found' });
+  }
+  if (!UPLOAD_NAME_RE.test(name)) return json(res, 404, { ok: false, error: 'not_found' });
+  const info = IMAGE_TYPES[name.slice(name.lastIndexOf('.') + 1).toLowerCase()];
+  if (!info) return json(res, 404, { ok: false, error: 'not_found' });
+
+  const file = path.join(UPLOAD_DIR, name);
+  const rel = path.relative(UPLOAD_DIR, file);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return json(res, 404, { ok: false, error: 'not_found' });
+
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    return json(res, 404, { ok: false, error: 'not_found' });
+  }
+  if (!stat.isFile()) return json(res, 404, { ok: false, error: 'not_found' });
+
+  res.writeHead(200, {
+    'Content-Type': info.mime,
+    'Content-Length': String(stat.size),
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'private, max-age=31536000, immutable',
+    'Content-Disposition': `inline; filename="${name}"`,
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(file);
+  stream.on('error', () => {
+    if (!res.headersSent) json(res, 500, { ok: false, error: 'internal' });
+    else res.destroy();
+  });
+  stream.pipe(res);
+}
+
 async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
+
+  // 图片上传（原始二进制，不走 readBody 的 2MB JSON 限制）与同源只读访问
+  if (url.pathname === '/api/upload') {
+    if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
+    return handleUpload(req, res);
+  }
+  if (url.pathname.startsWith('/api/files/')) return handleFileRequest(req, res, url);
+
+  // Skill 技能管理（.vt-agent/skills/ 统一存储；JSON 请求走 readBody）
+  if (url.pathname === '/api/skills') {
+    if (req.method === 'GET') return json(res, 200, { ok: true, skills: skills.getAll() });
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json(res, 400, { ok: false, error: 'bad_json', message: '请求体必须是 JSON 对象' });
+      }
+      const skill = skills.addSkill({
+        fileName: body.fileName,
+        name: body.name,
+        target: body.target,
+        content: body.content,
+      });
+      ws.broadcastState();
+      ws.notifySkillsChanged('新增技能');
+      return json(res, 200, { ok: true, skill });
+    }
+    return methodNotAllowed(res, 'GET, POST');
+  }
+  if (url.pathname.startsWith('/api/skills/')) {
+    const skillId = url.pathname.slice('/api/skills/'.length);
+    if (!/^skill_\d+$/.test(skillId)) return json(res, 404, { ok: false, error: 'not_found', message: '找不到该技能' });
+    if (req.method === 'PATCH') {
+      const body = await readBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json(res, 400, { ok: false, error: 'bad_json', message: '请求体必须是 JSON 对象' });
+      }
+      const patch = {};
+      for (const key of ['enabled', 'target', 'name']) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
+      }
+      const skill = skills.updateSkill(skillId, patch);
+      ws.broadcastState();
+      ws.notifySkillsChanged('更新技能');
+      return json(res, 200, { ok: true, skill });
+    }
+    if (req.method === 'DELETE') {
+      skills.deleteSkill(skillId);
+      ws.broadcastState();
+      ws.notifySkillsChanged('删除技能');
+      return json(res, 200, { ok: true });
+    }
+    return methodNotAllowed(res, 'PATCH, DELETE');
+  }
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
     const s = store.publicState({ messageLimit: 0 });
@@ -156,6 +458,7 @@ async function handleApi(req, res, url) {
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,
       notes: s.notes.length,
+      skills: s.skills.length,
       totalMessages: s.totalMessages,
       port: runtime.ctx.port,
       httpUrl: runtime.httpUrl(),
@@ -233,6 +536,7 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname.startsWith('/api/')) {
     handleApi(req, res, url).catch((err) => {
+      if (err instanceof skills.SkillError) return json(res, err.status, { ok: false, error: err.code, message: err.message });
       if (err instanceof store.RuleError) return json(res, 400, { ok: false, error: err.code, message: err.message });
       console.error('[api] 失败', err);
       json(res, 500, { ok: false, error: 'internal' });
@@ -366,6 +670,13 @@ function writeRuntimeFile(port, version) {
   } catch (e) {
     console.error('[runtime] 写入 .vt-agent/runtime.json 失败', e.message);
   }
+}
+
+// 启动时初始化 Skill 技能目录（首次解压两个默认技能；已有索引直接加载）
+try {
+  skills.init();
+} catch (e) {
+  console.error('[skills] 初始化失败：' + e.message);
 }
 
 // 启动时自动恢复上次保存的唯一状态（.vt-agent/state.json；兼容旧 snapshot.json）

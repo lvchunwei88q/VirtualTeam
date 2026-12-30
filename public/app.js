@@ -49,7 +49,8 @@ const VIEW_META = {
   chat: { title: '指挥聊天', sub: '人类下达方向，经理统筹，员工执行' },
   roster: { title: 'AI 成员', sub: '仅显示在线成员，下线即隐藏' },
   tasks: { title: '任务流水', sub: '经理派活与验收；队长只做改派、终止与裁决' },
-  memory: { title: '重要记录', sub: '全员共享黑板，仅存内存' },
+  memory: { title: '重要记录', sub: '全员共享黑板，随状态保存' },
+  skills: { title: '技能', sub: '管理 AI 技能与协作模式' },
 };
 
 const STATUS_TEXT = {
@@ -96,7 +97,10 @@ const app = {
   pendingQuestion: null,
   noteFilter: { q: '', tag: null },
   rulesCache: null,
-  sig: { roster: '', tasks: '', notes: '', noteTags: '', badges: '', directive: '' },
+  skillsCache: null,
+  skillFilter: 'all',
+  skillBusy: false,
+  sig: { roster: '', tasks: '', notes: '', noteTags: '', badges: '', directive: '', skills: '' },
 };
 
 /* --------------------------------------------------------- 工具 */
@@ -258,14 +262,18 @@ function handleServerMessage(msg) {
       app.rulesCache = msg.rules;
       app.data = msg.state;
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
+      app.skillsCache = null;
       resetChatView();
       renderAll();
+      if (app.view === 'skills') refreshSkills();
       break;
     case 'state':
       if (msg.reset) resetChatView();
       app.data = msg.state;
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
+      app.skillsCache = null;
       renderAll();
+      if (app.view === 'skills') refreshSkills();
       break;
     case 'state.patch':
       applyStatePatch(msg);
@@ -307,6 +315,7 @@ function setView(view) {
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+  if (view === 'skills') refreshSkills();
 }
 
 /* --------------------------------------------------------- 增量状态合并 */
@@ -328,6 +337,10 @@ function applyStatePatch(msg) {
   if (c.agents) app.data.agents = c.agents;
   if (c.tasks) app.data.tasks = c.tasks;
   if (c.notes) app.data.notes = c.notes;
+  if (Object.prototype.hasOwnProperty.call(c, 'skills')) {
+    app.data.skills = Array.isArray(c.skills) ? c.skills : [];
+    app.skillsCache = null;
+  }
   if (msg.server) app.data.server = msg.server;
   if (msg.totalMessages !== undefined) app.data.totalMessages = msg.totalMessages;
   if (Array.isArray(c.messages) && c.messages.length) {
@@ -341,6 +354,7 @@ function applyStatePatch(msg) {
     }
   }
   renderAll();
+  if (Object.prototype.hasOwnProperty.call(c, 'skills') && app.view === 'skills') refreshSkills();
 }
 
 /* --------------------------------------------------------- 全局渲染 */
@@ -352,6 +366,7 @@ function renderAll() {
   renderRoster(data);
   renderTasks(data);
   renderNotes(data);
+  renderSkills(data);
   renderBadges(data);
   renderChat(data);
   renderDecision(data);
@@ -361,13 +376,17 @@ function renderBadges(data) {
   const online = data.agents.filter((a) => a.online).length;
   const open = data.tasks.filter((t) => !['done', 'cancelled'].includes(t.status)).length;
   const total = data.totalMessages ?? data.messages.length;
-  const sig = `${total}|${online}|${open}|${data.notes.length}`;
+  const skills = Array.isArray(data.skills) ? data.skills : [];
+  const enabledSkills = skills.filter((s) => s.enabled).length;
+  const sig = `${total}|${online}|${open}|${data.notes.length}|${enabledSkills}`;
   if (sig === app.sig.badges) return;
   app.sig.badges = sig;
   $('#badge-chat').textContent = String(total);
   $('#badge-roster').textContent = String(online);
   $('#badge-tasks').textContent = String(open);
   $('#badge-memory').textContent = String(data.notes.length);
+  const skillBadge = $('#badge-skills');
+  if (skillBadge) skillBadge.textContent = String(enabledSkills);
 }
 
 function renderDirective(directive) {
@@ -399,6 +418,190 @@ function isGroupContinuation(prev, msg) {
   if (prev.from.id !== msg.from.id || prev.from.role !== msg.from.role) return false;
   const gap = Number(msg.ts) - Number(prev.ts);
   return gap >= 0 && gap <= CHAT_GROUP_GAP;
+}
+
+/* --------------------------------------------------------- 附件资源卡（AI→人 URL 自动展示） */
+
+const ATT_MAX_ITEMS = 6;
+const ATT_MAX_URL_LEN = 2048;
+const ATT_URL_RE = /(?:https?:\/\/|\/api\/files\/)[^\s"'<>`\\\u0080-\uffff]+/gi;
+const ATT_IMG_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+const ATT_ZIP_EXT_RE = /\.(?:zip|rar|7z|tar|gz|tgz)$/i;
+const ATT_FILE_PATH_RE = /^\/api\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpe?g|gif|webp)$/i;
+const ATT_LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]', '::1'];
+const ATT_TAIL_PUNCT_RE = /[.,;:!?'"`。，、；：！？）】》」』”’…]+$/u;
+const ATT_ICON_PATHS = {
+  image: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M8.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z', 'm21 15-5-5L5 21'],
+  archive: ['M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M5 10v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8', 'M10 14h4'],
+  link: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
+};
+
+function attIcon(kind) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  for (const d of ATT_ICON_PATHS[kind] || ATT_ICON_PATHS.link) {
+    const path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function attTrimTail(raw) {
+  let s = String(raw || '');
+  let prev;
+  do {
+    prev = s;
+    s = s.replace(ATT_TAIL_PUNCT_RE, '');
+    while (s.endsWith(')') && (s.match(/\(/g) || []).length < (s.match(/\)/g) || []).length) s = s.slice(0, -1);
+    while (s.endsWith(']') && (s.match(/\[/g) || []).length < (s.match(/\]/g) || []).length) s = s.slice(0, -1);
+  } while (s !== prev);
+  return s;
+}
+
+function attSafeUrl(raw) {
+  if (!raw || raw.length > ATT_MAX_URL_LEN) return null;
+  let u;
+  try {
+    u = new URL(raw, location.origin);
+  } catch {
+    return null;
+  }
+  if (u.username || u.password) return null;
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  if (!/^https?:\/\//i.test(raw)) {
+    if (u.origin !== location.origin) return null;
+    if (!ATT_FILE_PATH_RE.test(u.pathname)) return null;
+    return u;
+  }
+  // 本机保存的历史消息里可能是旧端口的绝对 URL：统一重写到当前服务 origin
+  if (ATT_LOOPBACK_HOSTS.includes(u.hostname) && ATT_FILE_PATH_RE.test(u.pathname)) {
+    try {
+      return new URL(u.pathname + u.search, location.origin);
+    } catch {
+      return null;
+    }
+  }
+  return u;
+}
+
+function attDecodeName(pathname) {
+  const seg = String(pathname || '').split('/').filter(Boolean).pop() || '';
+  try {
+    return decodeURIComponent(seg);
+  } catch {
+    return seg;
+  }
+}
+
+function attClassify(u, prefix) {
+  if (prefix === 'img') return 'image';
+  if (prefix === 'zip') return 'archive';
+  if (prefix === 'url') return 'link';
+  if (ATT_IMG_EXT_RE.test(u.pathname)) return 'image';
+  if (ATT_ZIP_EXT_RE.test(u.pathname)) return 'archive';
+  return 'link';
+}
+
+function extractAttachments(text) {
+  const out = [];
+  if (!text) return out;
+  const seen = new Set();
+  for (const m of String(text).matchAll(ATT_URL_RE)) {
+    if (out.length >= ATT_MAX_ITEMS) break;
+    const rawStart = m.index;
+    if (m[0].startsWith('/api/files/') && rawStart > 0 && /[A-Za-z0-9_./-]/.test(text[rawStart - 1])) continue;
+    const raw = attTrimTail(m[0]);
+    const u = attSafeUrl(raw);
+    if (!u) continue;
+    const before = text.slice(0, rawStart);
+    const pm = before.match(/(?:^|\s)\[(img|zip|url)\][ \t]*$/i);
+    const prefix = pm ? pm[1].toLowerCase() : null;
+    const href = u.href;
+    if (seen.has(href)) continue;
+    seen.add(href);
+    const type = attClassify(u, prefix);
+    const file = attDecodeName(u.pathname);
+    if (type === 'image') {
+      const imgName = file && ATT_IMG_EXT_RE.test(file) ? file : '图片';
+      out.push({ type, href, name: imgName, meta: `${u.host} · 图片` });
+    } else if (type === 'archive') {
+      out.push({ type, href, name: file && ATT_ZIP_EXT_RE.test(file) ? file : '压缩包', meta: `${u.host} · 压缩包 · 点击下载` });
+    } else {
+      const tail = `${u.pathname === '/' ? '' : u.pathname}${u.search}`.slice(0, 80);
+      out.push({ type, href, name: u.host, meta: tail || '打开网页' });
+    }
+  }
+  return out;
+}
+
+function buildAttachmentNode(item) {
+  const a = document.createElement('a');
+  a.href = item.href;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.title = item.href;
+  if (item.type === 'image') {
+    a.className = 'att-image';
+    a.setAttribute('aria-label', `查看图片：${item.name || '图片'}`);
+    const img = document.createElement('img');
+    img.loading = 'lazy';
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+    img.alt = item.name || '图片';
+    img.addEventListener('error', () => {
+      const fb = document.createElement('a');
+      fb.className = 'att-fallback';
+      fb.href = item.href;
+      fb.target = '_blank';
+      fb.rel = 'noopener noreferrer';
+      fb.title = item.href;
+      const fbIcon = document.createElement('span');
+      fbIcon.className = 'att-icon';
+      fbIcon.setAttribute('aria-hidden', 'true');
+      fbIcon.appendChild(attIcon('image'));
+      const fbMain = document.createElement('span');
+      fbMain.className = 'att-main';
+      fbMain.textContent = '图片无法加载 · 点击打开链接';
+      fb.appendChild(fbIcon);
+      fb.appendChild(fbMain);
+      if (a.parentNode) a.replaceWith(fb);
+    }, { once: true });
+    img.src = item.href;
+    a.appendChild(img);
+    return a;
+  }
+  a.className = item.type === 'archive' ? 'att-file' : 'att-link';
+  if (item.type === 'archive') a.setAttribute('download', item.name || '');
+  const icon = document.createElement('span');
+  icon.className = 'att-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.appendChild(attIcon(item.type));
+  const main = document.createElement('span');
+  main.className = 'att-main';
+  const name = document.createElement('span');
+  name.className = 'att-name';
+  name.textContent = item.name;
+  const meta = document.createElement('span');
+  meta.className = 'att-meta';
+  meta.textContent = item.meta;
+  main.appendChild(name);
+  main.appendChild(meta);
+  a.appendChild(icon);
+  a.appendChild(main);
+  return a;
+}
+
+function buildAttachments(text) {
+  const items = extractAttachments(text);
+  if (!items.length) return null;
+  const list = document.createElement('div');
+  list.className = 'att-list';
+  for (const item of items) list.appendChild(buildAttachmentNode(item));
+  return list;
 }
 
 function messageNode(msg, cont = false) {
@@ -465,6 +668,8 @@ function messageNode(msg, cont = false) {
     });
     bubble.appendChild(toggle);
   }
+  const attList = buildAttachments(bodyText);
+  if (attList) bubble.appendChild(attList);
 
   if (msg.kind === 'question') {
     if (msg.options?.length) {
@@ -1001,6 +1206,7 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote })
     }
     input.id = fieldId;
     input.name = field.name;
+    if (field.readOnly) input.readOnly = true;
     if (input.tagName === 'SELECT') {
       // select 不能像 input 一样直接赋 ''，否则会把浏览器默认选中的首个 option 清成空白
       const options = Array.from(input.options);
@@ -1454,27 +1660,682 @@ function autoGrow() {
   el.chatInput.style.height = `${Math.min(el.chatInput.scrollHeight, 160)}px`;
 }
 
+/* --------------------------------------------------------- 图片上传（人→AI） */
+
+const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const UPLOAD_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const UPLOAD_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+const upload = { seq: 0, uploading: false, url: '', objectUrl: '', file: null };
+
+function uploadUi() {
+  return {
+    btn: $('#attachBtn'),
+    input: $('#uploadInput'),
+    bar: $('#uploadPreview'),
+    img: $('#uploadPreviewImg'),
+    name: $('#uploadPreviewName'),
+    state: $('#uploadState'),
+    remove: $('#uploadRemove'),
+  };
+}
+
+function chatAtBottom() {
+  const s = el.chatScroll;
+  return !!s && s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+}
+
+function uploadKeepBottom(stick) {
+  if (!stick) return;
+  const s = el.chatScroll;
+  if (!s) return;
+  const pin = () => {
+    if (s.scrollHeight - s.scrollTop - s.clientHeight < 80) s.scrollTop = s.scrollHeight;
+  };
+  pin();
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver(pin);
+    ro.observe(s);
+    setTimeout(() => {
+      try { ro.disconnect(); } catch {}
+      pin();
+    }, 450);
+    return;
+  }
+  requestAnimationFrame(pin);
+}
+
+function uploadReset() {
+  const stick = chatAtBottom();
+  upload.seq += 1;
+  upload.uploading = false;
+  upload.url = '';
+  upload.file = null;
+  if (upload.objectUrl) {
+    try {
+      URL.revokeObjectURL(upload.objectUrl);
+    } catch {}
+    upload.objectUrl = '';
+  }
+  const ui = uploadUi();
+  if (ui.btn) ui.btn.classList.remove('has-file');
+  if (ui.bar) {
+    ui.bar.hidden = true;
+    delete ui.bar.dataset.state;
+    ui.bar.classList.remove('is-busy', 'is-err');
+  }
+  if (ui.img) ui.img.removeAttribute('src');
+  if (ui.name) ui.name.textContent = '';
+  if (ui.state) {
+    ui.state.textContent = '';
+    delete ui.state.dataset.state;
+    delete ui.state.dataset.tone;
+  }
+  if (ui.input) ui.input.value = '';
+  uploadKeepBottom(stick);
+}
+
+function uploadValidate(file) {
+  if (!file) return '没有选择图片';
+  const mime = String(file.type || '').toLowerCase();
+  if (!UPLOAD_MIME.includes(mime) && !(!mime && UPLOAD_EXT_RE.test(file.name || ''))) return '仅支持 PNG / JPEG / GIF / WebP 图片';
+  if (file.size > UPLOAD_MAX_BYTES) return '图片不能超过 5MB';
+  if (!file.size) return '图片内容为空';
+  return '';
+}
+
+async function uploadStart(file) {
+  const bad = uploadValidate(file);
+  if (bad) {
+    toast(bad, 'warn');
+    return;
+  }
+  uploadReset();
+  const stick = chatAtBottom();
+  const seq = upload.seq;
+  const ui = uploadUi();
+  upload.file = file;
+  upload.uploading = true;
+  try {
+    upload.objectUrl = URL.createObjectURL(file);
+  } catch {
+    upload.objectUrl = '';
+  }
+  if (ui.bar) {
+    ui.bar.hidden = false;
+    ui.bar.dataset.state = 'busy';
+    ui.bar.classList.add('is-busy');
+    ui.bar.classList.remove('is-err');
+  }
+  if (ui.btn) ui.btn.classList.add('has-file');
+  uploadKeepBottom(stick);
+  if (ui.img) ui.img.src = upload.objectUrl || '';
+  if (ui.name) ui.name.textContent = file.name || '待发送图片';
+  if (ui.state) {
+    ui.state.textContent = '上传中…';
+    ui.state.dataset.state = 'uploading';
+    ui.state.dataset.tone = 'busy';
+  }
+  try {
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers: { 'Content-Type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (seq !== upload.seq) return;
+    if (!res.ok || !data || !data.ok || typeof data.url !== 'string' || !ATT_FILE_PATH_RE.test(data.url)) {
+      toast((data && data.message) || '图片上传失败', 'err');
+      uploadReset();
+      return;
+    }
+    upload.uploading = false;
+    upload.url = data.url;
+    if (ui.bar) {
+      ui.bar.dataset.state = 'ok';
+      ui.bar.classList.remove('is-busy', 'is-err');
+    }
+    if (ui.state) {
+      ui.state.textContent = '已就绪';
+      ui.state.dataset.state = 'ready';
+      ui.state.dataset.tone = 'ok';
+    }
+  } catch {
+    if (seq !== upload.seq) return;
+    toast('图片上传失败，请重试', 'err');
+    uploadReset();
+  }
+}
+
+function uploadFileFromPaste(ev) {
+  const cd = ev.clipboardData;
+  if (!cd) return null;
+  const items = cd.items ? Array.from(cd.items) : [];
+  for (const item of items) {
+    if (item.kind === 'file' && /^image\//i.test(item.type || '')) {
+      const f = item.getAsFile();
+      if (f) return f;
+    }
+  }
+  const files = cd.files ? Array.from(cd.files) : [];
+  return files.find((f) => /^image\//i.test(f.type || '')) || null;
+}
+
+function initUploadUi() {
+  const ui = uploadUi();
+  if (!ui.btn || !ui.input) return;
+  ui.btn.addEventListener('click', () => ui.input.click());
+  ui.input.addEventListener('change', () => {
+    const file = ui.input.files && ui.input.files[0];
+    ui.input.value = '';
+    if (file) uploadStart(file);
+  });
+  if (ui.remove) ui.remove.addEventListener('click', () => uploadReset());
+  el.chatInput.addEventListener('paste', (ev) => {
+    const file = uploadFileFromPaste(ev);
+    if (!file) return;
+    ev.preventDefault();
+    uploadStart(file);
+  });
+}
+
 function submitComposer() {
   if (voiceLive) stopVoice();
+  if (upload.uploading) {
+    toast('图片上传中，请稍候', 'warn');
+    return;
+  }
   const text = el.chatInput.value.trim();
-  if (!text) return;
+  const attachLine = upload.url && ATT_FILE_PATH_RE.test(upload.url) ? `[img] ${upload.url}` : '';
+  if (!text && !attachLine) return;
+  const outgoing = attachLine ? (text ? `${text}\n${attachLine}` : attachLine) : text;
+  if (outgoing.length > 4000) {
+    toast('消息过长（含图片链接不能超过 4000 字）', 'warn');
+    return;
+  }
 
   const pending = app.pendingQuestion;
+  let sent = false;
   if (pending) {
-    send({ type: 'answer', questionId: pending.id, text });
+    sent = send({ type: 'answer', questionId: pending.id, text: outgoing });
   } else if (app.mode === 'directive') {
-    send({ type: 'directive', text });
-    toast('方向已下达', 'ok');
+    sent = send({ type: 'directive', text: outgoing });
+    if (sent) toast('方向已下达', 'ok');
   } else {
-    const payload = { type: 'chat', text };
+    const payload = { type: 'chat', text: outgoing };
     if (app.replyTo) payload.replyTo = app.replyTo.id;
-    send(payload);
+    sent = send(payload);
   }
+  if (!sent) return;
 
   el.chatInput.value = '';
   el.chatInput.placeholder = '向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…';
   clearReply();
+  if (upload.url) uploadReset();
   autoGrow();
+}
+
+/* --------------------------------------------------------- 技能（Agent Skills） */
+
+const SKILL_TARGET_TEXT = { manager: '仅经理', worker: 'AI 团队', all: '全员' };
+const SKILL_FILTERS = [
+  { key: 'all', label: '全部', test: () => true },
+  { key: 'manager', label: '仅经理', test: (s) => s.target === 'manager' },
+  { key: 'worker', label: 'AI 团队', test: (s) => s.target === 'worker' },
+  { key: 'all-target', label: '全员', test: (s) => s.target === 'all' },
+  { key: 'disabled', label: '已停用', test: (s) => !s.enabled },
+];
+let skillFetchSeq = 0;
+
+function skillUi() {
+  return {
+    list: $('#skillList'),
+    rulesVersion: $('#skillRulesVersion'),
+    enabledCount: $('#skillEnabledCount'),
+    totalCount: $('#skillTotalCount'),
+    scopeSummary: $('#skillScopeSummary'),
+    filter: $('#skillFilter'),
+    uploadBtn: $('#skillUploadBtn'),
+    fileInput: $('#skillFileInput'),
+  };
+}
+
+function skillIdNum(id) {
+  const m = /^skill_(\d+)$/.exec(String(id || ''));
+  return m ? Number(m[1]) : 0;
+}
+
+function formatSkillSize(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatSkillTime(ts) {
+  if (!ts) return '—';
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  const now = new Date();
+  const md = `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  return d.getFullYear() === now.getFullYear() ? md : `${d.getFullYear()}-${md}`;
+}
+
+async function refreshSkills() {
+  const seq = ++skillFetchSeq;
+  try {
+    const res = await fetch('/api/skills');
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (seq !== skillFetchSeq) return;
+    if (!res.ok || !data || !data.ok || !Array.isArray(data.skills)) return;
+    const cache = new Map();
+    for (const sk of data.skills) {
+      if (sk && sk.id) cache.set(sk.id, sk);
+    }
+    app.skillsCache = cache;
+    if (app.data && app.view === 'skills') renderSkills(app.data);
+  } catch {
+    /* 技能内容缓存刷新失败时静默保留旧缓存或仅展示元数据 */
+  }
+}
+
+function rememberSkill(skill) {
+  if (!skill || !skill.id) return;
+  if (!(app.skillsCache instanceof Map)) app.skillsCache = new Map();
+  const prev = app.skillsCache.get(skill.id);
+  if (typeof skill.content === 'string') app.skillsCache.set(skill.id, skill);
+  else if (prev) app.skillsCache.set(skill.id, { ...prev, ...skill });
+}
+
+function applySkillMeta(skill) {
+  if (!skill || !skill.id || !app.data) return;
+  const meta = {
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    target: skill.target,
+    enabled: !!skill.enabled,
+    fileName: skill.fileName,
+    size: skill.size,
+    createdAt: skill.createdAt,
+    updatedAt: skill.updatedAt,
+  };
+  if (!Array.isArray(app.data.skills)) app.data.skills = [];
+  const idx = app.data.skills.findIndex((s) => s && s.id === skill.id);
+  if (idx >= 0) app.data.skills[idx] = meta;
+  else app.data.skills.push(meta);
+  rememberSkill({ ...meta, ...(typeof skill.content === 'string' ? { content: skill.content } : {}) });
+  app.sig.skills = '';
+  app.sig.badges = '';
+  renderBadges(app.data);
+  renderSkills(app.data);
+}
+
+function skillErrorText(err) {
+  const raw = err && err.message ? String(err.message) : '';
+  if (!raw || /failed to fetch|networkerror|load failed/i.test(raw)) return '操作失败，请重试';
+  return raw;
+}
+
+async function skillJson(url, options) {
+  const res = await fetch(url, options);
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+  if (!res.ok || !data || data.ok !== true) {
+    throw new Error((data && data.message) || `请求失败（${res.status}）`);
+  }
+  return data;
+}
+
+function skillActionButton(action, label, extraClass = '') {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `soft-btn${extraClass ? ` ${extraClass}` : ''}`;
+  btn.dataset.action = action;
+  btn.textContent = label;
+  return btn;
+}
+
+function buildSkillCard(skill) {
+  const card = document.createElement('article');
+  card.className = `skill-card${skill.enabled ? '' : ' is-off'}`;
+  card.dataset.skillId = skill.id;
+
+  const head = document.createElement('div');
+  head.className = 'skill-head';
+  const titleRow = document.createElement('div');
+  titleRow.className = 'skill-title-row';
+
+  const name = document.createElement('span');
+  name.className = 'skill-name';
+  name.textContent = skill.name || '未命名技能';
+  name.title = skill.name || '';
+  titleRow.appendChild(name);
+
+  const badge = document.createElement('span');
+  badge.className = `skill-badge is-${skill.target}`;
+  badge.textContent = SKILL_TARGET_TEXT[skill.target] || skill.target || '';
+  titleRow.appendChild(badge);
+
+  const state = document.createElement('span');
+  state.className = `skill-state ${skill.enabled ? 'is-on' : 'is-off'}`;
+  state.textContent = skill.enabled ? '已启用' : '已停用';
+  head.appendChild(titleRow);
+  head.appendChild(state);
+  card.appendChild(head);
+
+  const desc = document.createElement('div');
+  desc.className = 'skill-desc';
+  desc.textContent = skill.description || '暂无描述';
+  card.appendChild(desc);
+
+  const meta = document.createElement('div');
+  meta.className = 'skill-meta';
+  meta.textContent = `${skill.fileName || '未命名.md'} · ${formatSkillSize(skill.size)} · 更新于 ${formatSkillTime(skill.updatedAt || skill.createdAt)}`;
+  card.appendChild(meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'skill-actions';
+
+  const viewBtn = skillActionButton('view', '查看');
+  viewBtn.addEventListener('click', () => openSkillView(skill.id));
+  actions.appendChild(viewBtn);
+
+  const scope = document.createElement('select');
+  scope.className = 'skill-scope-select';
+  scope.setAttribute('aria-label', '适用范围');
+  for (const key of ['manager', 'worker', 'all']) {
+    const opt = document.createElement('option');
+    opt.value = key;
+    opt.textContent = SKILL_TARGET_TEXT[key];
+    scope.appendChild(opt);
+  }
+  scope.value = skill.target;
+  scope.addEventListener('change', () => {
+    if (app.skillBusy) {
+      scope.value = skill.target;
+      return;
+    }
+    if (scope.value === skill.target) return;
+    updateSkill(skill.id, { target: scope.value });
+  });
+  actions.appendChild(scope);
+
+  const toggleBtn = skillActionButton('toggle', skill.enabled ? '停用' : '启用');
+  toggleBtn.addEventListener('click', () => {
+    if (app.skillBusy) {
+      toast('正在处理，请稍候', 'warn');
+      return;
+    }
+    updateSkill(skill.id, { enabled: !skill.enabled });
+  });
+  actions.appendChild(toggleBtn);
+
+  const deleteBtn = skillActionButton('delete', '删除', 'danger');
+  deleteBtn.addEventListener('click', () => openDeleteSkillModal(skill));
+  actions.appendChild(deleteBtn);
+
+  card.appendChild(actions);
+  return card;
+}
+
+function renderSkills(data) {
+  const ui = skillUi();
+  if (!ui.list) return;
+  const raw = Array.isArray(data.skills) ? data.skills : [];
+  const skills = [...raw].sort((a, b) => skillIdNum(a.id) - skillIdNum(b.id));
+  const sig = JSON.stringify([data.server?.rulesVersion || '', skills, app.skillFilter]);
+  if (sig === app.sig.skills) return;
+  app.sig.skills = sig;
+
+  if (ui.rulesVersion) ui.rulesVersion.textContent = data.server?.rulesVersion || '—';
+  const enabled = skills.filter((s) => s.enabled).length;
+  if (ui.enabledCount) ui.enabledCount.textContent = String(enabled);
+  if (ui.totalCount) ui.totalCount.textContent = String(skills.length);
+  if (ui.scopeSummary) {
+    const scopes = { manager: 0, worker: 0, all: 0 };
+    for (const s of skills) if (scopes[s.target] !== undefined) scopes[s.target] += 1;
+    ui.scopeSummary.textContent = `${scopes.manager} / ${scopes.worker} / ${scopes.all}`;
+  }
+
+  if (ui.filter) {
+    ui.filter.textContent = '';
+    for (const def of SKILL_FILTERS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const on = app.skillFilter === def.key;
+      btn.dataset.skillF = def.key;
+      btn.className = on ? 'is-on' : '';
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      btn.appendChild(document.createTextNode(def.label));
+      const n = document.createElement('span');
+      n.className = 'n';
+      n.textContent = String(skills.filter(def.test).length);
+      btn.appendChild(n);
+      btn.addEventListener('click', () => {
+        app.skillFilter = def.key;
+        renderSkills(app.data);
+      });
+      ui.filter.appendChild(btn);
+    }
+  }
+
+  ui.list.textContent = '';
+  const activeDef = SKILL_FILTERS.find((f) => f.key === app.skillFilter) || SKILL_FILTERS[0];
+  const filtered = skills.filter(activeDef.test);
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'skill-empty';
+    empty.textContent = skills.length ? '该筛选下没有技能' : '还没有技能，点击右上角上传 .md 技能';
+    ui.list.appendChild(empty);
+    return;
+  }
+  for (const skill of filtered) ui.list.appendChild(buildSkillCard(skill));
+}
+
+async function openSkillView(skillId) {
+  const meta = (app.data?.skills || []).find((s) => s.id === skillId);
+  let full = app.skillsCache instanceof Map ? app.skillsCache.get(skillId) : null;
+  if (!full || typeof full.content !== 'string') {
+    await refreshSkills();
+    full = app.skillsCache instanceof Map ? app.skillsCache.get(skillId) : null;
+  }
+  if (!full || typeof full.content !== 'string') {
+    toast('技能内容加载失败，请稍后重试', 'err');
+    return;
+  }
+  const name = (meta && meta.name) || full.name || '';
+  openModal({
+    title: `技能 · ${name}`,
+    fields: [{ name: 'content', label: 'Markdown 原文', type: 'textarea', rows: 16, value: full.content, readOnly: true }],
+    submitText: '关闭',
+    onSubmit: () => true,
+  });
+}
+
+function openDeleteSkillModal(skill) {
+  openModal({
+    title: '删除技能',
+    fields: [
+      {
+        name: 'confirm',
+        label: '确认删除',
+        type: 'textarea',
+        rows: 2,
+        value: `将删除技能「${skill.name || ''}」及其内容文件，删除后不可恢复。`,
+        readOnly: true,
+      },
+    ],
+    submitText: '删除',
+    onSubmit: () => {
+      deleteSkill(skill);
+      return false;
+    },
+  });
+}
+
+async function updateSkill(id, patch) {
+  if (app.skillBusy) return;
+  app.skillBusy = true;
+  try {
+    const data = await skillJson(`/api/skills/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (data.skill) applySkillMeta(data.skill);
+    if (patch.enabled !== undefined) toast(patch.enabled ? '技能已启用' : '技能已停用', 'ok');
+    else if (patch.target !== undefined) toast('适用范围已更新', 'ok');
+    else if (patch.name !== undefined) toast('技能名称已更新', 'ok');
+    await refreshSkills();
+  } catch (err) {
+    toast(skillErrorText(err), 'err');
+    app.sig.skills = '';
+    if (app.data) renderSkills(app.data);
+  } finally {
+    app.skillBusy = false;
+  }
+}
+
+async function deleteSkill(skill) {
+  if (app.skillBusy) return;
+  app.skillBusy = true;
+  try {
+    await skillJson(`/api/skills/${encodeURIComponent(skill.id)}`, { method: 'DELETE' });
+    if (app.data && Array.isArray(app.data.skills)) {
+      app.data.skills = app.data.skills.filter((s) => s.id !== skill.id);
+    }
+    if (app.skillsCache instanceof Map) app.skillsCache.delete(skill.id);
+    app.sig.skills = '';
+    app.sig.badges = '';
+    if (app.data) {
+      renderBadges(app.data);
+      renderSkills(app.data);
+    }
+    closeModal();
+    toast('技能已删除', 'ok');
+    await refreshSkills();
+  } catch (err) {
+    toast(skillErrorText(err), 'err');
+  } finally {
+    app.skillBusy = false;
+  }
+}
+
+async function uploadSkill(payload) {
+  if (app.skillBusy) {
+    toast('正在处理，请稍候', 'warn');
+    return;
+  }
+  app.skillBusy = true;
+  try {
+    const data = await skillJson('/api/skills', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (data.skill) applySkillMeta(data.skill);
+    closeModal();
+    toast('技能已上传', 'ok');
+    await refreshSkills();
+  } catch (err) {
+    toast(skillErrorText(err), 'err');
+  } finally {
+    app.skillBusy = false;
+  }
+}
+
+function openSkillUploadModal(fileInfo) {
+  openModal({
+    title: '上传技能',
+    fields: [
+      {
+        name: 'name',
+        label: '技能名称',
+        type: 'text',
+        value: fileInfo.defaultName,
+        placeholder: '给技能起个名字，不能与已有技能重名',
+      },
+      {
+        name: 'target',
+        label: '适用范围',
+        type: 'select',
+        value: 'all',
+        options: [
+          { value: 'manager', label: '仅经理' },
+          { value: 'worker', label: 'AI 团队' },
+          { value: 'all', label: '全员' },
+        ],
+      },
+      { name: 'content', label: '内容预览', type: 'textarea', rows: 12, value: fileInfo.content, readOnly: true },
+    ],
+    submitText: '上传',
+    footnote: '上传后立即保存并下发给适用 AI；单文件 ≤ 64KB，最多 20 个技能',
+    onSubmit: (v) => {
+      const name = String(v.name || '').trim();
+      if (!name) {
+        toast('请填写技能名称', 'warn');
+        return false;
+      }
+      uploadSkill({ fileName: fileInfo.fileName, name, target: v.target, content: fileInfo.content });
+      return false;
+    },
+  });
+}
+
+async function onSkillFilePicked(file) {
+  if (!file) return;
+  const fileName = file.name || '';
+  if (!/\.(md|markdown)$/i.test(fileName)) {
+    toast('仅支持 .md / .markdown 技能文件', 'warn');
+    return;
+  }
+  if (!file.size) {
+    toast('技能文件不能为空', 'warn');
+    return;
+  }
+  if (file.size > 65536) {
+    toast('技能文件不能超过 64KB', 'warn');
+    return;
+  }
+  let content = '';
+  try {
+    content = await file.text();
+  } catch {
+    toast('读取技能文件失败，请重试', 'err');
+    return;
+  }
+  if (content.charCodeAt(0) === 0xfeff) content = content.slice(1);
+  if (!content.trim()) {
+    toast('技能文件不能为空', 'warn');
+    return;
+  }
+  const defaultName = fileName.replace(/\.(md|markdown)$/i, '').trim() || '未命名技能';
+  openSkillUploadModal({ fileName, defaultName, content });
+}
+
+function initSkillsUi() {
+  const ui = skillUi();
+  if (!ui.uploadBtn || !ui.fileInput) return;
+  ui.uploadBtn.addEventListener('click', () => ui.fileInput.click());
+  ui.fileInput.addEventListener('change', () => {
+    const file = ui.fileInput.files && ui.fileInput.files[0];
+    ui.fileInput.value = '';
+    if (file) onSkillFilePicked(file);
+  });
 }
 
 function bindUi() {
@@ -1512,6 +2373,8 @@ function bindUi() {
     if (ev.key === 'Escape' && app.replyTo) clearReply();
   });
   el.chatInput.addEventListener('input', autoGrow);
+  initUploadUi();
+  initSkillsUi();
 
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-join').addEventListener('click', openJoin);

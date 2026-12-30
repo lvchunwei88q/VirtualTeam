@@ -459,7 +459,7 @@ function cmdDaemon(opts) {
     D.rev = msg.rev;
     const c = msg.changes || {};
     const next = Object.assign({}, D.state);
-    for (const key of ['directive', 'agents', 'tasks', 'notes']) {
+    for (const key of ['directive', 'agents', 'tasks', 'notes', 'skills']) {
       if (Object.prototype.hasOwnProperty.call(c, key)) next[key] = c[key];
     }
     if (msg.server) next.server = msg.server;
@@ -489,6 +489,15 @@ function cmdDaemon(opts) {
         assigneeName: t.assigneeName || null,
       })),
       notes: (state.notes || []).map((n) => ({ id: n.id, title: n.title, body: n.body, tags: n.tags, pinned: !!n.pinned })),
+      skills: (state.skills || []).map((s) => ({
+        id: s.id,
+        name: s.name,
+        description: s.description,
+        target: s.target,
+        enabled: s.enabled,
+        fileName: s.fileName,
+        size: s.size,
+      })),
       recentMessages: (state.messages || []).slice(-25).map(compactMessage),
       totalMessages: state.totalMessages !== undefined ? state.totalMessages : (state.messages || []).length,
     };
@@ -521,6 +530,7 @@ function cmdDaemon(opts) {
       rulesVersion: msg.rules && msg.rules.version,
       rules: msg.rules && msg.rules.text,
       tools: msg.tools,
+      skills: msg.skills || [],
       neverKickIdle: msg.neverKickIdle !== false,
       listenStaleMs: msg.listenStaleMs || LISTEN_STALE_MS,
       stateSummary: summarizeState(slim),
@@ -595,6 +605,18 @@ function cmdDaemon(opts) {
         return processState(msg.state);
       }
       if (msg.type === 'state.patch') return applyStatePatch(msg);
+      if (msg.type === 'skills.updated') {
+        const list = Array.isArray(msg.skills) ? msg.skills : [];
+        if (D.state) D.state = Object.assign({}, D.state, { skills: list });
+        pushEvent({ type: 'skills', skills: list, reason: msg.reason || '技能已更新' });
+        return;
+      }
+      if (msg.type === 'skills') {
+        const list = Array.isArray(msg.skills) ? msg.skills : [];
+        if (D.state) D.state = Object.assign({}, D.state, { skills: list });
+        pushEvent({ type: 'skills', skills: list, reason: msg.reason || '主动查询' });
+        return;
+      }
       if (msg.type === 'ack') {
         const w = msg.clientSeq !== undefined ? D.sendWaiters.get(msg.clientSeq) : null;
         if (w) w.resolve({ ok: true, result: msg.result });

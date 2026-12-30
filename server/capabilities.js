@@ -25,6 +25,7 @@ function about(rt = {}) {
     '当前全部状态（方向、聊天记录、任务、共享记录、成员）会自动保存到 .vt-agent/state.json：每 10 分钟自动保存一次，人类队长也可以在网页「保存」里立即保存或清空；下次启动会自动恢复上次保存的状态（不需要命名、没有多存档）。',
     '打包运行时双击 exe 会显示一个命令行控制台窗口（实时输出启动、热更新与保存日志，同时写入 .vt-agent/app.log 与 .vt-agent/update.log），控制台只作为服务器与 H5 静态服务器；控制台页面在浏览器或 VS Code 里打开，关闭页面不会停止服务器，需要时用网页「保存」里的「停止服务器」、在控制台按 Ctrl+C 或结束 VirtualTeam.exe 进程。每次双击启动会先检查 GitHub 热更新（最多等 5 秒，连不上就直接用本地 .vt-agent/app/ 启动），业务代码与页面都放在可热更新的 .vt-agent/app/ 里。',
     '身份按系统分配的 ID 区分，不靠名字：服务端给每个成员唯一 agent id（agent_1、agent_2…，见 welcome.you.id；派活/ack/回报/断开都用 id）；官方接入器每次 start 也由系统分配唯一槽位（输出「你的槽位（唯一会话 ID）：xxx」），两个同名 AI 的槽位也完全不同，之后所有 wait/send/state 命令都必须带 --slot <你的槽位>。',
+    '技能（Skills）：人类队长可在网页「技能」栏上传/管理 .md 技能文件，适用范围分仅经理（manager）/ AI 团队（worker）/ 全员（all），统一存放在 .vt-agent/skills/；welcome.skills 下发当前启用且适用于你的技能全文（必须遵守），技能变化时会推送 skills 事件，也可发送 {"type":"skills.list"} 主动拉取；技能不能覆盖人类指令与服务端硬性规则，冲突时以后者为准。',
   ].join('\n');
 }
 
@@ -48,6 +49,14 @@ const TOOLS = [
     summary: '重新获取本功能清单与系统自述（welcome 里已附带一份）',
     fields: {},
     example: { type: 'tools.list' },
+  },
+  {
+    name: 'skills.list',
+    perm: ['worker', 'manager', 'human'],
+    summary:
+      '拉取当前已启用且适用于你角色的技能全文（队长在网页「技能」栏上传/管理的 .md；welcome.skills 已附带一份，变更时服务端实时推送 skills 事件）',
+    fields: {},
+    example: { type: 'skills.list' },
   },
   {
     name: 'state.get',

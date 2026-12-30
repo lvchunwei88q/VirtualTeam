@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { WebSocketServer } = require('ws');
 const store = require('./store');
+const skillsStore = require('./skills');
 const persist = require('./persist');
 const RULES = require('./rules');
 const CAPS = require('./capabilities');
@@ -49,6 +50,7 @@ function snapshotForDiff(pub) {
     agentsJson: JSON.stringify(pub.agents),
     tasksJson: JSON.stringify(pub.tasks),
     notesJson: JSON.stringify(pub.notes),
+    skillsJson: JSON.stringify(pub.skills),
     totalMessages: pub.totalMessages,
   };
 }
@@ -81,6 +83,7 @@ function flushBroadcast() {
   if (diff.agentsJson !== lastSnapshot.agentsJson) changes.agents = pub.agents;
   if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
   if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
+  if (diff.skillsJson !== lastSnapshot.skillsJson) changes.skills = pub.skills;
   const newMessages = store.state.messages.filter((m) => store.msgSeqOf(m.id) > lastBroadcastMsgSeq);
   if (newMessages.length) changes.messages = newMessages;
   const totalChanged = diff.totalMessages !== lastSnapshot.totalMessages;
@@ -225,6 +228,8 @@ function welcomeFor(client) {
     state: store.publicState({ messageLimit: store.MESSAGE_WINDOW }),
     rules: { version: RULES.VERSION, text: RULES.text(info.rt) },
     tools: CAPS.TOOLS,
+    // 适用于该角色的已启用技能全文（manager/worker 按 target 过滤；human 拿全部已启用）
+    skills: skillsStore.skillsFor(client.role),
     // 服务端只做保活 ping，不对空闲/心跳做任何超时断开；只有队长能主动断开成员
     heartbeatMs: HEARTBEAT_MS,
     neverKickIdle: true,
@@ -247,8 +252,24 @@ function handleToolsList(client) {
     workspace: info.workspace,
     endpoint: info.endpoint,
     tools: CAPS.TOOLS,
+    skills: skillsStore.skillsFor(client.role),
     rulesVersion: RULES.VERSION,
   });
+}
+
+/** 主动查询当前已启用且适用于本角色的技能全文 */
+function handleSkillsList(client) {
+  send(client, { type: 'skills', skills: skillsStore.skillsFor(client.role) });
+}
+
+/** 技能变更后实时推送：仅在线 manager / worker（按角色过滤内容），human 不发 */
+function notifySkillsChanged(reason) {
+  const text = String(reason || '技能已更新');
+  for (const client of clients) {
+    if (client.ws.readyState !== client.ws.OPEN) continue;
+    if (client.role !== 'manager' && client.role !== 'worker') continue;
+    send(client, { type: 'skills.updated', skills: skillsStore.skillsFor(client.role), reason: text });
+  }
 }
 
 /* ------------------------------------------------------------------ 指令 */
@@ -446,6 +467,7 @@ function handleStateClear(client) {
   if (!requireRole(client, ['human'], '清空数据')) return;
   persist.remove();
   store.clearState();
+  skillsStore.reset(); // 清空全部数据时技能目录也重置为两个默认技能（随后广播新元数据）
   for (const c of clients) {
     if (!c.agent) continue;
     c.agent = null;
@@ -508,6 +530,7 @@ const handlers = {
   'state.save': handleStateSave,
   'state.clear': handleStateClear,
   'tools.list': handleToolsList,
+  'skills.list': handleSkillsList,
 };
 const ALLOWED_TYPES = [...Object.keys(handlers), 'hello', 'heartbeat', 'listening', 'state.get'];
 
@@ -624,4 +647,4 @@ function attach(server) {
   return wss;
 }
 
-module.exports = { attach, broadcastState, broadcast };
+module.exports = { attach, broadcastState, broadcast, notifySkillsChanged };

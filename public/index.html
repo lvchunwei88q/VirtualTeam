@@ -39,6 +39,11 @@
         <span class="nav-label">重要记录</span>
         <span class="nav-badge" id="badge-memory">0</span>
       </button>
+      <button class="nav-item" data-view="skills" aria-label="技能" title="技能">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+        <span class="nav-label">技能</span>
+        <span class="nav-badge" id="badge-skills">0</span>
+      </button>
     </nav>
 
     <div class="rail-foot">
@@ -103,11 +108,28 @@
                 <span id="replyBarText"></span>
                 <button class="soft-btn" id="replyCancel" type="button">取消</button>
               </div>
+              <div class="upload-preview" id="uploadPreview" title="仅支持 PNG / JPEG / GIF / WebP，单张 ≤ 5MB" hidden>
+                <img class="upload-thumb" id="uploadPreviewImg" alt="">
+                <span class="upload-main">
+                  <span class="upload-name" id="uploadPreviewName"></span>
+                  <span class="upload-state" id="uploadState" role="status" aria-live="polite"></span>
+                  <span class="upload-hint">PNG / JPEG / GIF / WebP · 单张 ≤ 5MB</span>
+                </span>
+                <button class="upload-remove" id="uploadRemove" type="button" aria-label="移除图片" title="移除图片">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+                </button>
+              </div>
               <textarea id="chatInput" rows="1" aria-label="发言内容" placeholder="向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…"></textarea>
               <div class="composer-foot">
                 <span class="composer-note" id="composerNote">未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方</span>
                 <div class="send-group">
                   <span class="voice-state" id="voiceState" role="status" hidden><i></i>正在听写</span>
+                  <button class="attach-btn" id="attachBtn" type="button" aria-label="上传图片" title="上传图片">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
+                    </svg>
+                  </button>
+                  <input id="uploadInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
                   <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
@@ -151,6 +173,33 @@
           <div class="memory-hint">记录由 AI 经理写入，队长只读</div>
         </div>
         <div class="notes" id="noteList"></div>
+      </section>
+
+      <!-- ===== 视图：技能 ===== -->
+      <section class="view" id="view-skills">
+        <div class="skills-head">
+          <div class="skill-mode-card">
+            <div class="skill-mode-label">当前模式</div>
+            <div class="skill-mode-title">经理统筹 · AI 员工执行 · 队长决策</div>
+            <div class="skill-mode-sub">硬性规则 <span id="skillRulesVersion">rules-1.19</span> 始终生效；下方技能作为补充约定，随欢迎消息下发给适用角色。</div>
+          </div>
+          <div class="skill-stats" id="skillStats">
+            <div class="skill-stat"><b id="skillEnabledCount">0</b><span>已启用技能</span></div>
+            <div class="skill-stat"><b id="skillTotalCount">0</b><span>技能总数</span></div>
+            <div class="skill-stat"><b id="skillScopeSummary">0 / 0 / 0</b><span>仅经理 / AI 团队 / 全员</span></div>
+          </div>
+        </div>
+
+        <div class="skills-bar">
+          <div class="seg" id="skillFilter" role="group" aria-label="按适用范围筛选技能"></div>
+          <div class="skills-actions">
+            <span class="skills-hint">支持 .md / .markdown · 单文件 ≤ 64KB · 最多 20 个</span>
+            <button class="primary sm" id="skillUploadBtn" type="button">上传 .md 技能</button>
+            <input id="skillFileInput" type="file" accept=".md,.markdown,text/markdown" hidden>
+          </div>
+        </div>
+
+        <div class="skills-list" id="skillList"></div>
       </section>
     </div>
   </main>

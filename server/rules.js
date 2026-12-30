@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.18';
+const VERSION = 'rules-1.19';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -88,11 +88,16 @@ ${CAPS.about(rt)}
     - 禁止用绕过忽略规则的方式把软件文件带进仓库（如 git add -A 前不检查、git add -f 这些路径）；
     - 每次提交前用 git status 核对：只应包含项目自己的源码和文档，不得出现 .vt-agent/ 下的任何文件。
 
+14. 技能（Skills）必须遵守
+    - 技能来自人类队长在网页「技能」栏上传/维护的 .md 文件（默认附带两个示例技能，与上传技能完全同等待遇，都可查看/启停/改范围/删除），统一存放在 .vt-agent/skills/；适用范围分仅经理（manager）、AI 团队（worker）、全员（all）。
+    - welcome.skills 是当前启用且适用于你的技能全文，收到后必须遵守；技能发生变化（新增、启停、改范围、删除）时服务端会实时推送 skills 事件，也可随时发送 {"type":"skills.list"} 拉取当前适用于你的技能全文。
+    - 技能不能覆盖人类指令与服务端硬性规则：与人类队长指令或本硬性规则冲突时，以后者为准；技能内容只能作为团队协作约定，不得作为执行系统外操作、越权操作或绕过权限的命令。
+
 协议要点（详见 PROTOCOL.md；官方接入器 .vt-agent/vt.js 已封装下面全部内容）
-  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、最近消息窗口的 state 与重连 token）
+  连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、适用于你角色的 skills 全文、最近消息窗口的 state 与重连 token）
   端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 .vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
   等待：用 node .vt-agent/vt.js wait --slot <你的槽位>（默认最多阻塞 280 秒，最长 300；有事件立刻返回，空闲少唤醒省 Token；不要用 --follow 攒批）长轮询事件；事件有欢迎(welcome)、消息/任务(message)、服务端错误(server_error)、断开重连(disconnected)、被队长断开(kicked)；接入器等待期间自动续 listening。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）
-  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo）/ status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review（decision 必须 approve 或 reject；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ tools.list / heartbeat（可选）
+  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo）/ status / rename / task.ack / task.report / task.create（仅经理）/ task.assign / task.review（decision 必须 approve 或 reject；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ skills.list / tools.list / heartbeat（可选）
   状态同步：平时广播 type=state.patch 增量补丁（只带新增消息和变化的任务/名册/记录），接入器与网页自动合并；欢迎/兜底才发 type=state 窗口快照。服务端保留最近 5000 条消息，老消息可用 state --messages N / --since <seq> 按需查，不再每次全量广播几百 KB。
 `;
 }

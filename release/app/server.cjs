@@ -3873,7 +3873,8 @@ var require_capabilities = __commonJS({
         "\u8F6F\u4EF6\u4E0E\u6570\u636E\u7EDF\u4E00\u653E\u5728\u9879\u76EE\u6839\u76EE\u5F55\u7684 .vt-agent/ \u6587\u4EF6\u5939\u91CC\uFF08VirtualTeam.exe\u3001\u70ED\u66F4\u65B0\u7684\u4E1A\u52A1\u4EE3\u7801\u4E0E\u9875\u9762 app/\u3001\u63A5\u5165\u5668 vt.js\u3001runtime.json\u3001\u552F\u4E00\u4FDD\u5B58\u6570\u636E state.json\u3001\u63A5\u5165\u5668\u6570\u636E agents/ \u7B49\u5168\u90FD\u5728\u91CC\u9762\uFF0C\u9879\u76EE\u6839\u76EE\u5F55\u4E0D\u653E\u8F6F\u4EF6\u6587\u4EF6\uFF09\u3002",
         "\u5F53\u524D\u5168\u90E8\u72B6\u6001\uFF08\u65B9\u5411\u3001\u804A\u5929\u8BB0\u5F55\u3001\u4EFB\u52A1\u3001\u5171\u4EAB\u8BB0\u5F55\u3001\u6210\u5458\uFF09\u4F1A\u81EA\u52A8\u4FDD\u5B58\u5230 .vt-agent/state.json\uFF1A\u6BCF 10 \u5206\u949F\u81EA\u52A8\u4FDD\u5B58\u4E00\u6B21\uFF0C\u4EBA\u7C7B\u961F\u957F\u4E5F\u53EF\u4EE5\u5728\u7F51\u9875\u300C\u4FDD\u5B58\u300D\u91CC\u7ACB\u5373\u4FDD\u5B58\u6216\u6E05\u7A7A\uFF1B\u4E0B\u6B21\u542F\u52A8\u4F1A\u81EA\u52A8\u6062\u590D\u4E0A\u6B21\u4FDD\u5B58\u7684\u72B6\u6001\uFF08\u4E0D\u9700\u8981\u547D\u540D\u3001\u6CA1\u6709\u591A\u5B58\u6863\uFF09\u3002",
         "\u6253\u5305\u8FD0\u884C\u65F6\u53CC\u51FB exe \u4F1A\u663E\u793A\u4E00\u4E2A\u547D\u4EE4\u884C\u63A7\u5236\u53F0\u7A97\u53E3\uFF08\u5B9E\u65F6\u8F93\u51FA\u542F\u52A8\u3001\u70ED\u66F4\u65B0\u4E0E\u4FDD\u5B58\u65E5\u5FD7\uFF0C\u540C\u65F6\u5199\u5165 .vt-agent/app.log \u4E0E .vt-agent/update.log\uFF09\uFF0C\u63A7\u5236\u53F0\u53EA\u4F5C\u4E3A\u670D\u52A1\u5668\u4E0E H5 \u9759\u6001\u670D\u52A1\u5668\uFF1B\u63A7\u5236\u53F0\u9875\u9762\u5728\u6D4F\u89C8\u5668\u6216 VS Code \u91CC\u6253\u5F00\uFF0C\u5173\u95ED\u9875\u9762\u4E0D\u4F1A\u505C\u6B62\u670D\u52A1\u5668\uFF0C\u9700\u8981\u65F6\u7528\u7F51\u9875\u300C\u4FDD\u5B58\u300D\u91CC\u7684\u300C\u505C\u6B62\u670D\u52A1\u5668\u300D\u3001\u5728\u63A7\u5236\u53F0\u6309 Ctrl+C \u6216\u7ED3\u675F VirtualTeam.exe \u8FDB\u7A0B\u3002\u6BCF\u6B21\u53CC\u51FB\u542F\u52A8\u4F1A\u5148\u68C0\u67E5 GitHub \u70ED\u66F4\u65B0\uFF08\u6700\u591A\u7B49 5 \u79D2\uFF0C\u8FDE\u4E0D\u4E0A\u5C31\u76F4\u63A5\u7528\u672C\u5730 .vt-agent/app/ \u542F\u52A8\uFF09\uFF0C\u4E1A\u52A1\u4EE3\u7801\u4E0E\u9875\u9762\u90FD\u653E\u5728\u53EF\u70ED\u66F4\u65B0\u7684 .vt-agent/app/ \u91CC\u3002",
-        "\u8EAB\u4EFD\u6309\u7CFB\u7EDF\u5206\u914D\u7684 ID \u533A\u5206\uFF0C\u4E0D\u9760\u540D\u5B57\uFF1A\u670D\u52A1\u7AEF\u7ED9\u6BCF\u4E2A\u6210\u5458\u552F\u4E00 agent id\uFF08agent_1\u3001agent_2\u2026\uFF0C\u89C1 welcome.you.id\uFF1B\u6D3E\u6D3B/ack/\u56DE\u62A5/\u65AD\u5F00\u90FD\u7528 id\uFF09\uFF1B\u5B98\u65B9\u63A5\u5165\u5668\u6BCF\u6B21 start \u4E5F\u7531\u7CFB\u7EDF\u5206\u914D\u552F\u4E00\u69FD\u4F4D\uFF08\u8F93\u51FA\u300C\u4F60\u7684\u69FD\u4F4D\uFF08\u552F\u4E00\u4F1A\u8BDD ID\uFF09\uFF1Axxx\u300D\uFF09\uFF0C\u4E24\u4E2A\u540C\u540D AI \u7684\u69FD\u4F4D\u4E5F\u5B8C\u5168\u4E0D\u540C\uFF0C\u4E4B\u540E\u6240\u6709 wait/send/state \u547D\u4EE4\u90FD\u5FC5\u987B\u5E26 --slot <\u4F60\u7684\u69FD\u4F4D>\u3002"
+        "\u8EAB\u4EFD\u6309\u7CFB\u7EDF\u5206\u914D\u7684 ID \u533A\u5206\uFF0C\u4E0D\u9760\u540D\u5B57\uFF1A\u670D\u52A1\u7AEF\u7ED9\u6BCF\u4E2A\u6210\u5458\u552F\u4E00 agent id\uFF08agent_1\u3001agent_2\u2026\uFF0C\u89C1 welcome.you.id\uFF1B\u6D3E\u6D3B/ack/\u56DE\u62A5/\u65AD\u5F00\u90FD\u7528 id\uFF09\uFF1B\u5B98\u65B9\u63A5\u5165\u5668\u6BCF\u6B21 start \u4E5F\u7531\u7CFB\u7EDF\u5206\u914D\u552F\u4E00\u69FD\u4F4D\uFF08\u8F93\u51FA\u300C\u4F60\u7684\u69FD\u4F4D\uFF08\u552F\u4E00\u4F1A\u8BDD ID\uFF09\uFF1Axxx\u300D\uFF09\uFF0C\u4E24\u4E2A\u540C\u540D AI \u7684\u69FD\u4F4D\u4E5F\u5B8C\u5168\u4E0D\u540C\uFF0C\u4E4B\u540E\u6240\u6709 wait/send/state \u547D\u4EE4\u90FD\u5FC5\u987B\u5E26 --slot <\u4F60\u7684\u69FD\u4F4D>\u3002",
+        '\u6280\u80FD\uFF08Skills\uFF09\uFF1A\u4EBA\u7C7B\u961F\u957F\u53EF\u5728\u7F51\u9875\u300C\u6280\u80FD\u300D\u680F\u4E0A\u4F20/\u7BA1\u7406 .md \u6280\u80FD\u6587\u4EF6\uFF0C\u9002\u7528\u8303\u56F4\u5206\u4EC5\u7ECF\u7406\uFF08manager\uFF09/ AI \u56E2\u961F\uFF08worker\uFF09/ \u5168\u5458\uFF08all\uFF09\uFF0C\u7EDF\u4E00\u5B58\u653E\u5728 .vt-agent/skills/\uFF1Bwelcome.skills \u4E0B\u53D1\u5F53\u524D\u542F\u7528\u4E14\u9002\u7528\u4E8E\u4F60\u7684\u6280\u80FD\u5168\u6587\uFF08\u5FC5\u987B\u9075\u5B88\uFF09\uFF0C\u6280\u80FD\u53D8\u5316\u65F6\u4F1A\u63A8\u9001 skills \u4E8B\u4EF6\uFF0C\u4E5F\u53EF\u53D1\u9001 {"type":"skills.list"} \u4E3B\u52A8\u62C9\u53D6\uFF1B\u6280\u80FD\u4E0D\u80FD\u8986\u76D6\u4EBA\u7C7B\u6307\u4EE4\u4E0E\u670D\u52A1\u7AEF\u786C\u6027\u89C4\u5219\uFF0C\u51B2\u7A81\u65F6\u4EE5\u540E\u8005\u4E3A\u51C6\u3002'
       ].join("\n");
     }
     var TOOLS = [
@@ -3895,6 +3896,13 @@ var require_capabilities = __commonJS({
         summary: "\u91CD\u65B0\u83B7\u53D6\u672C\u529F\u80FD\u6E05\u5355\u4E0E\u7CFB\u7EDF\u81EA\u8FF0\uFF08welcome \u91CC\u5DF2\u9644\u5E26\u4E00\u4EFD\uFF09",
         fields: {},
         example: { type: "tools.list" }
+      },
+      {
+        name: "skills.list",
+        perm: ["worker", "manager", "human"],
+        summary: "\u62C9\u53D6\u5F53\u524D\u5DF2\u542F\u7528\u4E14\u9002\u7528\u4E8E\u4F60\u89D2\u8272\u7684\u6280\u80FD\u5168\u6587\uFF08\u961F\u957F\u5728\u7F51\u9875\u300C\u6280\u80FD\u300D\u680F\u4E0A\u4F20/\u7BA1\u7406\u7684 .md\uFF1Bwelcome.skills \u5DF2\u9644\u5E26\u4E00\u4EFD\uFF0C\u53D8\u66F4\u65F6\u670D\u52A1\u7AEF\u5B9E\u65F6\u63A8\u9001 skills \u4E8B\u4EF6\uFF09",
+        fields: {},
+        example: { type: "skills.list" }
       },
       {
         name: "state.get",
@@ -4075,7 +4083,7 @@ var require_rules = __commonJS({
   "server/rules.js"(exports2, module2) {
     "use strict";
     var CAPS2 = require_capabilities();
-    var VERSION = "rules-1.18";
+    var VERSION = "rules-1.19";
     function text(rt = {}) {
       return `\u3010\u865A\u62DF\u56E2\u961F \xB7 \u670D\u52A1\u7AEF\u786C\u6027\u89C4\u5219 ${VERSION}\u3011
 
@@ -4151,11 +4159,16 @@ ${CAPS2.about(rt)}
     - \u7981\u6B62\u7528\u7ED5\u8FC7\u5FFD\u7565\u89C4\u5219\u7684\u65B9\u5F0F\u628A\u8F6F\u4EF6\u6587\u4EF6\u5E26\u8FDB\u4ED3\u5E93\uFF08\u5982 git add -A \u524D\u4E0D\u68C0\u67E5\u3001git add -f \u8FD9\u4E9B\u8DEF\u5F84\uFF09\uFF1B
     - \u6BCF\u6B21\u63D0\u4EA4\u524D\u7528 git status \u6838\u5BF9\uFF1A\u53EA\u5E94\u5305\u542B\u9879\u76EE\u81EA\u5DF1\u7684\u6E90\u7801\u548C\u6587\u6863\uFF0C\u4E0D\u5F97\u51FA\u73B0 .vt-agent/ \u4E0B\u7684\u4EFB\u4F55\u6587\u4EF6\u3002
 
+14. \u6280\u80FD\uFF08Skills\uFF09\u5FC5\u987B\u9075\u5B88
+    - \u6280\u80FD\u6765\u81EA\u4EBA\u7C7B\u961F\u957F\u5728\u7F51\u9875\u300C\u6280\u80FD\u300D\u680F\u4E0A\u4F20/\u7EF4\u62A4\u7684 .md \u6587\u4EF6\uFF08\u9ED8\u8BA4\u9644\u5E26\u4E24\u4E2A\u793A\u4F8B\u6280\u80FD\uFF0C\u4E0E\u4E0A\u4F20\u6280\u80FD\u5B8C\u5168\u540C\u7B49\u5F85\u9047\uFF0C\u90FD\u53EF\u67E5\u770B/\u542F\u505C/\u6539\u8303\u56F4/\u5220\u9664\uFF09\uFF0C\u7EDF\u4E00\u5B58\u653E\u5728 .vt-agent/skills/\uFF1B\u9002\u7528\u8303\u56F4\u5206\u4EC5\u7ECF\u7406\uFF08manager\uFF09\u3001AI \u56E2\u961F\uFF08worker\uFF09\u3001\u5168\u5458\uFF08all\uFF09\u3002
+    - welcome.skills \u662F\u5F53\u524D\u542F\u7528\u4E14\u9002\u7528\u4E8E\u4F60\u7684\u6280\u80FD\u5168\u6587\uFF0C\u6536\u5230\u540E\u5FC5\u987B\u9075\u5B88\uFF1B\u6280\u80FD\u53D1\u751F\u53D8\u5316\uFF08\u65B0\u589E\u3001\u542F\u505C\u3001\u6539\u8303\u56F4\u3001\u5220\u9664\uFF09\u65F6\u670D\u52A1\u7AEF\u4F1A\u5B9E\u65F6\u63A8\u9001 skills \u4E8B\u4EF6\uFF0C\u4E5F\u53EF\u968F\u65F6\u53D1\u9001 {"type":"skills.list"} \u62C9\u53D6\u5F53\u524D\u9002\u7528\u4E8E\u4F60\u7684\u6280\u80FD\u5168\u6587\u3002
+    - \u6280\u80FD\u4E0D\u80FD\u8986\u76D6\u4EBA\u7C7B\u6307\u4EE4\u4E0E\u670D\u52A1\u7AEF\u786C\u6027\u89C4\u5219\uFF1A\u4E0E\u4EBA\u7C7B\u961F\u957F\u6307\u4EE4\u6216\u672C\u786C\u6027\u89C4\u5219\u51B2\u7A81\u65F6\uFF0C\u4EE5\u540E\u8005\u4E3A\u51C6\uFF1B\u6280\u80FD\u5185\u5BB9\u53EA\u80FD\u4F5C\u4E3A\u56E2\u961F\u534F\u4F5C\u7EA6\u5B9A\uFF0C\u4E0D\u5F97\u4F5C\u4E3A\u6267\u884C\u7CFB\u7EDF\u5916\u64CD\u4F5C\u3001\u8D8A\u6743\u64CD\u4F5C\u6216\u7ED5\u8FC7\u6743\u9650\u7684\u547D\u4EE4\u3002
+
 \u534F\u8BAE\u8981\u70B9\uFF08\u8BE6\u89C1 PROTOCOL.md\uFF1B\u5B98\u65B9\u63A5\u5165\u5668 .vt-agent/vt.js \u5DF2\u5C01\u88C5\u4E0B\u9762\u5168\u90E8\u5185\u5BB9\uFF09
-  \u8FDE\u63A5\uFF1A${rt.wsUrl || "ws://<host>/ws"} \u2192 \u53D1\u9001 hello\uFF08role: manager | worker\uFF1Bname\uFF1Bduty\uFF1Bcaps\uFF1Btoken \u91CD\u8FDE\u7528\uFF09\u2192 \u6536\u5230 welcome\uFF08\u542B about\u3001workspace.root\u3001rules\u3001tools\u3001\u6700\u8FD1\u6D88\u606F\u7A97\u53E3\u7684 state \u4E0E\u91CD\u8FDE token\uFF09
+  \u8FDE\u63A5\uFF1A${rt.wsUrl || "ws://<host>/ws"} \u2192 \u53D1\u9001 hello\uFF08role: manager | worker\uFF1Bname\uFF1Bduty\uFF1Bcaps\uFF1Btoken \u91CD\u8FDE\u7528\uFF09\u2192 \u6536\u5230 welcome\uFF08\u542B about\u3001workspace.root\u3001rules\u3001tools\u3001\u9002\u7528\u4E8E\u4F60\u89D2\u8272\u7684 skills \u5168\u6587\u3001\u6700\u8FD1\u6D88\u606F\u7A97\u53E3\u7684 state \u4E0E\u91CD\u8FDE token\uFF09
   \u7AEF\u53E3\uFF1A\u6BCF\u6B21\u542F\u52A8\u53EF\u80FD\u4E0D\u540C\uFF08\u9ED8\u8BA4 8787 \u8D77\u627E\u7A7A\u95F2\uFF09\uFF1B\u672C\u8F6F\u4EF6\u4F1A\u628A\u5F53\u524D\u7AEF\u53E3\u5199\u8FDB\u9879\u76EE\u6839\u76EE\u5F55 .vt-agent/runtime.json\uFF0C\u5B98\u65B9\u63A5\u5165\u5668\u6BCF\u6B21\u8FDE\u63A5/\u91CD\u8FDE\u90FD\u4F1A\u81EA\u52A8\u8BFB\u53D6\u5B83\u8DDF\u968F\u65B0\u7AEF\u53E3\uFF0C\u4E0D\u9700\u8981\u4EBA\u5DE5\u6539\u5730\u5740
   \u7B49\u5F85\uFF1A\u7528 node .vt-agent/vt.js wait --slot <\u4F60\u7684\u69FD\u4F4D>\uFF08\u9ED8\u8BA4\u6700\u591A\u963B\u585E 280 \u79D2\uFF0C\u6700\u957F 300\uFF1B\u6709\u4E8B\u4EF6\u7ACB\u523B\u8FD4\u56DE\uFF0C\u7A7A\u95F2\u5C11\u5524\u9192\u7701 Token\uFF1B\u4E0D\u8981\u7528 --follow \u6512\u6279\uFF09\u957F\u8F6E\u8BE2\u4E8B\u4EF6\uFF1B\u4E8B\u4EF6\u6709\u6B22\u8FCE(welcome)\u3001\u6D88\u606F/\u4EFB\u52A1(message)\u3001\u670D\u52A1\u7AEF\u9519\u8BEF(server_error)\u3001\u65AD\u5F00\u91CD\u8FDE(disconnected)\u3001\u88AB\u961F\u957F\u65AD\u5F00(kicked)\uFF1B\u63A5\u5165\u5668\u7B49\u5F85\u671F\u95F4\u81EA\u52A8\u7EED listening\u3002\u6BCF\u6B21 start \u7531\u7CFB\u7EDF\u5206\u914D\u552F\u4E00\u69FD\u4F4D\uFF08\u540C\u7406\u4E0D\u8981\u9760\u540D\u5B57\u533A\u5206\u63A5\u5165\u5668\uFF09
-  \u5E38\u7528\u4E0A\u884C\u6D88\u606F\u5B57\u6BB5\u4E0E\u793A\u4F8B\u7EDF\u4E00\u770B welcome.tools \u6216 {"type":"tools.list"}\uFF08\u4E5F\u53EF\u53C2\u8003 PROTOCOL.md\uFF09\uFF1Achat\uFF08message \u4E3A\u522B\u540D\uFF0C\u53EF\u5E26 to/mentions/replyTo\uFF09/ status / rename / task.ack / task.report / task.create\uFF08\u4EC5\u7ECF\u7406\uFF09/ task.assign / task.review\uFF08decision \u5FC5\u987B approve \u6216 reject\uFF1B\u5BF9 cancelled \u4F20 approve \u53EF\u76F4\u63A5\u5F52\u6863 done\uFF09/ task.reopen\uFF08\u4EC5\u7ECF\u7406/\u961F\u957F\uFF0C\u91CD\u5F00\u5DF2\u7EC8\u6B62\u4EFB\u52A1\uFF09/ task.cancel / note.add\uFF08\u4EC5\u7ECF\u7406\uFF09/ question\uFF08\u4EC5\u7ECF\u7406\uFF09/ tools.list / heartbeat\uFF08\u53EF\u9009\uFF09
+  \u5E38\u7528\u4E0A\u884C\u6D88\u606F\u5B57\u6BB5\u4E0E\u793A\u4F8B\u7EDF\u4E00\u770B welcome.tools \u6216 {"type":"tools.list"}\uFF08\u4E5F\u53EF\u53C2\u8003 PROTOCOL.md\uFF09\uFF1Achat\uFF08message \u4E3A\u522B\u540D\uFF0C\u53EF\u5E26 to/mentions/replyTo\uFF09/ status / rename / task.ack / task.report / task.create\uFF08\u4EC5\u7ECF\u7406\uFF09/ task.assign / task.review\uFF08decision \u5FC5\u987B approve \u6216 reject\uFF1B\u5BF9 cancelled \u4F20 approve \u53EF\u76F4\u63A5\u5F52\u6863 done\uFF09/ task.reopen\uFF08\u4EC5\u7ECF\u7406/\u961F\u957F\uFF0C\u91CD\u5F00\u5DF2\u7EC8\u6B62\u4EFB\u52A1\uFF09/ task.cancel / note.add\uFF08\u4EC5\u7ECF\u7406\uFF09/ question\uFF08\u4EC5\u7ECF\u7406\uFF09/ skills.list / tools.list / heartbeat\uFF08\u53EF\u9009\uFF09
   \u72B6\u6001\u540C\u6B65\uFF1A\u5E73\u65F6\u5E7F\u64AD type=state.patch \u589E\u91CF\u8865\u4E01\uFF08\u53EA\u5E26\u65B0\u589E\u6D88\u606F\u548C\u53D8\u5316\u7684\u4EFB\u52A1/\u540D\u518C/\u8BB0\u5F55\uFF09\uFF0C\u63A5\u5165\u5668\u4E0E\u7F51\u9875\u81EA\u52A8\u5408\u5E76\uFF1B\u6B22\u8FCE/\u515C\u5E95\u624D\u53D1 type=state \u7A97\u53E3\u5FEB\u7167\u3002\u670D\u52A1\u7AEF\u4FDD\u7559\u6700\u8FD1 5000 \u6761\u6D88\u606F\uFF0C\u8001\u6D88\u606F\u53EF\u7528 state --messages N / --since <seq> \u6309\u9700\u67E5\uFF0C\u4E0D\u518D\u6BCF\u6B21\u5168\u91CF\u5E7F\u64AD\u51E0\u767E KB\u3002
 `;
     }
@@ -4316,13 +4329,400 @@ var require_runtime = __commonJS({
   }
 });
 
+// server/skills.js
+var require_skills = __commonJS({
+  "server/skills.js"(exports2, module2) {
+    "use strict";
+    var fs2 = require("node:fs");
+    var path2 = require("node:path");
+    var runtime2 = require_runtime();
+    var DIR = path2.join(runtime2.vtDir, "skills");
+    var INDEX_FILE = path2.join(DIR, "index.json");
+    var MAX_CONTENT_BYTES = 65536;
+    var MAX_TOTAL_BYTES = 262144;
+    var MAX_SKILLS = 20;
+    var TARGETS = ["manager", "worker", "all"];
+    var NAME_MAX = 80;
+    var DESC_MAX = 120;
+    var FILE_NAME_MAX = 200;
+    var ID_RE = /^skill_\d+$/;
+    var SkillError = class extends Error {
+      constructor(status, code, message) {
+        super(message);
+        this.name = "SkillError";
+        this.status = status;
+        this.code = code;
+      }
+    };
+    var fail = (status, code, message) => {
+      throw new SkillError(status, code, message);
+    };
+    var DEFAULT_SKILLS = [
+      {
+        name: "\u590D\u8FF0\u786E\u8BA4\u518D\u5F00\u5DE5",
+        target: "manager",
+        fileName: "\u590D\u8FF0\u786E\u8BA4\u518D\u5F00\u5DE5.md",
+        content: [
+          "# \u590D\u8FF0\u786E\u8BA4\u518D\u5F00\u5DE5",
+          "",
+          "\u4EBA\u7C7B\u961F\u957F\u4E0B\u8FBE\u65B0\u65B9\u5411\u3001\u65B0\u9700\u6C42\u6216\u4FEE\u6539\u610F\u89C1\u65F6\uFF0C\u5148\u4E0D\u8981\u521B\u5EFA\u4EFB\u52A1\u3001\u6D3E\u6D3B\u6216\u5F00\u5DE5\u3002\u5148\u7528\u81EA\u5DF1\u8BDD\u590D\u8FF0\u76EE\u6807\u3001\u8303\u56F4\u3001\u5173\u952E\u7EA6\u675F\u3001\u4E0D\u505A\u4EC0\u4E48\u3001\u9A8C\u6536\u6807\u51C6\u4E0E\u521D\u6B65\u8BA1\u5212\uFF0C\u5E76\u5411\u961F\u957F\u786E\u8BA4\uFF08\u6709\u6B67\u4E49\u65F6\u7ED9\u51FA\u9009\u9879\uFF09\uFF1B\u53EA\u6709\u961F\u957F\u660E\u786E\u786E\u8BA4\u540E\uFF0C\u624D\u62C6\u4EFB\u52A1\u3001\u53D1 task.create \u5E76\u7EC4\u7EC7\u56E2\u961F\u5F00\u5DE5\u3002",
+          ""
+        ].join("\n")
+      },
+      {
+        name: "\u9047\u95EE\u9898\u5148\u62A5\u7ECF\u7406",
+        target: "worker",
+        fileName: "\u9047\u95EE\u9898\u5148\u62A5\u7ECF\u7406.md",
+        content: [
+          "# \u9047\u95EE\u9898\u5148\u62A5\u7ECF\u7406",
+          "",
+          "\u5458\u5DE5\u6267\u884C\u4EFB\u52A1\u9047\u5230\u9700\u6C42\u6B67\u4E49\u3001\u9A8C\u6536\u6807\u51C6\u4E0D\u6E05\u3001\u65B9\u6848\u51B2\u7A81\u3001\u963B\u585E\u98CE\u9669\u3001\u4F9D\u8D56\u7F3A\u5931\u3001\u8D85\u51FA\u4EFB\u52A1\u8303\u56F4\u6216\u9700\u8981\u6539\u53D8\u65E2\u6709\u8BA1\u5212\u65F6\uFF0C\u5148\u6682\u505C\u5E76 @\u7ECF\u7406 \u6C47\u62A5\uFF1A\u9047\u5230\u4EC0\u4E48\u95EE\u9898\u3001\u5DF2\u7ECF\u67E5\u8FC7/\u5C1D\u8BD5\u8FC7\u4EC0\u4E48\u3001\u53EF\u9009\u65B9\u6848\u4E0E\u5EFA\u8BAE\uFF1B\u7B49\u7ECF\u7406\u62CD\u677F\uFF0C\u4E0D\u81EA\u884C\u5B9E\u65BD\uFF0C\u8BA9\u7ECF\u7406\u968F\u65F6\u638C\u63E1\u5168\u5C40\u3002",
+          ""
+        ].join("\n")
+      }
+    ];
+    var current = { counter: 0, metas: [] };
+    function idNum(id) {
+      const m = String(id || "").match(/^skill_(\d+)$/);
+      return m ? Number(m[1]) : 0;
+    }
+    function contentFile(id) {
+      return path2.join(DIR, `${id}.md`);
+    }
+    function sortedMetas() {
+      return current.metas.slice().sort((a, b) => idNum(a.id) - idNum(b.id)).map((m) => ({ ...m }));
+    }
+    function readContent(meta) {
+      try {
+        return fs2.readFileSync(contentFile(meta.id), "utf8");
+      } catch {
+        return null;
+      }
+    }
+    function fullOf(meta) {
+      const content = readContent(meta);
+      if (content === null) return null;
+      return { ...meta, content };
+    }
+    function computeDescription(content) {
+      const lines = String(content || "").split("\n");
+      for (const line of lines) {
+        const t = line.trim();
+        if (!t) continue;
+        if (/^#{1,6}(\s|$)/.test(t) || t.startsWith("#")) continue;
+        return t.slice(0, DESC_MAX);
+      }
+      return "";
+    }
+    function normalizeContent(raw) {
+      if (raw === void 0 || raw === null) fail(400, "empty_content", "\u6280\u80FD\u6587\u4EF6\u4E0D\u80FD\u4E3A\u7A7A");
+      if (typeof raw !== "string") fail(400, "bad_content", "\u6280\u80FD\u5185\u5BB9\u5FC5\u987B\u662F UTF-8 \u6587\u672C");
+      const content = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+      if (content.includes("\0")) fail(400, "bad_content", "\u6280\u80FD\u5185\u5BB9\u5305\u542B\u975E\u6CD5\u5B57\u7B26");
+      if (!content.trim()) fail(400, "empty_content", "\u6280\u80FD\u6587\u4EF6\u4E0D\u80FD\u4E3A\u7A7A");
+      return content;
+    }
+    function validateFileName(raw) {
+      const s = String(raw ?? "").trim().replace(/\\/g, "/");
+      const base = path2.posix.basename(s);
+      if (!base || base === "." || base === "..") fail(415, "unsupported_file", "\u4EC5\u652F\u6301 .md / .markdown \u6280\u80FD\u6587\u4EF6");
+      if (!/\.(?:md|markdown)$/i.test(base)) fail(415, "unsupported_file", "\u4EC5\u652F\u6301 .md / .markdown \u6280\u80FD\u6587\u4EF6");
+      if (base.length > FILE_NAME_MAX) fail(400, "bad_file_name", "\u6280\u80FD\u6587\u4EF6\u540D\u8FC7\u957F");
+      return base;
+    }
+    function defaultNameOf(fileName) {
+      return fileName.replace(/\.(?:md|markdown)$/i, "").trim();
+    }
+    function validateName(raw, selfId) {
+      const name = String(raw ?? "").trim();
+      if (!name) fail(400, "bad_name", "\u6280\u80FD\u540D\u79F0\u4E0D\u80FD\u4E3A\u7A7A");
+      if (name.length > NAME_MAX) fail(400, "bad_name", `\u6280\u80FD\u540D\u79F0\u4E0D\u80FD\u8D85\u8FC7 ${NAME_MAX} \u5B57`);
+      const dup = current.metas.some((m) => m.id !== selfId && m.name === name);
+      if (dup) fail(409, "duplicate_name", "\u5DF2\u6709\u540C\u540D\u6280\u80FD\uFF0C\u8BF7\u4FEE\u6539\u540D\u79F0");
+      return name;
+    }
+    function validateTarget(target) {
+      if (!TARGETS.includes(target)) fail(400, "bad_target", "\u9002\u7528\u8303\u56F4\u53EA\u80FD\u662F manager / worker / all");
+      return target;
+    }
+    function writeIndexAtomic(metas, counter) {
+      fs2.mkdirSync(DIR, { recursive: true });
+      const payload = {
+        version: 1,
+        counters: { skill: counter },
+        skills: metas.slice().sort((a, b) => idNum(a.id) - idNum(b.id)).map((m) => ({
+          id: m.id,
+          name: m.name,
+          description: m.description,
+          target: m.target,
+          enabled: !!m.enabled,
+          fileName: m.fileName,
+          size: m.size,
+          createdAt: m.createdAt,
+          updatedAt: m.updatedAt
+        }))
+      };
+      const tmp = path2.join(DIR, `.index.json.${process.pid}.${Date.now()}.tmp`);
+      fs2.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8");
+      try {
+        fs2.renameSync(tmp, INDEX_FILE);
+      } catch (err) {
+        try {
+          fs2.unlinkSync(tmp);
+        } catch {
+        }
+        throw err;
+      }
+    }
+    function seedDefaults() {
+      fs2.mkdirSync(DIR, { recursive: true });
+      const now = Date.now();
+      const metas = [];
+      const written = [];
+      try {
+        DEFAULT_SKILLS.forEach((item, i) => {
+          const id = `skill_${i + 1}`;
+          const content = normalizeContent(item.content);
+          const file = contentFile(id);
+          fs2.writeFileSync(file, content, "utf8");
+          written.push(file);
+          metas.push({
+            id,
+            name: item.name,
+            description: computeDescription(content),
+            target: item.target,
+            enabled: true,
+            fileName: item.fileName,
+            size: Buffer.byteLength(content, "utf8"),
+            createdAt: now,
+            updatedAt: now
+          });
+        });
+        writeIndexAtomic(metas, metas.length);
+      } catch (err) {
+        for (const file of written) {
+          try {
+            fs2.unlinkSync(file);
+          } catch {
+          }
+        }
+        throw err;
+      }
+      current = { counter: metas.length, metas };
+    }
+    function init() {
+      fs2.mkdirSync(DIR, { recursive: true });
+      if (!fs2.existsSync(INDEX_FILE)) {
+        seedDefaults();
+        return;
+      }
+      let saved;
+      try {
+        saved = JSON.parse(fs2.readFileSync(INDEX_FILE, "utf8"));
+        if (!saved || !Array.isArray(saved.skills)) throw new Error("index.json \u7F3A\u5C11 skills \u6570\u7EC4");
+      } catch (err) {
+        try {
+          fs2.renameSync(INDEX_FILE, `${INDEX_FILE}.corrupt-${Date.now()}`);
+        } catch {
+        }
+        seedDefaults();
+        return;
+      }
+      const metas = [];
+      const seen = /* @__PURE__ */ new Set();
+      for (const raw of saved.skills) {
+        if (!raw || typeof raw !== "object") continue;
+        if (!ID_RE.test(String(raw.id || "")) || seen.has(raw.id)) continue;
+        const content = readContent({ id: raw.id });
+        if (content === null) continue;
+        const fileName = (() => {
+          try {
+            return validateFileName(raw.fileName || `${raw.id}.md`);
+          } catch {
+            return `${raw.id}.md`;
+          }
+        })();
+        const name = String(raw.name || "").trim() || fileName.replace(/\.(?:md|markdown)$/i, "") || raw.id;
+        const size = Buffer.byteLength(content, "utf8");
+        const createdAt = Number(raw.createdAt) || Date.now();
+        metas.push({
+          id: raw.id,
+          name: name.slice(0, NAME_MAX),
+          description: typeof raw.description === "string" ? raw.description.slice(0, DESC_MAX) : computeDescription(content),
+          target: TARGETS.includes(raw.target) ? raw.target : "all",
+          enabled: raw.enabled !== false,
+          fileName,
+          size,
+          createdAt,
+          updatedAt: Number(raw.updatedAt) || createdAt
+        });
+        seen.add(raw.id);
+      }
+      metas.sort((a, b) => idNum(a.id) - idNum(b.id));
+      if (metas.length > MAX_SKILLS) metas.length = MAX_SKILLS;
+      const counter = Math.max(Number(saved.counters && saved.counters.skill) || 0, metas.reduce((m, x) => Math.max(m, idNum(x.id)), 0));
+      current = { counter, metas };
+      try {
+        writeIndexAtomic(metas, counter);
+      } catch {
+      }
+    }
+    function reset() {
+      fs2.rmSync(DIR, { recursive: true, force: true });
+      seedDefaults();
+    }
+    function skillsMeta() {
+      return sortedMetas();
+    }
+    function getAll() {
+      return sortedMetas().map(fullOf).filter(Boolean);
+    }
+    function skillsFor(role) {
+      const allowed = role === "manager" ? ["manager", "all"] : role === "worker" ? ["worker", "all"] : role === "human" ? TARGETS : [];
+      return sortedMetas().filter((m) => m.enabled && allowed.includes(m.target)).map(fullOf).filter(Boolean);
+    }
+    function findMeta(id) {
+      if (!ID_RE.test(String(id || ""))) return null;
+      return current.metas.find((m) => m.id === id) || null;
+    }
+    function addSkill({ fileName, name, target, content }) {
+      const cleanFile = validateFileName(fileName);
+      const cleanContent = normalizeContent(content);
+      const size = Buffer.byteLength(cleanContent, "utf8");
+      if (size > MAX_CONTENT_BYTES) fail(413, "too_large", "\u6280\u80FD\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 64KB");
+      const cleanTarget = validateTarget(target);
+      const rawName = name !== void 0 && name !== null && String(name).trim() ? name : defaultNameOf(cleanFile);
+      const cleanName = validateName(rawName, null);
+      if (current.metas.length >= MAX_SKILLS) {
+        fail(413, "too_many", `\u6280\u80FD\u6570\u91CF\u5DF2\u8FBE\u4E0A\u9650\uFF08\u6700\u591A ${MAX_SKILLS} \u4E2A\u6280\u80FD\uFF09`);
+      }
+      const total = current.metas.reduce((sum, m) => sum + (Number(m.size) || 0), 0);
+      if (total + size > MAX_TOTAL_BYTES) {
+        fail(413, "total_too_large", `\u5168\u90E8\u6280\u80FD\u603B\u5927\u5C0F\u4E0D\u80FD\u8D85\u8FC7 256KB\uFF08\u5F53\u524D\u5DF2\u7528 ${total} \u5B57\u8282\uFF0C\u672C\u6B21 ${size} \u5B57\u8282\uFF0C\u4E0A\u9650 ${MAX_TOTAL_BYTES} \u5B57\u8282\uFF09`);
+      }
+      let n = current.counter + 1;
+      const used = new Set(current.metas.map((m) => idNum(m.id)));
+      while (used.has(n) || fs2.existsSync(contentFile(`skill_${n}`))) n += 1;
+      const id = `skill_${n}`;
+      const file = contentFile(id);
+      const now = Date.now();
+      const meta = {
+        id,
+        name: cleanName,
+        description: computeDescription(cleanContent),
+        target: cleanTarget,
+        enabled: true,
+        fileName: cleanFile,
+        size,
+        createdAt: now,
+        updatedAt: now
+      };
+      const nextMetas = [...current.metas, meta];
+      try {
+        fs2.mkdirSync(DIR, { recursive: true });
+        fs2.writeFileSync(file, cleanContent, { encoding: "utf8", flag: "wx" });
+      } catch {
+        fail(500, "internal", "\u5199\u5165\u6280\u80FD\u6587\u4EF6\u5931\u8D25");
+      }
+      try {
+        writeIndexAtomic(nextMetas, n);
+      } catch {
+        try {
+          fs2.unlinkSync(file);
+        } catch {
+        }
+        fail(500, "internal", "\u4FDD\u5B58\u6280\u80FD\u7D22\u5F15\u5931\u8D25");
+      }
+      current = { counter: Math.max(current.counter, n), metas: nextMetas };
+      return { ...meta, content: cleanContent };
+    }
+    function updateSkill(id, patch = {}) {
+      const meta = findMeta(id);
+      if (!meta) fail(404, "not_found", "\u627E\u4E0D\u5230\u8BE5\u6280\u80FD");
+      const nextMeta = { ...meta };
+      let changed = false;
+      if (Object.prototype.hasOwnProperty.call(patch, "enabled")) {
+        if (typeof patch.enabled !== "boolean") fail(400, "bad_enabled", "enabled \u5FC5\u987B\u662F\u5E03\u5C14\u503C");
+        if (nextMeta.enabled !== patch.enabled) {
+          nextMeta.enabled = patch.enabled;
+          changed = true;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "target")) {
+        const target = validateTarget(patch.target);
+        if (nextMeta.target !== target) {
+          nextMeta.target = target;
+          changed = true;
+        }
+      }
+      if (Object.prototype.hasOwnProperty.call(patch, "name")) {
+        const name = validateName(patch.name, id);
+        if (nextMeta.name !== name) {
+          nextMeta.name = name;
+          changed = true;
+        }
+      }
+      if (!changed) return { ...meta };
+      nextMeta.updatedAt = Date.now();
+      const nextMetas = current.metas.map((m) => m.id === id ? nextMeta : m);
+      try {
+        writeIndexAtomic(nextMetas, current.counter);
+      } catch {
+        fail(500, "internal", "\u4FDD\u5B58\u6280\u80FD\u7D22\u5F15\u5931\u8D25");
+      }
+      current = { ...current, metas: nextMetas };
+      return { ...nextMeta };
+    }
+    function deleteSkill(id) {
+      const meta = findMeta(id);
+      if (!meta) fail(404, "not_found", "\u627E\u4E0D\u5230\u8BE5\u6280\u80FD");
+      const file = contentFile(id);
+      const nextMetas = current.metas.filter((m) => m.id !== id);
+      try {
+        writeIndexAtomic(nextMetas, current.counter);
+      } catch {
+        fail(500, "internal", "\u4FDD\u5B58\u6280\u80FD\u7D22\u5F15\u5931\u8D25");
+      }
+      try {
+        if (fs2.existsSync(file)) fs2.unlinkSync(file);
+      } catch {
+        try {
+          writeIndexAtomic(current.metas, current.counter);
+        } catch {
+        }
+        fail(500, "internal", "\u5220\u9664\u6280\u80FD\u6587\u4EF6\u5931\u8D25");
+      }
+      current = { ...current, metas: nextMetas };
+      return true;
+    }
+    module2.exports = {
+      DIR,
+      INDEX_FILE,
+      MAX_CONTENT_BYTES,
+      MAX_TOTAL_BYTES,
+      MAX_SKILLS,
+      TARGETS,
+      SkillError,
+      init,
+      reset,
+      skillsMeta,
+      skillsFor,
+      getAll,
+      addSkill,
+      updateSkill,
+      deleteSkill
+    };
+  }
+});
+
 // server/store.js
 var require_store = __commonJS({
   "server/store.js"(exports2, module2) {
     "use strict";
-    var crypto = require("node:crypto");
+    var crypto2 = require("node:crypto");
     var RULES2 = require_rules();
     var runtime2 = require_runtime();
+    var skillsStore = require_skills();
     var PRIORITIES = ["low", "normal", "high"];
     var TASK_STATUS = ["backlog", "assigned", "in_progress", "blocked", "review", "done", "cancelled"];
     var LISTEN_STALE_MS = 6e4;
@@ -4463,7 +4863,7 @@ var require_store = __commonJS({
         candidate = base.slice(0, 40 - suffix.length) + suffix;
         if (!nameTaken(candidate, self)) return candidate;
       }
-      return `${base.slice(0, 32)}-${crypto.randomBytes(2).toString("hex")}`;
+      return `${base.slice(0, 32)}-${crypto2.randomBytes(2).toString("hex")}`;
     }
     function addAgent({ role, name, duty, caps, token }) {
       if (!["manager", "worker"].includes(role)) fail("bad_role", "\u89D2\u8272\u53EA\u80FD\u662F manager \u6216 worker");
@@ -4475,7 +4875,7 @@ var require_store = __commonJS({
       }
       const agent = {
         id: nextId("agent"),
-        token: token || crypto.randomBytes(12).toString("hex"),
+        token: token || crypto2.randomBytes(12).toString("hex"),
         role,
         name: finalName,
         ...finalName !== requested ? { renamedFrom: requested } : {},
@@ -4749,6 +5149,21 @@ var require_store = __commonJS({
       state.notes.splice(index, 1);
       return note;
     }
+    function skillsMeta() {
+      return skillsStore.skillsMeta();
+    }
+    function skillsFor(role) {
+      return skillsStore.skillsFor(role);
+    }
+    function addSkill(input) {
+      return skillsStore.addSkill(input);
+    }
+    function updateSkill(id, patch) {
+      return skillsStore.updateSkill(id, patch);
+    }
+    function deleteSkill(id) {
+      return skillsStore.deleteSkill(id);
+    }
     function idSuffix(id, prefix) {
       const m = String(id || "").match(new RegExp(`^${prefix}_(\\d+)$`));
       return m ? Number(m[1]) : 0;
@@ -4816,7 +5231,7 @@ var require_store = __commonJS({
       }));
       state.agents = (saved.agents || []).map((item) => ({
         id: item.id || nextId("agent"),
-        token: item.token || crypto.randomBytes(12).toString("hex"),
+        token: item.token || crypto2.randomBytes(12).toString("hex"),
         role: item.role === "manager" ? "manager" : "worker",
         name: item.name,
         duty: item.duty || "\uFF08\u5DF2\u4FDD\u5B58\u6210\u5458\uFF09",
@@ -4871,7 +5286,8 @@ var require_store = __commonJS({
         messages,
         totalMessages,
         tasks: state.tasks,
-        notes: state.notes
+        notes: state.notes,
+        skills: skillsStore.skillsMeta()
       };
     }
     module2.exports = {
@@ -4910,6 +5326,11 @@ var require_store = __commonJS({
       addNote,
       pinNote,
       deleteNote,
+      skillsMeta,
+      skillsFor,
+      addSkill,
+      updateSkill,
+      deleteSkill,
       clearState,
       hasContent,
       exportState,
@@ -5097,9 +5518,10 @@ var require_persist = __commonJS({
 var require_ws2 = __commonJS({
   "server/ws.js"(exports2, module2) {
     "use strict";
-    var crypto = require("node:crypto");
+    var crypto2 = require("node:crypto");
     var { WebSocketServer } = require_ws();
     var store2 = require_store();
+    var skillsStore = require_skills();
     var persist2 = require_persist();
     var RULES2 = require_rules();
     var CAPS2 = require_capabilities();
@@ -5137,6 +5559,7 @@ var require_ws2 = __commonJS({
         agentsJson: JSON.stringify(pub.agents),
         tasksJson: JSON.stringify(pub.tasks),
         notesJson: JSON.stringify(pub.notes),
+        skillsJson: JSON.stringify(pub.skills),
         totalMessages: pub.totalMessages
       };
     }
@@ -5167,6 +5590,7 @@ var require_ws2 = __commonJS({
       if (diff.agentsJson !== lastSnapshot.agentsJson) changes.agents = pub.agents;
       if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
       if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
+      if (diff.skillsJson !== lastSnapshot.skillsJson) changes.skills = pub.skills;
       const newMessages = store2.state.messages.filter((m) => store2.msgSeqOf(m.id) > lastBroadcastMsgSeq);
       if (newMessages.length) changes.messages = newMessages;
       const totalChanged = diff.totalMessages !== lastSnapshot.totalMessages;
@@ -5224,7 +5648,7 @@ var require_ws2 = __commonJS({
       const role = String(msg.role || "");
       if (role === "human") {
         client.role = "human";
-        client.id = "human_" + crypto.randomBytes(3).toString("hex");
+        client.id = "human_" + crypto2.randomBytes(3).toString("hex");
         client.name = String(msg.name || "\u961F\u957F").slice(0, 40).trim() || "\u961F\u957F";
         client.rev = broadcastRev;
         send(client, welcomeFor(client));
@@ -5291,6 +5715,8 @@ var require_ws2 = __commonJS({
         state: store2.publicState({ messageLimit: store2.MESSAGE_WINDOW }),
         rules: { version: RULES2.VERSION, text: RULES2.text(info.rt) },
         tools: CAPS2.TOOLS,
+        // 适用于该角色的已启用技能全文（manager/worker 按 target 过滤；human 拿全部已启用）
+        skills: skillsStore.skillsFor(client.role),
         // 服务端只做保活 ping，不对空闲/心跳做任何超时断开；只有队长能主动断开成员
         heartbeatMs: HEARTBEAT_MS,
         neverKickIdle: true,
@@ -5312,8 +5738,20 @@ var require_ws2 = __commonJS({
         workspace: info.workspace,
         endpoint: info.endpoint,
         tools: CAPS2.TOOLS,
+        skills: skillsStore.skillsFor(client.role),
         rulesVersion: RULES2.VERSION
       });
+    }
+    function handleSkillsList(client) {
+      send(client, { type: "skills", skills: skillsStore.skillsFor(client.role) });
+    }
+    function notifySkillsChanged(reason) {
+      const text = String(reason || "\u6280\u80FD\u5DF2\u66F4\u65B0");
+      for (const client of clients) {
+        if (client.ws.readyState !== client.ws.OPEN) continue;
+        if (client.role !== "manager" && client.role !== "worker") continue;
+        send(client, { type: "skills.updated", skills: skillsStore.skillsFor(client.role), reason: text });
+      }
     }
     function handleChat(client, msg) {
       const text = store2.cleanText(msg.text, 4e3);
@@ -5478,6 +5916,7 @@ var require_ws2 = __commonJS({
       if (!requireRole(client, ["human"], "\u6E05\u7A7A\u6570\u636E")) return;
       persist2.remove();
       store2.clearState();
+      skillsStore.reset();
       for (const c of clients) {
         if (!c.agent) continue;
         c.agent = null;
@@ -5536,7 +5975,8 @@ var require_ws2 = __commonJS({
       "agent.kick": handleAgentKick,
       "state.save": handleStateSave,
       "state.clear": handleStateClear,
-      "tools.list": handleToolsList
+      "tools.list": handleToolsList,
+      "skills.list": handleSkillsList
     };
     var ALLOWED_TYPES = [...Object.keys(handlers), "hello", "heartbeat", "listening", "state.get"];
     function attach(server2) {
@@ -5631,7 +6071,7 @@ var require_ws2 = __commonJS({
       wss.on("close", () => clearInterval(keepalive));
       return wss;
     }
-    module2.exports = { attach, broadcastState, broadcast };
+    module2.exports = { attach, broadcastState, broadcast, notifySkillsChanged };
   }
 });
 
@@ -5640,10 +6080,12 @@ var fs = require("node:fs");
 var os = require("node:os");
 var path = require("node:path");
 var http = require("node:http");
+var crypto = require("node:crypto");
 var { URL } = require("node:url");
 var { spawn } = require("node:child_process");
 var ws = require_ws2();
 var store = require_store();
+var skills = require_skills();
 var persist = require_persist();
 var RULES = require_rules();
 var CAPS = require_capabilities();
@@ -5733,8 +6175,301 @@ function json(res, status, payload) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(body);
 }
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 2 * 1024 * 1024) {
+        reject(new store.RuleError("too_large", "\u8BF7\u6C42\u4F53\u8FC7\u5927"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new store.RuleError("bad_json", "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+var MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+var UPLOAD_DIR = path.join(runtime.vtDir, "uploads");
+var IMAGE_TYPES = {
+  png: { mime: "image/png" },
+  jpg: { mime: "image/jpeg" },
+  jpeg: { mime: "image/jpeg" },
+  gif: { mime: "image/gif" },
+  webp: { mime: "image/webp" }
+};
+var UPLOAD_NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$/;
+var UNSUPPORTED_IMAGE = { ok: false, error: "unsupported_type", message: "\u4EC5\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247" };
+function sniffImage(buf) {
+  if (buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71 && buf[4] === 13 && buf[5] === 10 && buf[6] === 26 && buf[7] === 10) {
+    return { ext: "png", mime: "image/png" };
+  }
+  if (buf.length >= 3 && buf[0] === 255 && buf[1] === 216 && buf[2] === 255) {
+    return { ext: "jpg", mime: "image/jpeg" };
+  }
+  if (buf.length >= 6) {
+    const head6 = buf.subarray(0, 6).toString("latin1");
+    if (head6 === "GIF87a" || head6 === "GIF89a") return { ext: "gif", mime: "image/gif" };
+  }
+  if (buf.length >= 12 && buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP") {
+    return { ext: "webp", mime: "image/webp" };
+  }
+  return buf.length < 12 ? "need_more" : null;
+}
+function methodNotAllowed(res, allow) {
+  res.setHeader("Allow", allow);
+  return json(res, 405, { ok: false, error: "method_not_allowed", message: `\u4EC5\u652F\u6301 ${allow}` });
+}
+var MAX_REJECT_DRAIN_BYTES = 32 * 1024 * 1024;
+var REJECT_DRAIN_TIMEOUT_MS = 5e3;
+function rejectAndDrain(req, res, status, payload) {
+  let settled = false;
+  let drained = 0;
+  let timer = null;
+  const settle = () => {
+    if (settled) return;
+    settled = true;
+    if (timer) clearTimeout(timer);
+  };
+  const abort = () => {
+    if (settled) return;
+    settle();
+    const sock = res.socket;
+    if (sock && !sock.destroyed) sock.destroy();
+  };
+  json(res, status, payload);
+  if (req.readableEnded) return;
+  req.on("data", (chunk) => {
+    drained += chunk.length;
+    if (drained > MAX_REJECT_DRAIN_BYTES) abort();
+  });
+  req.once("end", settle);
+  req.once("error", settle);
+  req.once("aborted", settle);
+  req.once("close", settle);
+  timer = setTimeout(abort, REJECT_DRAIN_TIMEOUT_MS);
+  if (timer.unref) timer.unref();
+  req.resume();
+}
+function handleUpload(req, res) {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+    rejectAndDrain(req, res, 413, { ok: false, error: "too_large", message: "\u56FE\u7247\u4E0D\u80FD\u8D85\u8FC7 5MB" });
+    return;
+  }
+  let head = Buffer.alloc(0);
+  let total = 0;
+  let kind = null;
+  let target = null;
+  let out = null;
+  let done = false;
+  const cleanup = () => {
+    if (out) {
+      try {
+        out.destroy();
+      } catch {
+      }
+      out = null;
+    }
+    if (target) {
+      const file = target;
+      target = null;
+      try {
+        fs.unlinkSync(file);
+      } catch {
+      }
+    }
+  };
+  const fail = (status, payload) => {
+    if (done) return;
+    done = true;
+    cleanup();
+    try {
+      rejectAndDrain(req, res, status, payload);
+    } catch {
+    }
+  };
+  const startFile = () => {
+    try {
+      fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    } catch {
+      fail(500, { ok: false, error: "internal", message: "\u65E0\u6CD5\u521B\u5EFA\u9644\u4EF6\u76EE\u5F55" });
+      return false;
+    }
+    target = path.join(UPLOAD_DIR, `${crypto.randomUUID()}.${kind.ext}`);
+    out = fs.createWriteStream(target, { flags: "wx" });
+    out.on("error", () => fail(500, { ok: false, error: "internal", message: "\u5199\u5165\u9644\u4EF6\u5931\u8D25" }));
+    return true;
+  };
+  const write = (chunk) => {
+    if (out.write(chunk)) return;
+    req.pause();
+    out.once("drain", () => req.resume());
+  };
+  req.on("data", (chunk) => {
+    if (done) return;
+    total += chunk.length;
+    if (total > MAX_UPLOAD_BYTES) {
+      fail(413, { ok: false, error: "too_large", message: "\u56FE\u7247\u4E0D\u80FD\u8D85\u8FC7 5MB" });
+      return;
+    }
+    if (kind) {
+      write(chunk);
+      return;
+    }
+    head = Buffer.concat([head, chunk]);
+    const detected = sniffImage(head);
+    if (detected === null) {
+      fail(415, UNSUPPORTED_IMAGE);
+      return;
+    }
+    if (detected === "need_more") return;
+    kind = detected;
+    if (!startFile()) return;
+    const prefix = head;
+    head = Buffer.alloc(0);
+    write(prefix);
+  });
+  req.on("end", () => {
+    if (done) return;
+    if (!kind) {
+      if (!head.length) {
+        fail(400, { ok: false, error: "empty_body", message: "\u8BF7\u6C42\u4F53\u4E3A\u7A7A" });
+        return;
+      }
+      const detected = sniffImage(head);
+      if (!detected || detected === "need_more") {
+        fail(415, UNSUPPORTED_IMAGE);
+        return;
+      }
+      kind = detected;
+      if (!startFile()) return;
+      write(head);
+      head = Buffer.alloc(0);
+    }
+    const finishing = out;
+    const payload = { ok: true, url: `/api/files/${path.basename(target)}`, mime: kind.mime, size: total };
+    finishing.end(() => {
+      if (done) return;
+      done = true;
+      out = null;
+      target = null;
+      json(res, 200, payload);
+    });
+  });
+  req.on("error", () => fail(400, { ok: false, error: "bad_request", message: "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25" }, false));
+  req.on("aborted", () => {
+    if (done) return;
+    done = true;
+    cleanup();
+  });
+  res.on("close", () => {
+    if (done) return;
+    done = true;
+    cleanup();
+  });
+}
+function handleFileRequest(req, res, url) {
+  if (req.method !== "GET" && req.method !== "HEAD") return methodNotAllowed(res, "GET, HEAD");
+  let name;
+  try {
+    name = decodeURIComponent(url.pathname.slice("/api/files/".length));
+  } catch {
+    return json(res, 404, { ok: false, error: "not_found" });
+  }
+  if (!UPLOAD_NAME_RE.test(name)) return json(res, 404, { ok: false, error: "not_found" });
+  const info = IMAGE_TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
+  if (!info) return json(res, 404, { ok: false, error: "not_found" });
+  const file = path.join(UPLOAD_DIR, name);
+  const rel = path.relative(UPLOAD_DIR, file);
+  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return json(res, 404, { ok: false, error: "not_found" });
+  let stat;
+  try {
+    stat = fs.lstatSync(file);
+  } catch {
+    return json(res, 404, { ok: false, error: "not_found" });
+  }
+  if (!stat.isFile()) return json(res, 404, { ok: false, error: "not_found" });
+  res.writeHead(200, {
+    "Content-Type": info.mime,
+    "Content-Length": String(stat.size),
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "private, max-age=31536000, immutable",
+    "Content-Disposition": `inline; filename="${name}"`
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  const stream = fs.createReadStream(file);
+  stream.on("error", () => {
+    if (!res.headersSent) json(res, 500, { ok: false, error: "internal" });
+    else res.destroy();
+  });
+  stream.pipe(res);
+}
 async function handleApi(req, res, url) {
   const parts = url.pathname.split("/").filter(Boolean);
+  if (url.pathname === "/api/upload") {
+    if (req.method !== "POST") return methodNotAllowed(res, "POST");
+    return handleUpload(req, res);
+  }
+  if (url.pathname.startsWith("/api/files/")) return handleFileRequest(req, res, url);
+  if (url.pathname === "/api/skills") {
+    if (req.method === "GET") return json(res, 200, { ok: true, skills: skills.getAll() });
+    if (req.method === "POST") {
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json(res, 400, { ok: false, error: "bad_json", message: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F JSON \u5BF9\u8C61" });
+      }
+      const skill = skills.addSkill({
+        fileName: body.fileName,
+        name: body.name,
+        target: body.target,
+        content: body.content
+      });
+      ws.broadcastState();
+      ws.notifySkillsChanged("\u65B0\u589E\u6280\u80FD");
+      return json(res, 200, { ok: true, skill });
+    }
+    return methodNotAllowed(res, "GET, POST");
+  }
+  if (url.pathname.startsWith("/api/skills/")) {
+    const skillId = url.pathname.slice("/api/skills/".length);
+    if (!/^skill_\d+$/.test(skillId)) return json(res, 404, { ok: false, error: "not_found", message: "\u627E\u4E0D\u5230\u8BE5\u6280\u80FD" });
+    if (req.method === "PATCH") {
+      const body = await readBody(req);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return json(res, 400, { ok: false, error: "bad_json", message: "\u8BF7\u6C42\u4F53\u5FC5\u987B\u662F JSON \u5BF9\u8C61" });
+      }
+      const patch = {};
+      for (const key of ["enabled", "target", "name"]) {
+        if (Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
+      }
+      const skill = skills.updateSkill(skillId, patch);
+      ws.broadcastState();
+      ws.notifySkillsChanged("\u66F4\u65B0\u6280\u80FD");
+      return json(res, 200, { ok: true, skill });
+    }
+    if (req.method === "DELETE") {
+      skills.deleteSkill(skillId);
+      ws.broadcastState();
+      ws.notifySkillsChanged("\u5220\u9664\u6280\u80FD");
+      return json(res, 200, { ok: true });
+    }
+    return methodNotAllowed(res, "PATCH, DELETE");
+  }
   if (req.method === "GET" && url.pathname === "/api/health") {
     const s = store.publicState({ messageLimit: 0 });
     return json(res, 200, {
@@ -5746,6 +6481,7 @@ async function handleApi(req, res, url) {
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,
       notes: s.notes.length,
+      skills: s.skills.length,
       totalMessages: s.totalMessages,
       port: runtime.ctx.port,
       httpUrl: runtime.httpUrl(),
@@ -5813,6 +6549,7 @@ var server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
   if (url.pathname.startsWith("/api/")) {
     handleApi(req, res, url).catch((err) => {
+      if (err instanceof skills.SkillError) return json(res, err.status, { ok: false, error: err.code, message: err.message });
       if (err instanceof store.RuleError) return json(res, 400, { ok: false, error: err.code, message: err.message });
       console.error("[api] \u5931\u8D25", err);
       json(res, 500, { ok: false, error: "internal" });
@@ -5925,6 +6662,11 @@ function writeRuntimeFile(port, version) {
   } catch (e) {
     console.error("[runtime] \u5199\u5165 .vt-agent/runtime.json \u5931\u8D25", e.message);
   }
+}
+try {
+  skills.init();
+} catch (e) {
+  console.error("[skills] \u521D\u59CB\u5316\u5931\u8D25\uFF1A" + e.message);
 }
 var restoredMeta = null;
 try {

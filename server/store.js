@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const RULES = require('./rules');
 const runtime = require('./runtime');
+const skillsStore = require('./skills');
 
 const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
@@ -503,6 +504,28 @@ function deleteNote(noteId, by) {
   return note;
 }
 
+/* ------------------------------------------------------------------ Skill 技能 */
+
+function skillsMeta() {
+  return skillsStore.skillsMeta();
+}
+
+function skillsFor(role) {
+  return skillsStore.skillsFor(role);
+}
+
+function addSkill(input) {
+  return skillsStore.addSkill(input);
+}
+
+function updateSkill(id, patch) {
+  return skillsStore.updateSkill(id, patch);
+}
+
+function deleteSkill(id) {
+  return skillsStore.deleteSkill(id);
+}
+
 /* ------------------------------------------------------------------ 保存 / 恢复 */
 
 function idSuffix(id, prefix) {
@@ -645,6 +668,7 @@ function publicState(opts = {}) {
     totalMessages,
     tasks: state.tasks,
     notes: state.notes,
+    skills: skillsStore.skillsMeta(),
   };
 }
 
@@ -684,6 +708,11 @@ module.exports = {
   addNote,
   pinNote,
   deleteNote,
+  skillsMeta,
+  skillsFor,
+  addSkill,
+  updateSkill,
+  deleteSkill,
   clearState,
   hasContent,
   exportState,
