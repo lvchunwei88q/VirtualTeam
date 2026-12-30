@@ -154,6 +154,7 @@ function chatTimeLabel(ts) {
 }
 
 function resetChatView() {
+  cancelChatAutoScroll();
   app.msgNodes.clear();
   app.renderedQuestionAnswer.clear();
   app.chatLastTs = null;
@@ -377,6 +378,7 @@ function applyStatePatch(msg) {
       if (m && !have.has(m.id)) {
         app.data.messages.push(m);
         have.add(m.id);
+        if (m.kind === 'answer') applyIncomingAnswerLocally(m);
       }
     }
   }
@@ -438,11 +440,19 @@ function renderDirective(directive) {
 // 同一个人连续发言（≤2 分钟）归为一组：后续消息不再重复头像/姓名/角色/时间
 const CHAT_GROUP_GAP = 2 * 60 * 1000;
 
+function chatKindOf(msg) {
+  const kind = msg && msg.kind !== undefined ? msg.kind : 'text';
+  return kind === 'chat' ? 'text' : kind;
+}
+
 function isGroupContinuation(prev, msg) {
   if (!prev || !msg || !prev.from || !msg.from) return false;
-  if (prev.kind === 'system' || msg.kind === 'system') return false;
-  if (prev.kind === 'question' || msg.kind === 'question') return false;
-  if ((prev.kind || 'chat') !== (msg.kind || 'chat')) return false;
+  const prevKind = chatKindOf(prev);
+  const msgKind = chatKindOf(msg);
+  if (prevKind === 'system' || msgKind === 'system') return false;
+  if (prevKind === 'question' || msgKind === 'question') return false;
+  if (prevKind === 'directive' || msgKind === 'directive') return false;
+  if (prevKind !== msgKind) return false;
   if (prev.from.id !== msg.from.id || prev.from.role !== msg.from.role) return false;
   const gap = Number(msg.ts) - Number(prev.ts);
   return gap >= 0 && gap <= CHAT_GROUP_GAP;
@@ -632,32 +642,66 @@ function buildAttachments(text) {
   return list;
 }
 
+function chatSafeId(raw) {
+  return String(raw || '').replace(/[^\w-]/g, '_') || 'unknown';
+}
+
+function chatCount(n) {
+  const num = Number.isFinite(Number(n)) ? Math.max(0, Math.round(Number(n))) : 0;
+  return String(num).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function isLongChatText(text) {
+  const s = String(text || '');
+  if (s.length > 220) return true;
+  const lines = s.split('\n');
+  if (lines.length > 5) return true;
+  return lines.some((line) => line.length > 160);
+}
+
 function messageNode(msg, cont = false) {
   const wrap = document.createElement('div');
-  const isHuman = msg.from.role === 'human';
+  const isHuman = msg.from?.role === 'human';
+  const kind = chatKindOf(msg);
+  const safeId = chatSafeId(msg.id);
 
-  if (msg.kind === 'system') {
-    wrap.className = 'msg-system';
-    wrap.textContent = msg.text;
+  if (kind === 'system') {
+    wrap.className = 'msg-system msg-event';
+    wrap.dataset.kind = 'system';
+    if (msg.id) wrap.dataset.msgId = msg.id;
+    const dot = document.createElement('span');
+    dot.className = 'msg-event-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const text = document.createElement('span');
+    text.className = 'msg-system-text';
+    text.textContent = String(msg.text ?? '');
+    wrap.append(dot, text);
     return wrap;
   }
 
   wrap.className = `msg ${isHuman ? 'msg-human' : 'msg-ai'}`;
   if (cont) wrap.classList.add('is-cont');
-  if (msg.kind === 'directive') wrap.classList.add('msg-directive');
-  if (msg.kind === 'question') wrap.classList.add('msg-question');
+  else wrap.classList.add('is-group-first');
+  if (kind === 'task') wrap.classList.add('msg-task');
+  if (kind === 'answer') wrap.classList.add('msg-answer');
+  if (kind === 'directive') wrap.classList.add('msg-directive');
+  if (kind === 'question') wrap.classList.add('msg-question');
+  wrap.dataset.msgId = msg.id || '';
+  wrap.dataset.kind = kind;
+  wrap.dataset.fromId = msg.from?.id || '';
+  wrap.dataset.fromRole = msg.from?.role || '';
 
   const avatar = document.createElement('div');
   avatar.className = 'avatar';
   avatar.dataset.tone = isHuman ? 'human' : toneOf(msg.from);
-  avatar.textContent = initials(msg.from.name);
+  avatar.textContent = initials(msg.from?.name);
 
   const main = document.createElement('div');
   main.className = 'msg-main';
 
   const meta = document.createElement('div');
   meta.className = 'msg-meta';
-  meta.innerHTML = `<b>${esc(msg.from.name)}</b>
+  meta.innerHTML = `<b>${esc(msg.from?.name)}</b>
     <span class="tag">${isHuman ? 'HUMAN' : esc(roleTag(msg.from))}</span>
     <time title="${hhmmss(msg.ts)}">${hhmm(msg.ts)}</time>`;
 
@@ -674,41 +718,84 @@ function messageNode(msg, cont = false) {
     label.textContent = `↪ ${who}`;
     const text = document.createElement('span');
     text.className = 'reply-text';
+    text.id = `msg-quote-${safeId}`;
     text.textContent = preview;
     quote.append(label, text);
+    // 长引用默认单行省略，点击「展开」后可查看多行完整引用
+    if (preview.length > 42 || preview.includes('\n')) {
+      const exp = document.createElement('button');
+      exp.type = 'button';
+      exp.className = 'reply-expand';
+      exp.textContent = '展开';
+      exp.title = '展开引用';
+      exp.setAttribute('aria-expanded', 'false');
+      exp.setAttribute('aria-controls', text.id);
+      exp.setAttribute('aria-label', `展开引用 ${who}`);
+      exp.onclick = () => {
+        const open = quote.classList.toggle('is-open');
+        exp.setAttribute('aria-expanded', open ? 'true' : 'false');
+        exp.textContent = open ? '收起' : '展开';
+        exp.title = open ? '收起引用' : '展开引用';
+      };
+      quote.appendChild(exp);
+    }
     bubble.appendChild(quote);
   }
+
   const bodyText = String(msg.text || '');
   const textNode = document.createElement('div');
   textNode.className = 'bubble-text';
+  textNode.id = `msg-body-${safeId}`;
   textNode.textContent = bodyText;
   bubble.appendChild(textNode);
-  // 超长消息（任务单、验收报告等）默认折叠 4 行，点击展开全文
-  if (bodyText.length > 220 || bodyText.split('\n').length > 5) {
-    bubble.classList.add('is-clamped');
+
+  // 超长/多段/长路径消息默认折叠 4 行，点击展开全文；保留完整文本于 DOM（不丢信息）
+  if (isLongChatText(bodyText)) {
+    const lineCount = bodyText.split('\n').length;
+    bubble.classList.add('is-long', 'is-clamped');
+    wrap.classList.add('is-long');
+    const fold = document.createElement('div');
+    fold.className = 'msg-fold';
+    const hint = document.createElement('span');
+    hint.className = 'msg-fold-hint';
+    hint.textContent = `长消息 · ${chatCount(bodyText.length)} 字 · ${chatCount(lineCount)} 行`;
     const toggle = document.createElement('button');
     toggle.className = 'msg-expand';
     toggle.type = 'button';
     toggle.textContent = '展开全文';
+    toggle.title = '展开全文';
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', textNode.id);
+    toggle.setAttribute('aria-label', `展开全文，共 ${bodyText.length} 字`);
     toggle.addEventListener('click', () => {
       const clamped = bubble.classList.toggle('is-clamped');
+      const expanded = !clamped;
+      wrap.classList.toggle('is-expanded', expanded);
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      toggle.setAttribute('aria-label', expanded ? '收起全文' : `展开全文，共 ${bodyText.length} 字`);
       toggle.textContent = clamped ? '展开全文' : '收起';
+      toggle.title = clamped ? '展开全文' : '收起';
     });
-    bubble.appendChild(toggle);
+    fold.append(hint, toggle);
+    bubble.appendChild(fold);
   }
   const attList = buildAttachments(bodyText);
   if (attList) bubble.appendChild(attList);
 
-  if (msg.kind === 'question') {
+  if (kind === 'question') {
     if (msg.options?.length) {
       const box = document.createElement('div');
       box.className = 'q-options';
       msg.options.forEach((opt) => {
         const btn = document.createElement('button');
+        btn.type = 'button';
         btn.textContent = opt;
         btn.disabled = !!msg.answer;
         btn.addEventListener('click', () => {
-          send({ type: 'answer', questionId: msg.id, text: opt });
+          if (btn.disabled) return;
+          if (!send({ type: 'answer', questionId: msg.id, text: opt })) return;
+          btn.disabled = true;
+          syncQuestionAnsweredLocally(msg.id, opt, localHumanActor());
         });
         box.appendChild(btn);
       });
@@ -725,8 +812,11 @@ function messageNode(msg, cont = false) {
   if (msg.taskId) {
     const ref = document.createElement('button');
     ref.className = 'task-ref';
+    ref.type = 'button';
+    ref.dataset.taskId = msg.taskId;
     const task = (app.data?.tasks || []).find((t) => t.id === msg.taskId);
     ref.textContent = `任务 #${msg.taskId}${task ? ' · ' + task.title : ''}`;
+    ref.title = task ? `查看任务：${task.title}` : '查看任务';
     ref.addEventListener('click', () => {
       setView('tasks');
       highlightTask(msg.taskId);
@@ -742,6 +832,20 @@ function messageNode(msg, cont = false) {
   replyBtn.addEventListener('click', () => setReplyTarget(msg));
 
   main.appendChild(meta);
+  if (cont) {
+    // 续条不再重复头像/完整表头，但仍保留本条发送者与时间
+    const contMeta = document.createElement('div');
+    contMeta.className = 'msg-cont-meta';
+    const contName = document.createElement('span');
+    contName.className = 'msg-cont-name';
+    contName.textContent = msg.from?.name || '';
+    const contTime = document.createElement('time');
+    contTime.className = 'msg-cont-time';
+    contTime.textContent = hhmm(msg.ts);
+    contTime.title = `${msg.from?.name || ''} · ${hhmmss(msg.ts)}`;
+    contMeta.append(contName, contTime);
+    main.appendChild(contMeta);
+  }
   main.appendChild(bubble);
   main.appendChild(replyBtn);
   wrap.appendChild(avatar);
@@ -772,6 +876,7 @@ function updateLoadMore(data) {
 
 async function loadOlderMessages() {
   if (app.loadingHistory || !app.data || !app.data.messages.length) return;
+  cancelChatAutoScroll();
   const first = app.data.messages[0];
   app.loadingHistory = true;
   updateLoadMore(app.data);
@@ -818,6 +923,70 @@ function clearReply() {
   if (el.replyBar) el.replyBar.hidden = true;
 }
 
+function cancelChatAutoScroll() {
+  app.chatScrollGen = (app.chatScrollGen || 0) + 1;
+  if (app.chatScrollTimer) {
+    clearTimeout(app.chatScrollTimer);
+    app.chatScrollTimer = null;
+  }
+  return app.chatScrollGen;
+}
+
+function localHumanActor() {
+  const me = app.me || {};
+  return { id: me.id || 'human', name: me.name || '队长', role: me.role || 'human' };
+}
+
+/** 本地即时回填提问答案：禁用选项、显示 q-answer，并只保留尚未回答的 pendingQuestion */
+function syncQuestionAnsweredLocally(questionId, text, by, at) {
+  if (!app.data || !Array.isArray(app.data.messages)) return;
+  const q = app.data.messages.find((m) => m.id === questionId && m.kind === 'question');
+  if (q && !q.answer) {
+    q.answer = { text: String(text ?? ''), by: by || localHumanActor(), at: at || Date.now() };
+  }
+  app.pendingQuestion = [...app.data.messages].reverse().find((m) => m.kind === 'question' && !m.answer) || null;
+  renderChat(app.data);
+  renderDecision(app.data);
+}
+
+/** state.patch 只带新增 answer 消息时，把答案回填到对应的未答提问，避免 pendingQuestion 残留 */
+function applyIncomingAnswerLocally(answerMsg) {
+  if (!app.data || !Array.isArray(app.data.messages)) return;
+  const text = String(answerMsg.text ?? '');
+  const byId = answerMsg.from?.id;
+  const reflected = app.data.messages.some(
+    (m) => m.kind === 'question' && m.answer && m.answer.text === text && (!byId || m.answer.by?.id === byId)
+  );
+  if (reflected) return;
+  const q = [...app.data.messages].reverse().find(
+    (m) => m.kind === 'question' && !m.answer && (!answerMsg.taskId || m.taskId === answerMsg.taskId)
+  );
+  if (q) {
+    q.answer = { text, by: answerMsg.from || localHumanActor(), at: answerMsg.ts || Date.now() };
+  }
+}
+
+function appendGroupedMessage(scroll, node, msg, cont) {
+  if (chatKindOf(msg) === 'system') {
+    scroll.appendChild(node);
+    return;
+  }
+  let group = null;
+  if (cont && scroll.lastElementChild && scroll.lastElementChild.classList.contains('msg-group')) {
+    group = scroll.lastElementChild;
+  }
+  if (!group) {
+    group = document.createElement('div');
+    const isHuman = msg.from?.role === 'human';
+    group.className = `msg-group ${isHuman ? 'msg-group-human' : 'msg-group-ai'}`;
+    group.dataset.fromId = msg.from?.id || '';
+    group.dataset.fromRole = msg.from?.role || '';
+    group.dataset.kind = chatKindOf(msg);
+    scroll.appendChild(group);
+  }
+  group.appendChild(node);
+}
+
 function renderChat(data) {
   const scroll = el.chatScroll;
   const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -852,7 +1021,7 @@ function renderChat(data) {
     const node = messageNode(msg, cont);
     app.msgNodes.set(msg.id, node);
     if (msg.kind === 'question') app.renderedQuestionAnswer.set(msg.id, msg.answer ? msg.answer.text : null);
-    scroll.appendChild(node);
+    appendGroupedMessage(scroll, node, msg, cont);
     app.chatLastTs = msg.ts;
     added += 1;
   }
@@ -861,12 +1030,18 @@ function renderChat(data) {
   if (data.messages.length) el.chatEmpty.style.display = 'none';
   else el.chatEmpty.style.display = '';
 
-  if (added && nearBottom) {
+  if (added && !nearBottom) cancelChatAutoScroll();
+  if (!app.loadingHistory && added && nearBottom) {
+    const gen = cancelChatAutoScroll();
+    // 加载更早消息/重置聊天视图会通过 cancelChatAutoScroll 取消旧的贴底回调
     scroll.scrollTop = scroll.scrollHeight;
     requestAnimationFrame(() => {
+      if (app.chatScrollGen !== gen) return;
       scroll.scrollTop = scroll.scrollHeight;
     });
-    setTimeout(() => {
+    app.chatScrollTimer = setTimeout(() => {
+      app.chatScrollTimer = null;
+      if (app.chatScrollGen !== gen) return;
       scroll.scrollTop = scroll.scrollHeight;
     }, 120);
   }
@@ -900,7 +1075,8 @@ function renderDecision(data) {
         return;
       }
       const opt = pending.options[Number(key)];
-      send({ type: 'answer', questionId: pending.id, text: opt });
+      if (!send({ type: 'answer', questionId: pending.id, text: opt })) return;
+      syncQuestionAnsweredLocally(pending.id, opt, localHumanActor());
     });
   });
 }
@@ -1748,7 +1924,7 @@ async function openJoin() {
 - 等待默认最多阻塞 280 秒（最长 300）：有事件立刻返回；返回 NO_EVENT 就立刻再 wait——空闲少唤醒最省 Token。不要用 --follow/--count 攒批（已废弃，传入也会收到事件立刻返回）。
 - 消息减噪：找人/汇报给具体的人就 @名字 或带 to（如 "to":["agent_2"]），回复某条消息带 replyTo；不带 @/to/replyTo 的普通 chat 只提醒经理，不会吵醒所有员工。
 
-名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。`;
+名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。${c.rule ? `\n\n角色硬性要求：${c.rule}` : ''}`;
 
   const cards = (caps && caps.cards) || [];
   const cardsHtml = cards.length
@@ -2284,6 +2460,7 @@ function submitComposer() {
   let sent = false;
   if (pending) {
     sent = send({ type: 'answer', questionId: pending.id, text: outgoing });
+    if (sent) syncQuestionAnsweredLocally(pending.id, outgoing, localHumanActor());
   } else if (app.mode === 'directive') {
     sent = send({ type: 'directive', text: outgoing });
     if (sent) toast('方向已下达', 'ok');

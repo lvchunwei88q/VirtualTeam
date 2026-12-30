@@ -262,6 +262,11 @@ function cmdDaemon(opts) {
     pending: [],
     waiters: [],
     seq: 0,
+    lastSeq: Number.isFinite(Number(saved.lastSeq)) ? Math.max(0, Number(saved.lastSeq)) : 0,
+    resumeCursor: Number(saved.lastSeq) > 0,
+    epoch: saved.epoch ? String(saved.epoch) : null,
+    lastCatchupSeq: 0,
+    flushScheduled: false,
     sendSeq: 0,
     sendWaiters: new Map(),
     kickedExitTimer: null,
@@ -289,6 +294,8 @@ function cmdDaemon(opts) {
       port: D.ctrlPort,
       pid: process.pid,
       startedAt: saved.startedAt || Date.now(),
+      lastSeq: D.lastSeq || 0,
+      epoch: D.epoch || null,
       updatedAt: Date.now(),
     };
     try {
@@ -300,9 +307,61 @@ function cmdDaemon(opts) {
 
   /* ---- 事件队列 ---- */
 
+  function msgSeqOf(id) {
+    const m = /^msg_(\d+)$/.exec(String(id || ''));
+    return m ? Number(m[1]) : 0;
+  }
+
+  /** 控制事件优先，消息事件按 msgSeq 从新到旧（优先最新事件，避免旧事件压住新事件） */
+  function sortEventBatch(batch) {
+    const priority = (ev) => {
+      if (ev.type === 'kicked') return 0;
+      if (ev.type === 'welcome') return 1;
+      if (ev.type === 'disconnected') return 2;
+      if (ev.type === 'skills') return 3;
+      if (ev.type === 'server_error') return 4;
+      return 5;
+    };
+    return batch
+      .map((ev, idx) => ({ ev, idx }))
+      .sort((a, b) => {
+        const pa = priority(a.ev);
+        const pb = priority(b.ev);
+        if (pa !== pb) return pa - pb;
+        if (a.ev.type === 'message' && b.ev.type === 'message') {
+          const sa = Number(a.ev.msgSeq) || 0;
+          const sb = Number(b.ev.msgSeq) || 0;
+          if (sa !== sb) return sb - sa;
+        }
+        return a.idx - b.idx;
+      })
+      .map((x) => x.ev);
+  }
+
+  /** 把一批事件标记为已投递：推进并持久化消息 seq 游标（同一 id/seq 之后不再生成事件） */
+  function markBatchDelivered(batch) {
+    let maxSeq = 0;
+    for (const ev of batch) {
+      if (ev && ev.type === 'message' && Number(ev.msgSeq) > maxSeq) maxSeq = Number(ev.msgSeq);
+    }
+    if (maxSeq > D.lastSeq) {
+      D.lastSeq = maxSeq;
+      persist();
+    }
+  }
+
   function flushWaiters() {
     if (!D.waiters.length || !D.pending.length) return;
-    const batch = D.pending.splice(0, D.pending.length);
+    const raw = D.pending.splice(0, D.pending.length);
+    const seenIds = new Set();
+    const batch = sortEventBatch(raw).filter((ev) => {
+      if (ev && ev.type === 'message' && ev.message && ev.message.id) {
+        if (seenIds.has(ev.message.id)) return false;
+        seenIds.add(ev.message.id);
+      }
+      return true;
+    });
+    markBatchDelivered(batch);
     D.eventsDelivered += batch.length;
     const waiters = D.waiters.splice(0, D.waiters.length);
     for (const w of waiters) {
@@ -311,21 +370,43 @@ function cmdDaemon(opts) {
     }
   }
 
+  function scheduleFlush() {
+    if (D.flushScheduled) return;
+    D.flushScheduled = true;
+    queueMicrotask(() => {
+      D.flushScheduled = false;
+      flushWaiters();
+    });
+  }
+
   function pushEvent(ev) {
     if (ev.type === 'kicked' && D.pending.some((e) => e.type === 'kicked')) return;
+    if (ev.type === 'message' && ev.message && ev.message.id) {
+      const id = ev.message.id;
+      if (D.pending.some((e) => e.type === 'message' && e.message && e.message.id === id)) return;
+    }
     ev.seq = ++D.seq;
     ev.at = Date.now();
     D.pending.push(ev);
     D.lastEventAt = ev.at;
     D.eventsPushed++;
-    // 防止没人取时无限堆积
+    // 防止没人取时无限堆积：只保留最新的 200 条
     if (D.pending.length > 200) D.pending.splice(0, D.pending.length - 200);
-    flushWaiters();
+    scheduleFlush();
   }
 
   function waitForEvents(timeoutMs) {
     if (D.pending.length) {
-      const batch = D.pending.splice(0, D.pending.length);
+      const raw = D.pending.splice(0, D.pending.length);
+      const seenIds = new Set();
+      const batch = sortEventBatch(raw).filter((ev) => {
+        if (ev && ev.type === 'message' && ev.message && ev.message.id) {
+          if (seenIds.has(ev.message.id)) return false;
+          seenIds.add(ev.message.id);
+        }
+        return true;
+      });
+      markBatchDelivered(batch);
       D.eventsDelivered += batch.length;
       return Promise.resolve(batch);
     }
@@ -363,15 +444,44 @@ function cmdDaemon(opts) {
     return out;
   }
 
+  /**
+   * 判断消息是否提及我：
+   * - 新消息带结构化 mentions/mentionIds 时，只做精确匹配（id 或完整名字 / *），绝不再用正文 includes 兜底；
+   * - 只有结构化字段缺失的旧消息才回退到正文 @ 解析，且按最长名字/成员 id + 边界匹配，避免 @研发 VEGA-8 唤醒研发 VEGA。
+   */
   function mentionsMe(m) {
     if (!D.you) return false;
     const ids = Array.isArray(m.mentionIds) ? m.mentionIds : [];
-    if (ids.includes('*') || ids.includes(D.you.id)) return true;
-    const n = D.you.name;
-    if (Array.isArray(m.mentions) && ((n && m.mentions.includes(n)) || m.mentions.includes(D.you.id))) return true;
+    const names = Array.isArray(m.mentions) ? m.mentions : [];
+    const hasStructured = (Array.isArray(m.mentionIds) && m.mentionIds.length > 0) || (Array.isArray(m.mentions) && m.mentions.length > 0);
+    if (hasStructured) {
+      if (ids.includes('*') || ids.includes(D.you.id)) return true;
+      const n = D.you.name;
+      return !!((n && names.includes(n)) || names.includes(D.you.id));
+    }
     const text = String(m.text || '');
-    if (/@(所有人|全体|all)(?=$|[\s，,。.!！?？])/i.test(text)) return true;
-    return !!(n && text.includes('@' + n));
+    if (/@(所有人|全体|all)(?![A-Za-z0-9_-])/i.test(text)) return true;
+    const candidates = [];
+    const agents = (D.state && Array.isArray(D.state.agents) && D.state.agents) || [];
+    for (const a of agents) {
+      if (!a) continue;
+      if (a.name) candidates.push({ key: a.name, id: a.id, name: a.name });
+      if (a.id) candidates.push({ key: a.id, id: a.id, name: a.name || '' });
+    }
+    if (D.you.name) candidates.push({ key: D.you.name, id: D.you.id, name: D.you.name });
+    candidates.sort((a, b) => b.key.length - a.key.length);
+    for (let i = 0; i < text.length; i += 1) {
+      if (text[i] !== '@') continue;
+      const rest = text.slice(i + 1);
+      for (const c of candidates) {
+        if (!rest.startsWith(c.key)) continue;
+        const next = rest[c.key.length];
+        if (next && /[A-Za-z0-9_-]/.test(next)) continue;
+        if (c.id === D.you.id || c.name === D.you.name) return true;
+        break; // 该 @ 已归属最长匹配的其他成员，不再降级匹配短名
+      }
+    }
+    return false;
   }
 
   function isRelevant(m, state) {
@@ -399,15 +509,61 @@ function cmdDaemon(opts) {
     return false;
   }
 
-  function seedSeen(state) {
-    for (const m of (state && state.messages) || []) D.seenMsg.add(m.id);
+  /* 服务端状态代次变化（例如队长清空数据后 msg_1 重新计数）时，旧游标与去重集合必须失效 */
+  function syncServerEpoch(serverEpoch) {
+    const e = serverEpoch ? String(serverEpoch) : '';
+    if (!e) return false;
+    if (!D.epoch) {
+      if (D.lastSeq > 0) {
+        // 没有代次的旧控制文件：无法确认是否经历过清空，重置游标并把当前窗口按重放补录，避免新 msg_1… 被误跳过
+        D.lastSeq = 0;
+        D.seenMsg.clear();
+        D.lastCatchupSeq = 0;
+        D.epoch = e;
+        persist();
+        return true;
+      }
+      D.epoch = e;
+      persist();
+      return false;
+    }
+    if (D.epoch !== e) {
+      D.lastSeq = 0;
+      D.seenMsg.clear();
+      D.lastCatchupSeq = 0;
+      D.epoch = e;
+      persist();
+      return true;
+    }
+    return false;
   }
 
-  /** 处理状态更新：full 状态传入完整快照；增量补丁只传入新增消息，避免每次都遍历全部历史 */
-  function ingestState(state, onlyMessages) {
+  function seedSeen(state) {
+    let maxSeq = 0;
+    for (const m of (state && state.messages) || []) {
+      if (!m || !m.id) continue;
+      D.seenMsg.add(m.id);
+      const s = msgSeqOf(m.id);
+      if (s > maxSeq) maxSeq = s;
+    }
+    if (maxSeq > D.lastSeq) {
+      D.lastSeq = maxSeq;
+      persist();
+    }
+  }
+
+  /**
+   * 处理状态更新：
+   * - onlyMessages 仅传增量补丁里的新消息；
+   * - 按消息 id + seq 游标去重：seq <= lastSeq 或已见过的 id 不再生成事件；
+   * - replay=true 表示来自 welcome/state 快照的补录（断线重连/恢复会话），事件标 replayed:true；
+   * - 任务事件只带任务摘要（descLen/descPreview，desc 最多预览 160 字），绝不回显整段 desc/log。
+   */
+  function ingestState(state, onlyMessages, options = {}) {
     if (!state) return;
     D.state = state;
     if (!D.you) return;
+    const replay = !!options.replay;
     // 从最新 state 同步自己的显示名（改名后及时更新，@ 匹配才准）
     const me = (state.agents || []).find((a) => a.id === D.you.id);
     if (me && me.name && me.name !== D.you.name) {
@@ -417,39 +573,72 @@ function cmdDaemon(opts) {
     const tasks = state.tasks || [];
     const list = onlyMessages !== undefined && onlyMessages !== null ? onlyMessages : state.messages || [];
     for (const m of list) {
-      if (!m || D.seenMsg.has(m.id)) continue;
+      if (!m || !m.id || D.seenMsg.has(m.id)) continue;
+      const mSeq = msgSeqOf(m.id);
+      if (mSeq > 0 && mSeq <= D.lastSeq) {
+        D.seenMsg.add(m.id);
+        continue;
+      }
       D.seenMsg.add(m.id);
       if (!isRelevant(m, state)) continue;
       const ev = { type: 'message', message: compactMessage(m) };
+      if (mSeq > 0) ev.msgSeq = mSeq;
+      if (replay) ev.replayed = true;
       if (m.taskId) {
         const t = tasks.find((x) => x.id === m.taskId);
         if (t) {
+          const descRaw = String(t.desc || '');
+          const descLen = Number.isFinite(Number(t.descLen)) ? Number(t.descLen) : descRaw.length;
+          const descPreview =
+            t.descPreview !== undefined && t.descPreview !== null
+              ? String(t.descPreview)
+              : descRaw.length > 160
+                ? descRaw.slice(0, 160) + '…'
+                : descRaw;
           ev.task = {
             id: t.id,
             title: t.title,
             status: t.status,
             assigneeName: t.assigneeName || null,
             assigneeId: t.assigneeId || null,
-            desc: t.desc || '',
+            desc: descPreview,
+            descLen,
+            descPreview,
           };
         }
       }
       pushEvent(ev);
     }
     if (!onlyMessages) {
-      // 服务端保留最近 5000 条，seen 集合跟着收敛
+      // 维护 seen 集合上界：只清理已远远落后于已投递游标的旧 id，绝不把仍在窗口里的消息重新暴露成重复事件
       if (D.seenMsg.size > 8000) {
-        const keep = new Set(state.messages ? state.messages.map((m) => m.id) : []);
-        if (keep.size) D.seenMsg = keep;
+        const cutoff = D.lastSeq - 1000;
+        if (cutoff > 0) {
+          for (const id of D.seenMsg) {
+            const s = msgSeqOf(id);
+            if (s > 0 && s <= cutoff) D.seenMsg.delete(id);
+          }
+        }
       }
     }
   }
 
   function processState(state) {
-    ingestState(state, null);
+    // 状态快照若来自新的服务端代次（清空后重新计数），先重置游标/去重集，再按重放补录新消息
+    syncServerEpoch(state && state.server && state.server.epoch);
+    ingestState(state, null, { replay: true });
   }
 
   function applyStatePatch(msg) {
+    // 代次变化说明服务端状态被清空重置：旧 rev/游标作废，拉一次全量状态并按重放补录
+    const patchEpoch = msg && msg.server && msg.server.epoch;
+    if (patchEpoch && D.epoch && String(patchEpoch) !== D.epoch) {
+      syncServerEpoch(patchEpoch);
+      D.rev = null;
+      D.state = null;
+      sendWs({ type: 'state.get' });
+      return;
+    }
     if (!D.state || D.rev === null || msg.baseRev !== D.rev) {
       // 漏了版本（刚重连/欢迎快照和补丁之间的竞态）：拉一次全量兜底
       D.rev = null;
@@ -471,7 +660,7 @@ function cmdDaemon(opts) {
       next.messages = [...(D.state.messages || []), ...fresh];
       if (next.messages.length > 5000) next.messages = next.messages.slice(-5000);
     }
-    ingestState(next, fresh);
+    ingestState(next, fresh, { replay: false });
   }
 
   function summarizeState(state) {
@@ -514,12 +703,10 @@ function cmdDaemon(opts) {
     persist();
     const first = !D.welcomed;
     D.welcomed = true;
-    if (first) seedSeen(msg.state);
-    else processState(msg.state);
-
     const summaryState = msg.state && msg.state.messages ? msg.state.messages.slice(-25) : [];
     // 摘要基于截断后的消息，减少 welcome 体积
     const slim = Object.assign({}, msg.state, { messages: summaryState });
+    // 先推 welcome，再补录消息：保证首次/重连的 wait 里 welcome 永远排在消息事件前面
     pushEvent({
       type: 'welcome',
       reconnected: !first,
@@ -535,6 +722,25 @@ function cmdDaemon(opts) {
       listenStaleMs: msg.listenStaleMs || LISTEN_STALE_MS,
       stateSummary: summarizeState(slim),
     });
+    const serverEpoch = msg.epoch || (msg.state && msg.state.server && msg.state.server.epoch) || null;
+    const epochChanged = syncServerEpoch(serverEpoch);
+    const resume = (first && D.resumeCursor) || epochChanged;
+    if (first && !resume) {
+      // 全新会话：把 welcome 窗口当作基线并记下游标，历史消息不回放
+      D.state = msg.state;
+      seedSeen(msg.state);
+    } else {
+      // 断线重连 / 同槽位恢复 / 服务端代次变化：补录游标之后的新消息，并标 replayed:true
+      ingestState(msg.state, null, { replay: true });
+    }
+    D.resumeCursor = false;
+    // welcome 只带最近 80 条窗口；若游标远落后于窗口最早一条，说明中间有缺口，主动按游标补拉（不丢新事件）
+    const win = (msg.state && msg.state.messages) || [];
+    const oldestSeq = win.length ? msgSeqOf(win[0].id) : 0;
+    if (!(first && !resume) && D.lastSeq > 0 && oldestSeq > D.lastSeq + 1 && D.lastCatchupSeq !== D.lastSeq) {
+      D.lastCatchupSeq = D.lastSeq;
+      sendWs({ type: 'state.get', sinceSeq: D.lastSeq });
+    }
     log(`welcome id=${msg.you.id} name=${msg.you.name} role=${msg.you.role}${msg.notice ? ' notice=' + msg.notice : ''}`);
   }
 
@@ -750,6 +956,7 @@ function cmdDaemon(opts) {
           online: D.online,
           name: (D.you && D.you.name) || requestedName,
           role: (D.you && D.you.role) || role,
+          cursor: D.lastSeq,
         });
         if (D.kicked) scheduleKickedExit(1200);
         return;
@@ -820,6 +1027,7 @@ function cmdDaemon(opts) {
           kicked: D.kicked,
           you: safeYou(),
           fetchedAt,
+          cursor: D.lastSeq,
           state: st,
           live: {
             fetchedAt,
@@ -855,6 +1063,8 @@ function cmdDaemon(opts) {
           lastSendAt: D.lastSendAt,
           eventsPushed: D.eventsPushed,
           eventsDelivered: D.eventsDelivered,
+          cursor: D.lastSeq,
+          epoch: D.epoch || null,
           startedAt: saved.startedAt || null,
           updatedAt: Date.now(),
         });
@@ -1119,34 +1329,111 @@ function wsUrlHint() {
 
 /* ------------------------------------------------------------------ CLI: send / state / status / stop */
 
+function readTextFile(p, flagName) {
+  try {
+    return fs.readFileSync(path.resolve(String(p)), 'utf8').replace(/^\uFEFF/, '');
+  } catch (e) {
+    throw new Error(`${flagName} 读取文件失败：${p}（${(e && e.message) || e}）`);
+  }
+}
+
+function splitList(v) {
+  if (v === undefined || v === true) return undefined;
+  const arr = String(v)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return arr.length ? arr : undefined;
+}
+
 async function readPayload(arg, opts = {}) {
-  if (opts.chat !== undefined) {
-    const text = opts.chat === true ? '' : String(opts.chat);
-    if (!text.trim()) throw new Error('--chat 后面要跟要发送的文本，例如：send --slot <槽位> --chat "大家好"');
-    return { type: 'chat', text };
+  // 1) 结构化快捷参数：--type <协议类型> + 常用字段（--text/--text-file/--to/--task/--status/--decision/--note-file 等）
+  if (opts.type !== undefined) {
+    if (opts.type === true || !String(opts.type).trim()) throw new Error('--type 后面要跟协议类型，例如：--type task.report');
+    const msg = { type: String(opts.type).trim() };
+    const textVal =
+      opts.text !== undefined
+        ? String(opts.text === true ? '' : opts.text)
+        : opts['text-file'] !== undefined
+          ? readTextFile(opts['text-file'], '--text-file')
+          : opts.chat !== undefined
+            ? String(opts.chat === true ? '' : opts.chat)
+            : undefined;
+    if (textVal !== undefined) msg.text = textVal;
+    if (opts.title !== undefined && opts.title !== true) msg.title = String(opts.title);
+    if (opts.desc !== undefined) msg.desc = opts.desc === true ? '' : String(opts.desc);
+    else if (opts['desc-file'] !== undefined) msg.desc = readTextFile(opts['desc-file'], '--desc-file');
+    if (opts.assignee !== undefined && opts.assignee !== true) msg.assigneeId = String(opts.assignee);
+    if (opts.assigneeId !== undefined && opts.assigneeId !== true) msg.assigneeId = String(opts.assigneeId);
+    if (opts.task !== undefined && opts.task !== true) msg.taskId = String(opts.task);
+    if (opts.taskId !== undefined && opts.taskId !== true) msg.taskId = String(opts.taskId);
+    if (opts.status !== undefined && opts.status !== true) msg.status = String(opts.status);
+    if (opts.decision !== undefined && opts.decision !== true) msg.decision = String(opts.decision);
+    if (opts.priority !== undefined && opts.priority !== true) msg.priority = String(opts.priority);
+    if (opts.note !== undefined) msg.note = opts.note === true ? '' : String(opts.note);
+    else if (opts['note-file'] !== undefined) msg.note = readTextFile(opts['note-file'], '--note-file');
+    const to = splitList(opts.to);
+    if (to) msg.to = to;
+    const mentions = splitList(opts.mentions);
+    if (mentions) msg.mentions = mentions;
+    if (opts.replyTo !== undefined && opts.replyTo !== true) msg.replyTo = String(opts.replyTo);
+    if (opts.role !== undefined && opts.role !== true) msg.role = String(opts.role);
+    return msg;
+  }
+  // 2) 纯文本快捷方式：--chat / --text-file / --chat-file（默认发 chat）
+  if (opts.chat !== undefined || opts['text-file'] !== undefined || opts['chat-file'] !== undefined) {
+    let text;
+    if (opts['text-file'] !== undefined || opts['chat-file'] !== undefined) {
+      const p = opts['text-file'] !== undefined ? opts['text-file'] : opts['chat-file'];
+      const flag = opts['text-file'] !== undefined ? '--text-file' : '--chat-file';
+      if (p === true) throw new Error(`${flag} 后面要跟文件路径`);
+      text = readTextFile(p, flag);
+    } else {
+      text = opts.chat === true ? '' : String(opts.chat);
+    }
+    if (!text.trim()) throw new Error('消息文本不能为空：请用 --chat "文本" 或 --text-file <UTF-8 文件>');
+    const msg = { type: 'chat', text };
+    const to = splitList(opts.to);
+    if (to) msg.to = to;
+    const mentions = splitList(opts.mentions);
+    if (mentions) msg.mentions = mentions;
+    if (opts.replyTo !== undefined && opts.replyTo !== true) msg.replyTo = String(opts.replyTo);
+    return msg;
   }
   let raw;
-  if (opts.stdin) {
+  if (opts['json-file'] !== undefined) {
+    if (opts['json-file'] === true) throw new Error('--json-file 后面要跟 JSON 文件路径');
+    raw = readTextFile(opts['json-file'], '--json-file');
+  } else if (opts.stdin) {
     raw = fs.readFileSync(0, 'utf8');
   } else if (arg) {
     raw = String(arg);
     if (raw.startsWith('@')) {
       // @文件路径 相对当前工作目录解析
-      raw = fs.readFileSync(path.resolve(raw.slice(1)), 'utf8');
+      const p = raw.slice(1);
+      try {
+        raw = fs.readFileSync(path.resolve(p), 'utf8');
+      } catch (e) {
+        throw new Error(`@ 文件读取失败：${p}（${(e && e.message) || e}）`);
+      }
     }
   } else {
     throw new Error(
-      '用法：node .vt-agent/vt.js send --slot <槽位> \'{"type":"chat","text":"..."}\'  或  send --slot <槽位> @payload.json  或  send --slot <槽位> --chat "文本"  或  send --slot <槽位> --stdin'
+      '用法：node .vt-agent/vt.js send --slot <槽位> \'{"type":"chat","text":"..."}\'  |  --json-file <文件>  |  --text-file <文件>  |  --stdin  |  --type <type> --text/--text-file ...（详见 vt.js help）'
     );
   }
   raw = String(raw).replace(/^\uFEFF/, '').trim();
   let msg;
   try {
     msg = JSON.parse(raw);
-  } catch {
-    throw new Error('send 的载荷必须是 UTF-8 JSON，例如：node .vt-agent/vt.js send --slot <槽位> --chat "大家好" 或 \'{"type":"status","status":"idle"}\'');
+  } catch (e) {
+    const detail = (e && e.message) || '';
+    throw new Error(
+      `send 的载荷不是有效 UTF-8 JSON${detail ? '：' + detail : ''}。` +
+        '建议改用 --stdin、--json-file <文件> 或 --text-file <文件>，避免 PowerShell 引号/反斜杠被吞；示例：node .vt-agent/vt.js send --slot <槽位> --text-file msg.txt'
+    );
   }
-  if (!msg || typeof msg.type !== 'string') throw new Error('载荷缺少 type 字段');
+  if (!msg || typeof msg.type !== 'string') throw new Error('载荷缺少 type 字段（JSON 顶层必须形如 {"type":"chat",...}）');
   return msg;
 }
 
@@ -1155,6 +1442,10 @@ async function cmdSend(opts) {
   const slot = resolveSlot(root, opts);
   const info = loadCtrl(root, slot);
   const msg = await readPayload(opts._[0], opts);
+  if (opts['dry-run']) {
+    console.log(JSON.stringify(msg));
+    return;
+  }
   let r;
   try {
     r = await httpJson(info.port, 'POST', '/send', msg, 8000);
@@ -1171,6 +1462,13 @@ async function cmdSend(opts) {
   const ack = r.ack;
   const detail = ack && ack.id ? ` ${ack.id}${ack.seq ? ' (seq ' + ack.seq + ')' : ''}` : msg.taskId ? ' ' + msg.taskId : '';
   console.log(`已发送 ${msg.type}${detail}（服务端已确认）`);
+  if (ack && typeof ack === 'object') {
+    const extra = {};
+    for (const k of ['to', 'mentions', 'mentionIds', 'delivery', 'status', 'decision', 'needReview', 'notifiedManager', 'assigneeId', 'assigneeName', 'descLen', 'descPreview', 'replyTo']) {
+      if (ack[k] !== undefined && ack[k] !== null && !(Array.isArray(ack[k]) && !ack[k].length)) extra[k] = ack[k];
+    }
+    if (Object.keys(extra).length) console.log(`回执信息：${JSON.stringify(extra)}`);
+  }
 }
 
 function msgSeqOf(id) {
@@ -1178,7 +1476,18 @@ function msgSeqOf(id) {
   return Number.isFinite(n) ? n : 0;
 }
 
-/** 按 --slim / --section / --since / --messages / --limit 裁剪 state，避免一口吃下 600KB */
+function previewText(value, max = 120) {
+  const s = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+/**
+ * 裁剪 state，避免一口吃下几百 KB：
+ * - 默认精简（--slim/--brief/--compact 同义）：任务不含完整 desc/log（只给 descLen/descPreview），记录正文预览，最近 25 条消息；
+ * - --full 才输出完整快照（可配合 --section/--since/--messages 分片）；
+ * - --task <id> 单独返回该任务的完整 desc 与 log（按需查询）。
+ */
 function projectState(state, opts) {
   const sections =
     typeof opts.section === 'string'
@@ -1190,16 +1499,24 @@ function projectState(state, opts) {
   const since = opts.since !== undefined && Number.isFinite(Number(opts.since)) ? Number(opts.since) : null;
   const limitRaw = opts.messages !== undefined ? opts.messages : opts.limit;
   const limit = limitRaw !== undefined && Number.isFinite(Number(limitRaw)) ? Math.max(0, parseInt(limitRaw, 10) || 0) : null;
-  // 默认输出摘要（--slim），显式 --full 才输出完整快照；带 --section/--messages/--since 时按分片输出
-  const slim = opts.full ? false : opts.slim !== undefined ? !!opts.slim : !sections && since === null && limit === null;
+  const slim = !opts.full;
   const want = (name) => !sections || sections.includes(name);
+  if (opts.task !== undefined) {
+    if (opts.task === true) throw new Error('--task 后面要跟任务 id，例如：--task task_32');
+    const t = (state.tasks || []).find((x) => x.id === String(opts.task));
+    if (!t) throw new Error(`找不到任务：${opts.task}`);
+    if (!Array.isArray(t.log) && t.logCount !== undefined) {
+      throw new Error(`当前缓存没有任务 ${opts.task} 的完整 desc 与 log（服务端不可达时只能看到摘要），请稍后重试`);
+    }
+    return { task: t };
+  }
   const out = {};
   if (slim) {
     if (want('server')) {
       out.server = state.server;
       out.fetchedAt = state.fetchedAt;
-      out.directive = state.directive;
     }
+    if (want('server') || want('directive')) out.directive = state.directive;
     if (want('agents')) {
       out.agents = (state.agents || []).map((a) => ({
         id: a.id,
@@ -1215,22 +1532,42 @@ function projectState(state, opts) {
       }));
     }
     if (want('tasks')) {
-      out.tasks = (state.tasks || []).map((t) => ({
-        id: t.id,
-        title: t.title,
-        status: t.status,
-        priority: t.priority,
-        assigneeId: t.assigneeId || null,
-        assigneeName: t.assigneeName || null,
-        updatedAt: t.updatedAt,
-        logCount: Array.isArray(t.log) ? t.log.length : 0,
-      }));
+      out.tasks = (state.tasks || []).map((t) => {
+        const desc = String(t.desc || '');
+        const descLen = Number.isFinite(Number(t.descLen)) ? Number(t.descLen) : desc.length;
+        const descPreview = t.descPreview !== undefined && t.descPreview !== null ? String(t.descPreview) : previewText(desc, 80);
+        return {
+          id: t.id,
+          title: t.title,
+          status: t.status,
+          priority: t.priority,
+          assigneeId: t.assigneeId || null,
+          assigneeName: t.assigneeName || null,
+          updatedAt: t.updatedAt,
+          descLen,
+          descPreview,
+          logCount: Array.isArray(t.log) ? t.log.length : Number(t.logCount) || 0,
+        };
+      });
       out.totalTasks = (state.tasks || []).length;
     }
     if (want('notes')) {
-      out.notes = (state.notes || []).map((n) => ({ id: n.id, title: n.title, body: n.body, tags: n.tags, pinned: !!n.pinned }));
+      out.notes = (state.notes || []).map((n) => {
+        const body = String(n.body || '');
+        const bodyLen = Number.isFinite(Number(n.bodyLen)) ? Number(n.bodyLen) : body.length;
+        return {
+          id: n.id,
+          title: n.title,
+          body: previewText(body, 300),
+          bodyLen,
+          bodyPreview: n.bodyPreview !== undefined && n.bodyPreview !== null ? String(n.bodyPreview) : previewText(body, 120),
+          tags: n.tags,
+          pinned: !!n.pinned,
+        };
+      });
       out.totalNotes = (state.notes || []).length;
     }
+    if (want('skills')) out.skills = state.skills;
     if (want('messages')) {
       const totalAll = state.totalMessages !== undefined ? state.totalMessages : (state.messages || []).length;
       const keep = limit !== null ? limit : 25;
@@ -1240,7 +1577,7 @@ function projectState(state, opts) {
     return out;
   }
   if (!sections && since === null && limit === null) return state;
-  for (const key of ['server', 'fetchedAt', 'directive', 'agents', 'tasks', 'notes']) {
+  for (const key of ['server', 'fetchedAt', 'directive', 'agents', 'tasks', 'notes', 'skills', 'analytics']) {
     if (want(key)) out[key] = state[key];
   }
   if (want('messages')) {
@@ -1276,7 +1613,11 @@ async function cmdState(opts) {
       params.set('messages', String(clamp(limitRaw, 0, 5000, 25)));
     } else if (opts.since !== undefined) {
       params.set('since', String(clamp(opts.since, 0, 1e9, 0)));
-    } else if (opts.section === undefined || String(opts.section).split(',').includes('messages')) {
+    } else if (opts.task !== undefined) {
+      params.set('messages', '0');
+    } else if (opts.section !== undefined && !String(opts.section).split(',').map((s) => s.trim()).includes('messages')) {
+      params.set('messages', '0');
+    } else {
       params.set('messages', '25');
     }
     const qs = params.toString();
@@ -1409,22 +1750,35 @@ function usage() {
   node .vt-agent/vt.js wait --slot <槽位> [--timeout 280] [--quiet]
       阻塞等待事件（1~300 秒，默认 280）。有事件立刻返回；没事件返回 NO_EVENT。
       默认 280 秒足够长：空闲时不会频繁唤醒额外消耗 Token，有事又能秒回。
+      注意：外层终端/工具的超时要比 --timeout 大 20~30 秒（280 秒 wait 配外层 300 秒；若外层上限 120 秒，请用 --timeout 90~110）。
       --follow / --count 仅为兼容旧脚本保留，已废弃、不会攒批（按单次等待处理）。
       等待期间接入器每 15 秒自动续 listening，不会被误判未监听。
+      消息事件带 msgSeq；daemon 按消息 id/seq 游标去重，断线重连/恢复补录的事件带 replayed:true，同批按最新优先排序。
       --quiet 只输出事件 JSON 或一行 NO_EVENT（不带引导文案）。
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。
   node .vt-agent/vt.js send --slot <槽位> '<JSON>'
       发送协议消息并等待服务端回执：成功打印「已发送 <type> ...（服务端已确认）」并返回 0；服务端报错会打印原因并退出 1。
-      支持：send --slot <槽位> @payload.json（@ 路径按当前工作目录解析）、send --slot <槽位> --chat "文本"（快捷发 chat）、send --slot <槽位> --stdin（从标准输入读 UTF-8 JSON）。
-      chat 可带 to（成员 id/名字数组，定向投递）与 replyTo（消息 id，回复某人）；正文 @名字 自动解析 mentions。
-      没 @ / to / replyTo 的普通 chat 只提醒经理，不再广播吵醒所有员工；directive 全员送达；task 消息只送经理和该任务负责人/创建者。
-  node .vt-agent/vt.js state --slot <槽位> [--slim | --full] [--section agents,tasks,notes,messages] [--since <消息序号>] [--messages N]
-      查看状态。默认输出摘要（名册+任务板+记录+最近 25 条消息）；--full 输出完整快照（含全部历史，可能很大）；
+      推荐在 PowerShell 用文件/stdin，避免中文引号、反斜杠、换行被吞：
+        send --slot <槽位> --stdin                        （从标准输入读 UTF-8 JSON）
+        send --slot <槽位> --text-file msg.txt [--to a,b] [--replyTo msg_12] （默认发 chat，文本读文件）
+        send --slot <槽位> --json-file payload.json       （读 JSON 文件）
+        send --slot <槽位> @payload.json                  （@ 路径按当前工作目录解析）
+        send --slot <槽位> --chat "文本"                   （短消息快捷发 chat）
+      结构化快捷构造（等价 JSON，减少手写字段错）：
+        send --slot <槽位> --type task.report --task task_1 --status review --note-file report.txt
+        send --slot <槽位> --type task.review --task task_1 --decision approve --note "通过"
+        send --slot <槽位> --type task.create --title "..." --desc-file desc.txt --assignee agent_2 --priority normal
+        send --slot <槽位> --type chat --text-file msg.txt --to agent_27,agent_26 --mentions 经理
+        公共选项：--to a,b（定向成员）、--mentions a,b、--replyTo msg_x、--dry-run（只校验并打印构造出的 JSON，不发送）
+      chat 正文 @名字 自动解析 mentions；没 @ / to / replyTo 的普通 chat 只提醒经理；directive 全员送达；task 消息只送经理与任务相关人。
+  node .vt-agent/vt.js state --slot <槽位> [--slim|--brief|--compact|--full] [--section agents,tasks,notes,messages] [--task <id>] [--since <消息序号>] [--messages N]
+      查看状态。默认输出摘要（名册+任务板+记录+最近 25 条消息，不含长 desc/log）；--brief/--compact 同 --slim；
+      --full 输出完整快照（可能很大）；--task <id> 查看单个任务的完整 desc 与 log；
       --section/--since/--messages 可只取某部分或某段历史（历史保留最近 5000 条，从服务端实时读取）。
       常用 send 消息类型：chat（message 为别名）{"type":"chat","text":"...","to":["agent_2"],"replyTo":"msg_10"}；status {"type":"status","status":"idle|working|blocked","detail":"..."}；
       task.ack {"type":"task.ack","taskId":"task_1"}；task.report {"type":"task.report","taskId":"task_1","status":"review|in_progress|blocked","note":"..."}；
       task.create {"type":"task.create","title":"...","desc":"...","assigneeId":"agent_2","priority":"normal"}（仅经理）；
-      task.assign {"type":"task.assign","taskId":"task_1","assigneeId":"agent_2"}；task.review {"type":"task.review","taskId":"task_1","decision":"approve|reject","note":"..."}（cancelled 任务 approve 即归档 done）；
+      task.assign {"type":"task.assign","taskId":"task_1","assigneeId":"agent_2"}；task.review {"type":"task.review","taskId":"task_1","decision":"approve|reject|request-changes","note":"..."}（request-changes 回到 in_progress；cancelled 任务 approve 即归档 done）；
       task.reopen {"type":"task.reopen","taskId":"task_1","note":"..."}（仅经理/队长，重开已终止任务）；
       task.cancel {"type":"task.cancel","taskId":"task_1"}；note.add {"type":"note.add","title":"...","body":"...","tags":[]}（仅经理）；
       rename {"type":"rename","name":"新名字"}；tools.list {"type":"tools.list"}（完整字段与示例以 welcome.tools / tools.list 为准）。
@@ -1445,7 +1799,7 @@ async function main() {
   const [cmd, ...rest] = process.argv.slice(2);
   const opts = parseArgs(rest);
   try {
-    if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') return usage();
+    if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h' || opts.help) return usage();
     if (cmd === 'daemon') return await cmdDaemon(opts);
     if (cmd === 'start') return await cmdStart(opts);
     if (cmd === 'wait') return await cmdWait(opts);

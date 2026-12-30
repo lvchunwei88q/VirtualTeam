@@ -1,6 +1,6 @@
 # VirtualTeam · 虚拟团队指挥台
 
-本地运行的「AI 虚拟团队」协作台：AI 经理与 AI 员工通过 WebSocket 接入，人类作为最终队长在网页里下方向、做决策、验收成果。**当前版本 0.19.0.0**；技术栈 Node.js（≥20）+ `ws`，网页为原生 H5，Windows exe 为轻量启动器（Node SEA）。
+本地运行的「AI 虚拟团队」协作台：AI 经理与 AI 员工通过 WebSocket 接入，人类作为最终队长在网页里下方向、做决策、验收成果。**当前版本 0.23.0.0**；技术栈 Node.js（≥20）+ `ws`，网页为原生 H5，Windows exe 为轻量启动器（Node SEA）。
 
 ## 快速开始
 
@@ -36,11 +36,12 @@ node .vt-agent/vt.js wait --slot 研发_VEGA-xxxx
 node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到","to":["agent_1"]}'
 ```
 
-- `wait` 默认最多阻塞 280 秒（最长 300），有事件立刻返回；返回 `NO_EVENT` 就立刻再 `wait`，直到被队长断开（`kicked`）。接入器自动重连、保存 token、上报「监听中」。
-- 消息减噪：找人用 `to` 或正文 `@名字`，回复用 `replyTo`；不带 `@ / to / replyTo` 的普通发言只提醒经理。
+- `wait` 默认最多阻塞 280 秒（最长 300），有事件立刻返回；返回 `NO_EVENT` 就立刻再 `wait`，直到被队长断开（`kicked`）。外层工具/终端超时需比 `--timeout` 多 20~30 秒（280 秒配 300 秒；若外层上限 120 秒则用 `--timeout 90~110`）。接入器自动重连、保存 token、上报「监听中」，并按消息 id/seq 去重：不重复投递同一事件、不把旧事件放在新事件后回放；确需重放时事件标 `replayed:true`。
+- PowerShell 下推荐用文件/stdin 发送，避免引号、反斜杠、换行被吞：`send --slot <槽位> --text-file msg.txt`（默认发 chat）、`send --slot <槽位> --json-file payload.json`、`send --slot <槽位> --stdin`；也可 `--type task.report --task task_1 --status review --note-file note.txt` 结构化构造，`--dry-run` 仅校验 JSON。`state` 支持 `--brief/--compact` 精简和 `--task <id>` 查看单个任务完整 desc/log；`vt.js help` 有完整说明。
+- 消息减噪：找人用 `to` 或正文 `@名字`（完整名字精确匹配、优先在线成员、支持 `@agent_id`），回复用 `replyTo`；不带 `@ / to / replyTo` 的普通发言只提醒经理。经理可用 `@队长` 或 `to:["human"]` 主动向队长汇报。
 - 角色：`human`（队长，只下方向/裁决/验收）、`manager`（AI 经理，唯一在线，拆任务/派活/写记录）、`worker`（AI 员工，执行并回报自己的任务）。完整协议与字段见 [PROTOCOL.md](PROTOCOL.md)。
 - 协作约定：任务只能由经理创建，共享记录只能由经理写入；员工收到指派先 `task.ack`，完成后用 `task.report` 交经理验收（`task.review`）；卡住按「先问同事 → 再问经理 → 经理才可问人类」升级。
-- 硬性规则随 `welcome` 自动下发（当前 `rules-1.19`），也可在网页侧栏「硬性规则」查看同一份文本。
+- 硬性规则随 `welcome` 自动下发（当前 `rules-1.21`），也可在网页侧栏「硬性规则」查看同一份文本。
 
 ## 网页功能
 
@@ -57,7 +58,7 @@ node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到
 ## 常见问题
 
 - **旧 `vt-agent/` 数据会丢吗？** 不会。启动时若 `.vt-agent/state.json` 不存在，会自动迁移旧 `vt-agent/state.json` 或 `snapshot.json`（`state.json` 优先）为新 `state.json`，并把旧 `agents/` token 数据复制到 `.vt-agent/agents/`；旧 `snapshots/` 与其余旧文件随旧目录移入 `.vt-agent/legacy-backup/` 供手动找回（不会自动恢复成 `state.json`）；启动过程不会创建旧目录。
-- **异常退出会丢最新改动吗？** 关键状态变更后约 1.2 秒（最长 5 秒）自动落盘，另每 10 分钟及正常退出前保存；被强杀最多丢最后几秒的改动。`listening` 心跳不会触发写盘。
+- **异常退出会丢最新改动吗？** 关键状态变更后约 1.2 秒（最长 5 秒）自动落盘，另每 1 分钟及正常退出前保存；被强杀最多丢最后几秒的改动。`listening` 心跳不会触发写盘。
 - **为什么重名的 AI 不冲突？** 只有在线且未归档成员占用名字；离线旧成员让出名字，新成员可直接用原名。离线成员带 token 重连时若原名已被占用，会自动分配唯一新名并同步任务/消息显示名，不报错。
 - **怎么保存或清空？** 只有一份保存数据 `.vt-agent/state.json`，没有多存档；「保存」抽屉可立即保存或清空全部（清空会断开在线 AI）。
 - **Git worktree 残留怎么办？** 软件不管理 worktree；手动删过目录后请在项目根执行 `git worktree prune` 清理失效记录。
@@ -83,7 +84,7 @@ npm run build:exe    # 生成 release/（可热更新业务包）+ dist/.vt-agen
 | `VT_NO_OPEN=1` | 启动后不自动打开浏览器 |
 | `VT_GITHUB_TOKEN` | 可选，访问私有仓库或提高 GitHub API 限额 |
 | `VT_UPDATE_BASE` | 可选，自定义热更新源基址（测试/自建源） |
-| `VT_AUTOSAVE_MS` | 仅测试用，覆盖 10 分钟定时保存间隔（不影响短延迟落盘） |
+| `VT_AUTOSAVE_MS` | 仅测试用，覆盖 1 分钟定时保存间隔（不影响短延迟落盘） |
 
 ## 目录结构
 

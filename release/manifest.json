@@ -1,37 +1,37 @@
 {
   "app": "VirtualTeam",
-  "version": "0.22.0.0",
-  "releaseId": "2da0957823fbbb68b6939150536abbafe9c94fe029e967d5b52b1143339d7f31",
-  "builtAt": "2026-12-30T07:55:42.385Z",
+  "version": "0.23.0.0",
+  "releaseId": "1d790fca2fb48990bccf783bba393f3f831688d5e060d6b43b9248f2806eba56",
+  "builtAt": "2026-12-30T09:35:55.848Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {
-      "sha256": "699fa239f5b665d50905ff3fbeac769cac41cd78624a63d5c60d8c8d77693d44",
-      "size": 108929
+      "sha256": "7a73b4fcad2e7ca895c179a1bbb1b179c968331987da51e9f18ab89605d794a3",
+      "size": 116333
     },
     "public/brand.png": {
-      "sha256": "3eab99c7e0aff59c749a211eab00da027e53f94d1e289eadab91ca24ac0f90db",
-      "size": 100887
+      "sha256": "451164ebeb8e1b1ceb697d21ce0f74431321d27f9e8a134865b00742ef718e4d",
+      "size": 63416
     },
     "public/favicon.png": {
-      "sha256": "eb8dd788a190960736415df1ef24ad1440d4dedc20bea1242257351f57178735",
-      "size": 7269
+      "sha256": "60278097c770d47bca3176e9d9bd84d803e23c579db81f8d84b191e83b024b3c",
+      "size": 5253
     },
     "public/index.html": {
       "sha256": "21734601c93612c6fa46b466a9fdb31ad8bee09d2c18791260a1c3bad8d0e145",
       "size": 14121
     },
     "public/styles.css": {
-      "sha256": "26687db659c72e89cf2998e2b86f16958a414f0daa958c9c7910a33bc485f20f",
-      "size": 70515
+      "sha256": "10a46cdc2b22a2ff8084621e66e7563b9248a78d72c62d647fbda107793202f1",
+      "size": 79045
     },
     "server.cjs": {
-      "sha256": "d58932dfbc33e4a666621f2272ab4ddf062b848dd5da9ff1cbf7378b8006cb9b",
-      "size": 288465
+      "sha256": "663bab4135448c1a3c0665c92bdabc1b65aad514ecaf054b12275b62bda783ec",
+      "size": 310480
     },
     "vt.js": {
-      "sha256": "4054ee98142eec9146092289ffce81e8cacd88e38095f6621977e4aad5c3394c",
-      "size": 56100
+      "sha256": "c76b1064736995d9a3885145a80690367852e7c3a1a86c163dc7337d35184915",
+      "size": 72298
     }
   }
 }

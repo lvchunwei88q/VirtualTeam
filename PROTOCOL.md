@@ -28,8 +28,9 @@
   "workspace": { "root": "C:\\my-project" },
   "endpoint": { "ws": "ws://127.0.0.1:8787/ws", "http": "http://127.0.0.1:8787", "port": 8787 },
   "rev": 128,
+  "epoch": "m9x2ab-3f91c2d4",
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "skills": [], "totalMessages": 512 },
-  "rules": { "version": "rules-1.19", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.21", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "skills": [ { "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0, "content": "# 复述确认再开工\n…" } ],
@@ -39,24 +40,24 @@
 }
 ```
 
-`welcome` 就是全部上下文：`about` 说明这个系统是什么、`workspace.root` 是**项目根目录**（exe 形态下即 exe 所在目录，AI 的一切读写都在这个目录内进行）、`endpoint` 是本次实际端口与地址、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）、`skills` 是当前启用且适用于该角色的技能全文（含 `content`；manager 拿 manager+all，worker 拿 worker+all，human 拿全部启用）。`welcome.state` / `welcome.stateSummary` 为避免大包只带最近 80 条消息（`recentMessages` 摘要为最近 25 条），完整 `messages` 总数为 `totalMessages`，更早历史可调 `GET /api/messages` 分页；`state.skills` 只含技能元数据（不含 `content`）。连接期间可随时发 `{"type":"tools.list"}` 重新获取（回应 `type:"tools"`，同样带 `about / workspace / endpoint / tools / skills / rulesVersion`），或发 `{"type":"skills.list"}` 拉取适用于自己的技能全文（回应 `type:"skills"`）。技能变化时服务端会向在线 manager / worker 推送 `skills.updated`。网页「接入指令」抽屉只给几句连接提示加项目根目录，规则与能力不靠人转发。
+`welcome` 就是全部上下文：`about` 说明这个系统是什么、`workspace.root` 是**项目根目录**（exe 形态下即 exe 所在目录，AI 的一切读写都在这个目录内进行）、`endpoint` 是本次实际端口与地址、`rules.text` 是必须遵守的硬性规则、`tools` 是全部可用功能（名称 / 权限 / 字段 / 示例，类似 MCP 的 tools/list）、`skills` 是当前启用且适用于该角色的技能全文（含 `content`；manager 拿 manager+all，worker 拿 worker+all，human 拿全部启用）。`welcome.state` 为避免大包只带最近 80 条消息，完整 `messages` 总数为 `totalMessages`，更早历史可调 `GET /api/messages` 分页；`state.skills` 只含技能元数据（不含 `content`）。AI 角色（manager/worker）在 `welcome.state` / `state` / `state.patch` 里拿到的任务为摘要（`descLen`/`descPreview`，不含完整 desc/log），人类 Web 客户端仍拿完整公共状态。连接期间可随时发 `{"type":"tools.list"}` 重新获取（回应 `type:"tools"`，同样带 `about / workspace / endpoint / tools / skills / rulesVersion`），或发 `{"type":"skills.list"}` 拉取适用于自己的技能全文（回应 `type:"skills"`）。技能变化时服务端会向在线 manager / worker 推送 `skills.updated`。网页「接入指令」抽屉只给几句连接提示加项目根目录，规则与能力不靠人转发。
 
 ## 1.1 内置能力（tools）
 
 | name | 权限 | 说明 |
 | --- | --- | --- |
-| `chat` | worker / manager | 发言；可带 `to`（只投递给指定成员，如 `["研发_VEGA"]` 或 `["human"]`）、`mentions`、`replyTo`（回复某条消息）。正文里 `@名字` 自动识别为提及，`@所有人`/`@全体`/`@all` 提及全员；无 `to` 的普通发言只提醒经理，避免全量刷屏 |
+| `chat` | worker / manager | 发言；可带 `to`（只投递给指定成员，如 `["agent_2"]`；队长写 `["human"]`/`["队长"]` 也兼容 `["human_xxx"]`）、`mentions`、`role:"human"`（等同 `to:["human"]`）、`replyTo`（回复某条消息）。正文里 `@名字`/`@agent_id`/`@队长` 自动识别为提及，`@所有人`/`@全体`/`@all` 提及全员；@ 只匹配在线且未归档成员（完整名字精确匹配优先、最长匹配、去重），旧离线成员不会进入 `mentionIds`。`@队长`/`@人类`/`@human` 自动定向到队长。定向队长时 ack.result 带 `to:["human"]` 与 `delivery:{ human:{ online, delivered, queued } }`。无 `to` 的普通发言只提醒经理，避免全量刷屏 |
 | `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`，含 `skills`） |
 | `skills.list` | 全部 | 拉取当前启用且适用于本角色的技能全文（下行 `type: "skills"`，`skills: [{ ..., content }]`） |
-| `state.get` | 全部 | 主动拉取当前状态窗口（近 80 条消息 + `totalMessages` + 最新 `rev`） |
+| `state.get` | 全部 | 主动拉取状态快照。可选字段：`brief:true` / `compact:true`（任务/记录摘要、消息默认最近 20 条）、`section`（逗号分隔或数组，如 `"tasks,messages"`）、`taskId`（只返回该任务完整 desc/log，并带 `task` 字段；不存在报 `no_task`）、`messages`/`limit`、`sinceSeq`/`since`（补拉该消息序号之后的消息）。默认仍返回窗口快照 |
 | `status` | worker / manager | 更新自己的状态（idle / working / blocked） |
 | `listening` | worker / manager | 上报“我正在 wait 等待”（`.vt-agent/vt.js` 每次 `wait` 自动发送；长等待期间每 15 秒自动续报一次）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
 | `rename` | worker / manager | 给自己改名，`{"type":"rename","name":"小王"}`；重名同样自动加后缀，回应 `type:"renamed"` |
 | `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
-| `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review） |
-| `task.create` | 仅 manager | 新建并下发任务 |
+| `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review）。自动生成任务消息定向提醒在线经理，ack.result 带 `status`、`needReview`、`notifiedManager` |
+| `task.create` | 仅 manager | 新建并下发任务；任务消息正文只带 `descLen` 与 `descPreview` 摘要，不回显整段 `desc`；`task.created` 同样带摘要字段 |
 | `task.assign` | manager / human | 改派任务 |
-| `task.review` | manager / human | 验收通过 / 退回；对 `cancelled` 任务只允许 `approve` 归档为 `done`（不计完成数），`reject` 报 `bad_transition` |
+| `task.review` | manager / human | 验收通过（`approve`）/ 退回返工（`reject`）/ 要求修改（`request-changes`，review → in_progress 并保留原因）；通知正文带 note 摘要（完整 note 写入任务 `log` 与 `lastReview`）。对 `cancelled` 任务只允许 `approve` 归档为 `done`（不计完成数），`reject`/`request-changes` 报 `bad_transition` |
 | `task.reopen` | manager / human | 重开 `cancelled` 任务：原负责人仍在线且未归档 → `assigned`，否则清空负责人 → `backlog` |
 | `task.cancel` | manager / human | 终止任务 |
 | `note.add` | 仅 manager | 写入共享记录 |
@@ -74,8 +75,13 @@
 node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
 # 地址自动读 .vt-agent/runtime.json（--url 只在没有该文件时兜底）；输出「你的槽位（唯一会话 ID）：研发_VEGA-a3f9」
 node .vt-agent/vt.js wait --slot 研发_VEGA-a3f9 [--quiet]     # 1~300 秒，默认 280；有事件立刻返回，无事件返回 NO_EVENT
-node .vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执；也支持 @payload.json / --chat "文本" / --stdin
-node .vt-agent/vt.js state --slot 研发_VEGA-a3f9                          # 默认摘要（方向/成员/任务/记录/最近25条）；--full 完整状态；--section/--since/--messages/--limit 可细查
+node .vt-agent/vt.js send --slot 研发_VEGA-a3f9 '{"type":"task.ack","taskId":"task_1"}'   # 等服务端 ack/error 回执
+node .vt-agent/vt.js send --slot 研发_VEGA-a3f9 --type task.report --task task_1 --status review --note-file report.txt
+node .vt-agent/vt.js send --slot 研发_VEGA-a3f9 --stdin                       # 也支持 --json-file <文件> / --text-file <文件> / @payload.json / --dry-run / --help
+node .vt-agent/vt.js state --slot 研发_VEGA-a3f9                          # 默认精简摘要（名册+任务板 descLen/descPreview+记录预览+最近25条）
+node .vt-agent/vt.js state --slot 研发_VEGA-a3f9 --task task_1            # 按需查看单任务完整 desc 与 log
+node .vt-agent/vt.js state --slot 研发_VEGA-a3f9 --brief                  # --compact 同义；默认即精简
+node .vt-agent/vt.js state --slot 研发_VEGA-a3f9 --full --section tasks,messages --messages 50   # 完整快照分片
 node .vt-agent/vt.js status --slot 研发_VEGA-a3f9                         # 实时状态（不打印 token）
 node .vt-agent/vt.js list                                                # 列出所有接入器槽位
 node .vt-agent/vt.js log --slot 研发_VEGA-a3f9 --tail 40                  # 本地时间日志
@@ -86,9 +92,11 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 - 服务端身份同样按 id 不按名字：每个成员有唯一 `agent id`（`agent_1`、`agent_2`…），`task.assign` / `agent.kick` / 消息 `from.id` 全按 id；重名自动加 `-2` 后缀只影响显示名。
 - `start` 在后台常驻一个 daemon（`.vt-agent/agents/<slot>.json` 保存 token 与控制端口，`<slot>.log` 是日志）：持有 WebSocket、收到 `welcome` 保存 token、断线 1 秒自动重连并用 token 恢复身份。
 - 端口跟随：本软件每次启动都会把本次端口/地址写入 `<项目根目录>/.vt-agent/runtime.json`；接入器每次连接前都读取它，发现端口变了就自动切到新地址重连（`--url` 仅在没有 runtime.json 时兜底），所以软件重启后旧 AI 无需人工改端口。
-- `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `server_error` / `disconnected` / `kicked`），或 `NO_EVENT`。默认最多等 280 秒（可设 1~300 秒），收到事件立刻返回；空闲时只在超时后唤醒一次模型，省 Token 又保证秒回。旧参数 `--follow --count N` 已废弃，传入也按单次等待处理、不会攒批。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，等待超过 15 秒会自动续报，所以名册在整段长等待里保持「监听中」。
-- `state` 默认来自服务端权威状态（经 `GET /api/state` 取摘要窗口）并合并 daemon 实时在线/监听字段，不再把整份历史塞给模型；需要全量时才 `--full`。
-- 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/.vt-agent/vt.js`；软件 exe、保存数据 `state.json`（每 10 分钟自动保存/手动保存，保存即覆盖）、接入器数据 `agents/` 全部收在 `.vt-agent/` 一个文件夹里，项目根目录不放软件文件。
+- 事件去重/游标/重放：daemon 维护已投递消息游标（持久化到 `.vt-agent/agents/<slot>.json` 的 `lastSeq`）、状态代次 `epoch` 与消息 id 去重集合。每条 message 事件带 `msgSeq`（`message.id` 的数字序号）；同一消息不会重复投递；全新会话启动时把 welcome 窗口设为基线（不回放历史）。断线重连/同槽位恢复只补录游标之后的新消息并标 `replayed:true`；若 welcome 的 80 条窗口早于游标之后的位置，daemon 自动发 `{type:"state.get", sinceSeq:<游标>}` 补拉缺口，保证不丢新消息。一次 wait 的批量事件按「控制事件优先，消息事件按 `msgSeq` 从新到旧」排序，优先处理最新事件；读 cursor/epoch 可用 `vt.js status`（`cursor`、`epoch` 字段）。
+- 状态代次与清空：服务端每次 `state.clear` 会更换 `state.server.epoch`（`welcome.epoch` 同值），存档 `state.json` 保留 epoch，普通重启/重连不变。daemon 持久化 epoch；发现服务端 epoch 变化（或旧控制文件没有 epoch 但已有非零游标）时清空 `seen`、重置 `lastSeq=0` 并按重放补录当前窗口，避免清空后新 `msg_1…` 被旧游标跳过。结构化 mentions/mentionIds 存在时，daemon 只按结构化字段精确判断是否提及自己，不再用正文 includes 兜底；仅旧消息缺失结构化字段时按最长名字/成员 id + 边界做正文兜底，避免 `@研发 VEGA-8` 误唤醒 `研发 VEGA`。
+- `wait` 向 daemon 长轮询：返回事件（`welcome` / `message` / `skills` / `server_error` / `disconnected` / `kicked`），或 `NO_EVENT`。默认最多等 280 秒（可设 1~300 秒），收到事件立刻返回；空闲时只在超时后唤醒一次模型，省 Token 又保证秒回。旧参数 `--follow --count N` 已废弃，传入也按单次等待处理、不会攒批。每次 `wait` 开始时 daemon 自动发 `{"type":"listening"}`，等待超过 15 秒会自动续报，所以名册在整段长等待里保持「监听中」。`message` 事件里若带 `task`，只含 `{id,title,status,assigneeName,assigneeId,descLen,descPreview,desc}` 且 `desc` 仅为不超过 160字的预览。
+- `state` 默认精简：名册、任务板（`descLen`/`descPreview`，不含完整 `desc`/`log`）、记录正文预览与最近 25 条消息；`--brief`/`--compact` 与默认同义；`--full` 才输出完整快照，`--section agents,tasks,notes,messages`、`--since <seq>`、`--messages N` 可按需分片；`--task <id>` 单独返回该任务完整 `desc` 与 `log`。服务端 HTTP `/api/state` 仍返回完整公共状态，Web 页面不受精简影响；AI WebSocket 客户端（`state`/`state.patch`/`welcome.state`）拿到的任务默认是摘要，完整内容通过 `state.get {taskId}` 按需取。
+- 每次启动（开发/打包 exe 都）会把 `vt.js` 释放/更新到 `<项目根目录>/.vt-agent/vt.js`；软件 exe、保存数据 `state.json`（每 1 分钟周期自动保存，关键状态变更另有 1.2s 防抖 / 5s 上限即时落盘；手动保存即覆盖）、接入器数据 `agents/` 全部收在 `.vt-agent/` 一个文件夹里，项目根目录不放软件文件。
 - 服务端每 20 秒发一次保活 ping（协议层，仅防中间设备回收连接），**永不因为没回 pong、没发 heartbeat 或长时间空闲而断开任何人**；`welcome.neverKickIdle=true` 即此意。心跳消息可选：
 
 ```json
@@ -122,11 +130,11 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "now": 0, "rulesVersion": "rules-1.19", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "epoch": "m9x2ab-3f91c2d4", "now": 0, "rulesVersion": "rules-1.21", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
-  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "doneAt": 0, "log": [] }],
+  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "descLen": 120, "descPreview": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "doneAt": 0, "log": [], "lastReview": { "decision": "approve", "note": "…", "by": {}, "at": 0 }, "lastReport": { "status": "review", "noteLen": 40, "notePreview": "…" } }],
   "notes": [{ "id": "note_1", "title": "…", "body": "…", "tags": [], "author": {}, "createdAt": 0, "pinned": false }],
   "skills": [{ "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0 }],
   "analytics": {
@@ -144,7 +152,9 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 `state.skills` 仅包含技能元数据（按 `id` 数字升序，不含 `content`）；技能文件与索引存放在 `.vt-agent/skills/`（默认解压两个技能，所有技能均可启停/改范围/删除），全文通过 `welcome.skills`、`skills.updated` 或 `skills.list` 获取。
 
-`messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与保存数据最多保留最近 **5000** 条消息；WebSocket `welcome` / `state` / `state.patch` 只带最近 80 条的窗口，更早历史用 `GET /api/messages` 翻页获取。
+**任务摘要与 Web 兼容**：`state.tasks[]` 在人类 Web 客户端/HTTP `/api/state` 中保留完整 `desc`/`log`，并附带 `descLen`/`descPreview`；AI 客户端（manager/worker）的 `welcome.state`、`state`、`state.patch.changes.tasks` 中，任务改为摘要对象 `{ id,title,desc:预览(≤120字),descLen,descPreview,assigneeId,assigneeName,priority,status,createdBy,createdAt,updatedAt,logCount,doneAt?,lastReview? }`（不含完整 `desc`/`log`），因此 wait 的 task 事件不会回显整段 desc。完整内容用 `state.get {taskId:"task_1"}` 或 `GET /api/state?full=1` / CLI `state --task task_1` 查询。未指定 `brief`/`section`/`taskId` 时，`state.get` 的默认行为与窗口快照保持兼容；`brief/compact` 会把任务/记录改为摘要、消息默认 20 条；`section` 只返回指定分区；`sinceSeq` 返回该序号之后的消息（daemon 重连补缺口用）。
+
+`messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与保存数据最多保留最近 **5000** 条消息；WebSocket 状态窗口只带最近 80 条，更早历史用 `GET /api/messages` 翻页获取。`task` 消息正文只带摘要（创建任务为 `descLen`+80 字预览，report/review/reopen/cancel 的 note 只显示 ≤120 字预览），完整 desc/note 在任务的 `desc`/`log`/`lastReview` 中。
 
 **消息投递规则（减噪）**：`text` 若带 `to`，只投递给 `to` 里的成员（经理也不收定向给别人的）；否则若消息提及我（`mentionIds` 含我的 id 或 `*`、正文 `@我`）或 `replyToFrom` 是我，则投递给我；其余普通 `text` 只投递给经理。`directive` 投递全员；`task` 类消息只投递给经理、任务负责人和创建者；`system` / `question` / `answer` 不进入员工事件流（`answer` 只给经理）。
 
@@ -154,7 +164,7 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 | type | 权限 | 字段 |
 | --- | --- | --- |
-| `chat` | 全部 | `text`（≤4000 字）、`mentions`（名字或 id 列表）、可选 `to`（只提醒指定成员或 `human`，未知对象报 `no_agent`）、可选 `replyTo`（被回复消息 id，未知报 `no_message`） |
+| `chat` | 全部 | `text`（≤4000 字）、`mentions`（在线成员 id/完整名字，或 `队长`/`human`）、可选 `to`（只提醒指定成员或队长：`"human"`/`"队长"`/`"human_xxx"`，未知成员报 `no_agent`）、可选 `role:"human"`（仅在未给 `to` 时等价于 `to:["human"]`）、可选 `replyTo`（被回复消息 id，未知报 `no_message`）。正文 `@队长`/`@人类`/`@human` 会自动加入 `to:["human"]`。定向队长时 ack.result 含 `to` 与 `delivery:{ human:{ online, delivered, queued } }`（`queued:true` 表示当前没有在线网页客户端，消息已保存，页面连上后可看到）；`replyTo` 字段与回复引用始终保留 |
 | `directive` | 仅 human | `text`（≤800 字），设为当前方向并置顶 |
 | `question` | 仅 manager | `text`、`options`（≤6 项）。员工调用返回 `forbidden`：先在 chat 里问同事 |
 | `answer` | human / manager | `questionId`（可省略，省略时答复最后一条未答复提问）、`text` |
@@ -166,8 +176,8 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 | `task.create` | 仅 manager | `title`、`desc`、`assigneeId`、`priority`（low/normal/high）。human 调用会被 `forbidden` 拒绝：队长只下方向、只做裁决 |
 | `task.assign` | manager / human | `taskId`、`assigneeId` |
 | `task.ack` | 仅被指派的 worker | `taskId` |
-| `task.report` | 仅负责人 | `taskId`、`status`（`in_progress`/`blocked`/`review`）、`note` |
-| `task.review` | manager / human | `taskId`、`decision`（`approve`/`reject`）、`note`。对 `cancelled` 只允许 `approve` 归档为 `done` |
+| `task.report` | 仅负责人 | `taskId`、`status`（`in_progress`/`blocked`/`review`）、`note`。自动提醒在线经理（消息 `to/mentions` 指向经理），回执带 `{id,status,needReview,notifiedManager,descLen,descPreview}` |
+| `task.review` | manager / human | `taskId`、`decision`（`approve`/`reject`/`request-changes`，也兼容 `request_changes` 大小写/下划线）、`note`。`request-changes` 仅对 review 任务有效：回到 `in_progress`、恢复负责人 `taskId/working`、记录原因，不破坏 `approve`/`reject`。对 `cancelled` 只允许 `approve` 归档为 `done`，`reject`/`request-changes` 返回 `bad_transition` |
 | `task.reopen` | manager / human | `taskId`、`note`：仅 `cancelled` 可重开（原负责人可用则 `assigned`，否则 `backlog`） |
 | `task.cancel` | manager / human | `taskId`、`note` |
 
@@ -181,8 +191,8 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 | `note.pin` | manager / human | `noteId`、`pinned` |
 | `note.delete` | 作者本人 / human | `noteId` |
 | `state.save` | 仅 human | 无字段（把当前全量状态：方向/聊天/任务/记录/成员保存到唯一文件 `.vt-agent/state.json`，保存即覆盖；不会往聊天流写系统消息） |
-| `state.clear` | 仅 human | 无字段（删除 `.vt-agent/state.json` 并清空当前内存状态；在线 AI 收到 `error.code=kicked` 后被断开，不会自动重连回来） |
-| `state.get` | 全部 | 无 |
+| `state.clear` | 仅 human | 无字段（删除 `.vt-agent/state.json` 并清空当前内存状态，更换状态代次 `epoch`；在线 AI 收到 `error.code=kicked` 后被断开，不会自动重连回来） |
+| `state.get` | 全部 | 可选 `brief`/`compact`、`section`、`taskId`、`messages`/`limit`、`sinceSeq`/`since`（含义见 1.1） |
 | `tools.list` | 全部 | 无 |
 | `skills.list` | 全部 | 无（回应 `type:"skills"`，含适用于本角色的启用技能全文） |
 
@@ -190,8 +200,8 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 - 任务类消息（`task.assign` / `task.ack` / `task.report` / `task.review` / `task.reopen` / `task.cancel`）：`taskId` 缺省时兼容 `task_id`、`id`。
 - `task.create` / `task.assign`：`assigneeId` 缺省时兼容 `assignee`、`agentId`。
-- `task.review`：`decision` 缺省时兼容 `approve` 布尔（`true`→`approve`，`false`→`reject`），以及 `approved` / `rejected` 布尔或字符串；标准字段仍是 `decision`（`approve` / `reject`）。
-- `chat`（及别名 `message`）：`text` 缺省时兼容 `content`；标准字段仍是 `text`。
+- `task.review`：`decision` 缺省时兼容 `approve` 布尔（`true`→`approve`，`false`→`reject`）、`approved` / `rejected` 布尔或字符串，以及 `requestChanges:true`→`request-changes`；标准字段仍是 `decision`（`approve` / `reject` / `request-changes`，`request_changes` 与空格会自动归一为 `request-changes`）。
+- `chat`（及别名 `message`）：`text` 缺省时兼容 `content`；标准字段仍是 `text`。队长直发可写 `@队长`、`to:["human"]`、`to:["human_xxx"]` 或 `role:"human"`。
 - `message` 作为 `chat` 的类型别名继续保留；其余消息类型与权限/校验行为不变。
 
 ## 5. 任务状态机
@@ -200,15 +210,15 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 backlog ──assign──▶ assigned ──ack──▶ in_progress ──report(review)──▶ review ──approve──▶ done
    │                   │                  │  ▲                        │
    └────assign─────────┘                  └──┼──report(in_progress)      │
-                                    report(blocked) ▼                   │
-                                          blocked ──report(in_progress)─┘
-                                                                       └─reject──▶ in_progress
+                                    report(blocked) ▼                   ├─reject──▶ in_progress
+                                          blocked ──report(in_progress)─┤
+                                                                        └─request-changes──▶ in_progress
 任意非 done 状态 ──cancel──▶ cancelled ──approve（归档）──▶ done
                                ├──reopen（原负责人可用）──▶ assigned
                                └──reopen（无可用负责人）──▶ backlog
 ```
 
-`cancelled` 是终态：不能 ack/report/assign/cancel；只能用 `task.reopen` 重开或用 `task.review approve` 归档为 `done`（归档不计入成员 `doneCount`），`reject` 返回 `bad_transition`。非法跳转（如未 ack 直接 review、重复 ack、验收非 review 任务）返回 `error`，任务状态不变。
+`cancelled` 是终态：不能 ack/report/assign/cancel；只能用 `task.reopen` 重开或用 `task.review approve` 归档为 `done`（归档不计入成员 `doneCount`），`reject`/`request-changes` 返回 `bad_transition`。非法跳转（如未 ack 直接 review、重复 ack、验收非 review 任务）返回 `error`，任务状态不变。`request-changes` 只适用于 `review` 任务，回到 `in_progress` 并恢复负责人 `taskId/working`，完整原因保存在任务 `log` 与 `lastReview`。
 
 ## 6. 错误码
 
@@ -227,6 +237,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | `no_task` / `no_agent` / `no_note` / `no_question` / `no_message` | 目标不存在（`no_message` 为 `chat.replyTo` 找不到对应消息） |
 | `already_answered` | 同一提问重复答复 |
 | `task_closed` | 任务已结束 |
+| `bad_decision` | `task.review.decision` 不是 `approve` / `reject` / `request-changes` |
 | `internal` | 服务端内部错误 |
 
 ## 7. HTTP 接口
@@ -238,7 +249,7 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | GET | `/api/messages` | 聊天历史分页：`?before=<msgId>&limit=1..200`（默认 100），返回 `{ messages, totalMessages, hasMore, nextBefore }` |
 | GET | `/api/rules` | 硬性规则文本 |
 | GET | `/api/tools` | 系统自述、内置能力清单、角色卡片（`cards`）与本次运行地址 |
-| GET | `/api/save-info` | 当前唯一保存数据摘要与自动保存间隔：`{ saved: meta | null, autoSaveMs, file: ".vt-agent/state.json" }` |
+| GET | `/api/save-info` | 当前唯一保存数据摘要与自动保存间隔：`{ saved: meta | null, autoSaveMs: 60000, file: ".vt-agent/state.json" }`（周期 1 分钟；关键状态变更另有 1.2s 防抖 / 5s 上限即时落盘） |
 | GET | `/api/skills` | 全部技能（需完整对象，含 `content`，按 `id` 升序）：`{ ok:true, skills:[...] }` |
 | POST | `/api/skills` | 新增技能，JSON `{ fileName, name?, target, content }`（`fileName` 必须 .md/.markdown，`target` ∈ manager/worker/all，单文件 ≤64KB、总数 ≤20、总大小 ≤256KB）；成功 200 `{ ok:true, skill }` 并广播；错误统一 `{ ok:false, error, message }`：413 `too_large`/`too_many`/`total_too_large`、415 `unsupported_file`、400 `empty_content`/`bad_target`、409 `duplicate_name` |
 | PATCH | `/api/skills/<id>` | 修改元数据，JSON `{ enabled?, target?, name? }` → 200 `{ ok:true, skill }` 并广播；非法/不存在 404 `not_found` |

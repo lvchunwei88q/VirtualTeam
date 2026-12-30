@@ -38,10 +38,58 @@ function latestMsgSeq() {
   return store.msgSeqOf(msgs[msgs.length - 1].id);
 }
 
-function sendFullState(client, extra) {
+function humanOnlineCount() {
+  let n = 0;
+  for (const c of clients) {
+    if (c.role === 'human' && !c.kicked && c.ws.readyState === c.ws.OPEN) n += 1;
+  }
+  return n;
+}
+
+function onlineManager() {
+  return store.state.agents.find((a) => a.role === 'manager' && a.online && !a.archived) || null;
+}
+
+/** 给 AI 成员的事件/状态瘦身：任务只给摘要（descLen/descPreview，不回显完整 desc/log）；Web 人类客户端仍拿完整公共状态 */
+function agentStateView(pub) {
+  if (!pub || !Array.isArray(pub.tasks)) return pub;
+  return {
+    ...pub,
+    tasks: pub.tasks.map((t) => {
+      // publicState({brief:true}) 已返回摘要任务：保留原 descLen/descPreview，避免二次截断
+      if (t && !Array.isArray(t.log) && t.logCount !== undefined && t.descLen !== undefined && t.descPreview !== undefined) return t;
+      return store.taskSummary(t);
+    }),
+  };
+}
+
+function stateViewForClient(client, pub) {
+  return client && client.role === 'human' ? pub : agentStateView(pub);
+}
+
+function sendFullState(client, extra, opts = {}) {
   client.rev = broadcastRev;
-  const payload = { type: 'state', rev: broadcastRev, state: store.publicState({ messageLimit: store.MESSAGE_WINDOW }), ...(extra || {}) };
-  send(client, payload);
+  const stateOpts = {};
+  const isTaskQuery = opts.taskId !== undefined && opts.taskId !== null && String(opts.taskId).trim() !== '';
+  if (opts.brief || opts.compact) stateOpts.brief = true;
+  if (opts.section !== undefined) stateOpts.section = opts.section;
+  if (isTaskQuery) stateOpts.taskId = String(opts.taskId).trim();
+  if (opts.messages !== undefined || opts.messageLimit !== undefined) {
+    const raw = opts.messages !== undefined ? opts.messages : opts.messageLimit;
+    const n = Number(raw);
+    if (Number.isFinite(n)) stateOpts.messageLimit = Math.max(0, Math.trunc(n));
+  }
+  if (opts.since !== undefined || opts.sinceSeq !== undefined) {
+    const raw = opts.since !== undefined ? opts.since : opts.sinceSeq;
+    const n = Number(raw);
+    if (Number.isFinite(n)) stateOpts.sinceSeq = Math.max(0, Math.trunc(n));
+  }
+  const hasMessageRange = stateOpts.messageLimit !== undefined || stateOpts.sinceSeq !== undefined;
+  if (!hasMessageRange && !stateOpts.brief && !isTaskQuery) stateOpts.messageLimit = store.MESSAGE_WINDOW;
+  let pub = store.publicState(stateOpts);
+  // 按任务查询时即使是 AI 也给完整 desc/log；普通快照按角色裁剪任务摘要
+  if (!isTaskQuery) pub = stateViewForClient(client, pub);
+  send(client, { type: 'state', rev: broadcastRev, state: pub, ...(extra || {}) });
 }
 
 /** 分析数据比较时忽略每次都会变化的 generatedAt，只有真实统计变化才触发 state.patch */
@@ -121,10 +169,12 @@ function flushBroadcast() {
     broadcastRev += 1;
     lastSnapshot = diff;
     lastBroadcastMsgSeq = curMsgSeq;
-    const payload = { type: 'state', rev: broadcastRev, state: pub };
+    const payload = { type: 'state', rev: broadcastRev };
     if (reset) payload.reset = true;
-    broadcast(payload);
-    for (const c of clients) c.rev = broadcastRev;
+    for (const c of clients) {
+      send(c, { ...payload, state: stateViewForClient(c, pub) });
+      c.rev = broadcastRev;
+    }
     maybeScheduleSave(pub);
     return;
   }
@@ -157,7 +207,14 @@ function flushBroadcast() {
   for (const client of clients) {
     if (client.ws.readyState !== client.ws.OPEN) continue;
     if (client.rev === prevRev) {
-      send(client, basePayload);
+      // AI 成员拿任务摘要（防 wait 事件回显整段 desc/log）；Web 人类拿完整公共状态
+      const payload = client.role === 'human' || !basePayload.changes.tasks
+        ? basePayload
+        : {
+            ...basePayload,
+            changes: { ...basePayload.changes, tasks: basePayload.changes.tasks.map((t) => store.taskSummary(t)) },
+          };
+      send(client, payload);
       client.rev = broadcastRev;
     } else {
       // 该客户端没有上一版快照（刚好重连/漏版本）：发全量兜底
@@ -278,7 +335,8 @@ function welcomeFor(client) {
     workspace: info.workspace,
     endpoint: info.endpoint,
     rev: broadcastRev,
-    state: store.publicState({ messageLimit: store.MESSAGE_WINDOW }),
+    epoch: store.state.epoch,
+    state: stateViewForClient(client, store.publicState({ messageLimit: store.MESSAGE_WINDOW })),
     rules: { version: RULES.VERSION, text: RULES.text(info.rt) },
     tools: CAPS.TOOLS,
     // 适用于该角色的已启用技能全文（manager/worker 按 target 过滤；human 拿全部已启用）
@@ -347,8 +405,12 @@ function normalizeAliases(msg) {
       if (typeof msg.approve === 'boolean') msg.decision = msg.approve ? 'approve' : 'reject';
       else if (typeof msg.approved === 'boolean') msg.decision = msg.approved ? 'approve' : 'reject';
       else if (typeof msg.rejected === 'boolean') msg.decision = msg.rejected ? 'reject' : 'approve';
+      else if (typeof msg.requestChanges === 'boolean' && msg.requestChanges) msg.decision = 'request-changes';
       else if (typeof msg.approved === 'string') msg.decision = msg.approved;
       else if (typeof msg.rejected === 'string') msg.decision = msg.rejected;
+    }
+    if (msg.decision !== undefined && msg.decision !== null) {
+      msg.decision = String(msg.decision).trim().toLowerCase().replace(/[\s_]+/g, '-');
     }
   }
   return msg;
@@ -358,12 +420,16 @@ function normalizeAliases(msg) {
 
 function handleChat(client, msg) {
   const text = store.cleanText(msg.text, 4000);
+  let to = msg.to;
+  const hasTo = Array.isArray(to) ? to.length > 0 : to !== undefined && to !== null && String(to).trim() !== '';
+  // 队长直发：支持 @队长 / to:["human"] / to:["human_xxx"] / role:"human"
+  if (!hasTo && String(msg.role || '').trim().toLowerCase() === 'human') to = ['human'];
   const m = store.pushMessage({
     from: actor(client),
     kind: 'text',
     text,
     mentions: msg.mentions,
-    to: msg.to,
+    to,
     replyTo: msg.replyTo,
   });
   const n = store.msgSeqOf(m.id);
@@ -372,6 +438,10 @@ function handleChat(client, msg) {
   if (m.mentionIds && m.mentionIds.length) out.mentionIds = m.mentionIds;
   if (m.to && m.to.length) out.to = m.to;
   if (m.replyTo) out.replyTo = m.replyTo;
+  if (m.to && m.to.includes('human')) {
+    const online = humanOnlineCount();
+    out.delivery = { human: { online, delivered: online > 0, queued: online === 0 } };
+  }
   return out;
 }
 
@@ -415,15 +485,30 @@ function handleTaskCreate(client, msg) {
     priority: msg.priority,
     creator: actor(client),
   });
+  const desc = String(task.desc || '');
+  const descLen = desc.length;
+  const descPreview = store.previewText(desc, 80);
+  const descNote = desc ? `（描述 ${descLen} 字${descPreview ? '：' + descPreview : ''}）` : '';
+  const mention = task.assigneeId ? { to: [task.assigneeId], mentions: [task.assigneeId] } : {};
   store.pushMessage({
     from: actor(client),
     kind: 'task',
     text: task.assigneeName
-      ? `下发任务「${task.title}」→ @${task.assigneeName}${task.desc ? '：' + task.desc : ''}`
-      : `登记任务「${task.title}」（待指派）${task.desc ? '：' + task.desc : ''}`,
+      ? `下发任务「${task.title}」→ @${task.assigneeName}${descNote}`
+      : `登记任务「${task.title}」（待指派）${descNote}`,
     taskId: task.id,
+    ...mention,
   });
-  send(client, { type: 'task.created', id: task.id });
+  send(client, {
+    type: 'task.created',
+    id: task.id,
+    title: task.title,
+    status: task.status,
+    descLen,
+    descPreview,
+    assigneeId: task.assigneeId || null,
+    assigneeName: task.assigneeName || null,
+  });
   const assignee = task.assigneeId && store.state.agents.find((a) => a.id === task.assigneeId);
   if (assignee) store.setStatus(assignee, 'working', task.title);
 }
@@ -453,66 +538,122 @@ function handleTaskAssign(client, msg) {
     kind: 'task',
     text: `任务「${task.title}」改派给 @${task.assigneeName}`,
     taskId: task.id,
+    to: [task.assigneeId],
+    mentions: [task.assigneeId],
   });
+  return { id: task.id, status: task.status, assigneeId: task.assigneeId, assigneeName: task.assigneeName };
 }
 
 function handleTaskAck(client, msg) {
   if (!requireRole(client, ['worker'], '确认任务')) return;
   if (!requireTaskId(client, msg)) return;
   const task = store.ackTask(msg.taskId, client.agent);
-  store.pushMessage({ from: actor(client), kind: 'task', text: `已确认任务「${task.title}」，开始执行`, taskId: task.id });
+  const mgr = onlineManager();
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: `已确认任务「${task.title}」，开始执行`,
+    taskId: task.id,
+    ...(mgr ? { to: [mgr.id], mentions: [mgr.id] } : {}),
+  });
+  return { id: task.id, status: task.status };
 }
 
 function handleTaskReport(client, msg) {
   if (!requireRole(client, ['worker'], '回报任务')) return;
   if (!requireTaskId(client, msg)) return;
   const task = store.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note });
+  const notePreview = store.previewText(msg.note, 120);
   const text =
     task.status === 'review'
-      ? `任务「${task.title}」完成，已提交验收`
+      ? `任务「${task.title}」完成，已提交验收${notePreview ? '：' + notePreview : ''}`
       : task.status === 'blocked'
-        ? `任务「${task.title}」受阻：${msg.note || '需要支援'}`
-        : `任务「${task.title}」进展：${msg.note || '进行中'}`;
-  store.pushMessage({ from: actor(client), kind: 'task', text, taskId: task.id });
+        ? `任务「${task.title}」受阻：${notePreview || '需要支援'}`
+        : `任务「${task.title}」进展：${notePreview || '进行中'}`;
+  const mgr = onlineManager();
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text,
+    taskId: task.id,
+    ...(mgr ? { to: [mgr.id], mentions: [mgr.id] } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    needReview: task.status === 'review',
+    descLen: String(task.desc || '').length,
+    descPreview: store.previewText(task.desc, 80),
+    notifiedManager: mgr ? mgr.id : null,
+  };
 }
 
 function handleTaskReview(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '验收任务')) return;
   if (!requireTaskId(client, msg)) return;
-  const decision = String(msg.decision || '').trim().toLowerCase();
-  if (!['approve', 'reject'].includes(decision)) {
-    return error(client, 'bad_decision', 'decision 只能是 approve 或 reject', msg.type, { clientSeq: msg.clientSeq });
+  const decision = String(msg.decision || '').trim().toLowerCase().replace(/[\s_]+/g, '-');
+  if (!['approve', 'reject', 'request-changes'].includes(decision)) {
+    return error(client, 'bad_decision', 'decision 只能是 approve、reject 或 request-changes', msg.type, { clientSeq: msg.clientSeq });
   }
   const approve = decision === 'approve';
   const wasCancelled = (store.getTask(msg.taskId) || {}).status === 'cancelled';
-  const task = store.reviewTask(msg.taskId, actor(client), approve, msg.note);
+  const task = store.reviewTask(msg.taskId, actor(client), decision, msg.note);
+  const notePreview = store.previewText(msg.note, 120);
   const text =
     wasCancelled && task.status === 'done'
-      ? `归档已终止任务「${task.title}」${msg.note ? '：' + msg.note : ''}`
-      : approve
-        ? `验收通过「${task.title}」`
-        : `退回返工「${task.title}」${msg.note ? '：' + msg.note : ''}`;
-  store.pushMessage({ from: actor(client), kind: 'task', text, taskId: task.id });
+      ? `归档已终止任务「${task.title}」${notePreview ? '：' + notePreview : ''}`
+      : decision === 'approve'
+        ? `验收通过「${task.title}」${notePreview ? '：' + notePreview : ''}`
+        : decision === 'request-changes'
+          ? `要求修改「${task.title}」${notePreview ? '：' + notePreview : ''}`
+          : `退回返工「${task.title}」${notePreview ? '：' + notePreview : ''}`;
+  const assignee = task.assigneeId ? [task.assigneeId] : [];
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text,
+    taskId: task.id,
+    ...(assignee.length ? { to: assignee, mentions: assignee } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    decision,
+    assigneeId: task.assigneeId || null,
+    assigneeName: task.assigneeName || null,
+  };
 }
 
 function handleTaskReopen(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '重开任务')) return;
   if (!requireTaskId(client, msg)) return;
   const task = store.reopenTask(msg.taskId, actor(client), msg.note);
+  const notePreview = store.previewText(msg.note, 120);
+  const assignee = task.assigneeId ? [task.assigneeId] : [];
   store.pushMessage({
     from: actor(client),
     kind: 'task',
-    text: `重开任务「${task.title}」${task.assigneeName ? `→ @${task.assigneeName}` : '（待重新指派）'}${msg.note ? '：' + msg.note : ''}`,
+    text: `重开任务「${task.title}」${task.assigneeName ? `→ @${task.assigneeName}` : '（待重新指派）'}${notePreview ? '：' + notePreview : ''}`,
     taskId: task.id,
+    ...(assignee.length ? { to: assignee, mentions: assignee } : {}),
   });
-  return { id: task.id, status: task.status, assigneeName: task.assigneeName || null };
+  return { id: task.id, status: task.status, assigneeName: task.assigneeName || null, assigneeId: task.assigneeId || null };
 }
 
 function handleTaskCancel(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '终止任务')) return;
   if (!requireTaskId(client, msg)) return;
   const task = store.cancelTask(msg.taskId, actor(client), msg.note);
-  store.pushMessage({ from: actor(client), kind: 'task', text: `终止任务「${task.title}」`, taskId: task.id });
+  const notePreview = store.previewText(msg.note, 120);
+  const assignee = task.assigneeId ? [task.assigneeId] : [];
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: `终止任务「${task.title}」${notePreview ? '：' + notePreview : ''}`,
+    taskId: task.id,
+    ...(assignee.length ? { to: assignee, mentions: assignee } : {}),
+  });
+  return { id: task.id, status: task.status };
 }
 
 function handleStatus(client, msg) {
@@ -689,7 +830,18 @@ function attach(server) {
         }
         if (!client.role) return error(client, 'not_joined', '请先发送 hello');
         if (msg.type === 'state.get') {
-          sendFullState(client);
+          const opts = {};
+          if (msg.brief === true || msg.compact === true) opts.brief = true;
+          if (msg.section !== undefined || msg.sections !== undefined) opts.section = msg.section !== undefined ? msg.section : msg.sections;
+          if (msg.messages !== undefined || msg.limit !== undefined) opts.messages = msg.messages !== undefined ? msg.messages : msg.limit;
+          if (msg.since !== undefined || msg.sinceSeq !== undefined) opts.since = msg.since !== undefined ? msg.since : msg.sinceSeq;
+          const rawTaskId = msg.taskId !== undefined ? msg.taskId : msg.task;
+          if (rawTaskId !== undefined && rawTaskId !== null && String(rawTaskId).trim() !== '') {
+            const tid = String(rawTaskId).trim();
+            if (!store.getTask(tid)) return error(client, 'no_task', '找不到该任务', msg.type, { clientSeq: curSeq });
+            opts.taskId = tid;
+          }
+          sendFullState(client, null, opts);
           if (curSeq !== undefined) send(client, { type: 'ack', clientSeq: curSeq, of: msg.type, ok: true, result: null });
           return;
         }

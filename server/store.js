@@ -19,9 +19,15 @@ function msgSeqOf(id) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** 状态代次：区分“同一存档/重启”和“清空后重新从 msg_1 计数”，供接入器判断游标是否失效 */
+function newEpoch() {
+  return Date.now().toString(36) + '-' + crypto.randomBytes(4).toString('hex');
+}
+
 /** 全内存状态：进程退出即清零；可保存到 .vt-agent/state.json，下次启动自动恢复 */
 const state = {
   startedAt: Date.now(),
+  epoch: newEpoch(), // 状态代次：清空数据或首次加载无 epoch 的旧存档时更换
   directive: null, // { text, by, at }
   agents: [], // AI 成员（不含人类）
   messages: [], // 聊天/系统/提问消息
@@ -55,69 +61,158 @@ function cleanText(value, max = 4000) {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-/* ------------------------------------------------------------------ 消息 */
-
-function resolveAgentByRef(ref) {
-  const s = String(ref ?? '').trim();
-  if (!s) return null;
-  return state.agents.find((a) => a.id === s) || state.agents.find((a) => a.name === s) || null;
+/** 单行摘要：压缩空白并截断，用于消息/事件里避免回显整段 desc/note */
+function previewText(value, max = 120) {
+  const s = String(value ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
-/** 定向投递目标：成员 agent id / 精确名字 / human（队长）；返回 agent id 列表 */
+/* ------------------------------------------------------------------ 消息 */
+
+const HUMAN_WORDS = ['human', '队长', '人类'];
+const ALL_WORDS = ['all', '所有人', '全体'];
+
+function isHumanWord(ref) {
+  const s = String(ref ?? '').trim().replace(/^@+/, '');
+  return HUMAN_WORDS.includes(s) || HUMAN_WORDS.includes(s.toLowerCase());
+}
+
+/** 队长直发引用：固定词 human/队长/人类，或任何 human_xxx 账号 id */
+function isHumanRef(ref) {
+  const s = String(ref ?? '').trim().replace(/^@+/, '');
+  if (!s) return false;
+  if (isHumanWord(s)) return true;
+  return /^human_[0-9a-z._-]+$/i.test(s);
+}
+
+/**
+ * 成员引用解析：优先精确 agent id，其次精确名字；同名时优先在线且未归档成员。
+ * opts.onlineOnly 时只返回在线且未归档成员（@ 提及绝不命中原旧离线成员）。
+ */
+function resolveAgentByRef(ref, opts = {}) {
+  const s = String(ref ?? '').trim().replace(/^@+/, '');
+  if (!s) return null;
+  const byId = state.agents.find((a) => a.id === s);
+  if (byId) {
+    if (opts.onlineOnly && (!byId.online || byId.archived)) return null;
+    return byId;
+  }
+  const sameName = state.agents.filter((a) => a.name === s);
+  if (!sameName.length) return null;
+  if (opts.onlineOnly) {
+    const online = sameName.filter((a) => a.online && !a.archived);
+    return online.length ? online[online.length - 1] : null;
+  }
+  return sameName.find((a) => a.online && !a.archived) || sameName[sameName.length - 1];
+}
+
+/** 定向投递目标：成员 agent id / 精确名字 / human（队长）；返回 agent id 或 'human' 列表 */
 function resolveTargets(to) {
   const arr = Array.isArray(to) ? to : to !== undefined && to !== null && to !== '' ? [to] : [];
   const out = [];
   for (const raw of arr.slice(0, 12)) {
-    const s = String(raw ?? '').trim();
+    const s = String(raw ?? '').trim().replace(/^@+/, '');
     if (!s) continue;
-    if (['human', '队长', '人类'].includes(s)) {
-      out.push('human');
+    if (isHumanRef(s)) {
+      if (!out.includes('human')) out.push('human');
       continue;
     }
     const a = resolveAgentByRef(s);
-    if (!a) fail('no_agent', `to 找不到成员：${s}（请用成员 agent id 或完整名字）`);
+    if (!a) fail('no_agent', `to 找不到成员：${s}（请用成员 agent id、完整名字，或 human/队长 发给队长）`);
     if (!out.includes(a.id)) out.push(a.id);
   }
   return out;
 }
 
-/** 结构化 @：显式 mentions + 正文里的 @名字 都解析成 mentionIds，投递判断不靠文本模糊匹配 */
+function mentionBoundaryOk(next) {
+  return !next || !/[A-Za-z0-9_-]/.test(next);
+}
+
+function bodyHasAtWord(body, word, flags = '') {
+  const esc = String(word).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('@' + esc + '(?![A-Za-z0-9_-])', flags).test(body);
+}
+
+/**
+ * 结构化 @：显式 mentions + 正文里的 @名字/@agent_id/@队长 都解析成精确 mentionIds。
+ * 规则：完整名字精确匹配优先；正文按 @ 位置做最长匹配；前缀匹配只命中在线且未归档成员；
+ * 支持按 agent id 点名；旧离线/归档成员绝不进入 mentionIds；mentions/mentionIds 去重。
+ */
 function resolveMentions(mentions, text) {
-  const names = new Map();
+  const names = [];
   const ids = [];
-  const addAgent = (a) => {
-    if (!names.has(a.id)) names.set(a.id, a.name);
-    if (!ids.includes(a.id)) ids.push(a.id);
+  let human = false;
+  const addName = (name) => {
+    if (name && !names.includes(name)) names.push(name);
   };
-  const addAll = () => {
-    if (!ids.includes('*')) ids.push('*');
+  const addId = (id) => {
+    if (id && !ids.includes(id)) ids.push(id);
+  };
+  const addAgent = (a) => {
+    if (!a) return;
+    addId(a.id);
+    addName(a.name);
+  };
+  const addAll = () => addId('*');
+  const addHuman = (label) => {
+    human = true;
+    addId('human');
+    addName(label || '队长');
   };
   const list = Array.isArray(mentions) ? mentions : mentions !== undefined && mentions !== null && mentions !== '' ? [mentions] : [];
   for (const raw of list.slice(0, 12)) {
-    const s = String(raw ?? '').trim();
+    const s = String(raw ?? '').trim().replace(/^@+/, '');
     if (!s) continue;
-    if (['all', '所有人', '全体'].includes(s)) {
+    if (ALL_WORDS.includes(s) || ALL_WORDS.includes(s.toLowerCase())) {
       addAll();
       continue;
     }
-    const a = resolveAgentByRef(s);
+    if (isHumanRef(s)) {
+      addHuman(isHumanWord(s) ? s : '队长');
+      continue;
+    }
+    const a = resolveAgentByRef(s, { onlineOnly: true });
     if (a) addAgent(a);
-    else if (!names.has('raw:' + s)) names.set('raw:' + s, s);
+    // 未匹配到在线成员的显式提及不写入 mentions/mentionIds，避免旧名字幽灵唤醒
   }
   const body = String(text || '');
   if (body.includes('@')) {
-    if (/@(所有人|全体|all)(?=$|[\s，,。.!！?？])/i.test(body)) addAll();
-    const sorted = state.agents.filter((a) => !a.archived && a.name).sort((a, b) => b.name.length - a.name.length);
-    for (const a of sorted) {
-      if (body.includes('@' + a.name)) addAgent(a);
+    if (/@(所有人|全体|all)(?![A-Za-z0-9_-])/i.test(body)) addAll();
+    if (bodyHasAtWord(body, '队长')) addHuman('队长');
+    if (bodyHasAtWord(body, '人类')) addHuman('人类');
+    if (bodyHasAtWord(body, 'human', 'i')) addHuman('human');
+    // 按 agent id 点名：@agent_9
+    const idRe = /@(agent_\d+)(?![A-Za-z0-9_-])/gi;
+    let m;
+    while ((m = idRe.exec(body))) {
+      const a = resolveAgentByRef(m[1], { onlineOnly: true });
+      if (a) addAgent(a);
+    }
+    // 正文 @名字：只在每个 @ 位置取最长匹配（在线且未归档成员），天然避免前缀短名重复命中
+    const candidates = state.agents
+      .filter((a) => a.online && !a.archived && a.name)
+      .sort((a, b) => b.name.length - a.name.length || String(a.id).localeCompare(String(b.id)));
+    if (candidates.length) {
+      for (let i = 0; i < body.length; i += 1) {
+        if (body[i] !== '@') continue;
+        const rest = body.slice(i + 1);
+        for (const a of candidates) {
+          if (rest.startsWith(a.name) && mentionBoundaryOk(rest[a.name.length])) {
+            addAgent(a);
+            break;
+          }
+        }
+      }
     }
   }
-  return { names: [...names.values()], ids };
+  return { names, ids, human };
 }
 
 function pushMessage({ from, kind = 'text', text, options, answer, taskId, mentions, to, replyTo }) {
   const resolved = resolveMentions(mentions, kind === 'text' ? text : '');
   const targets = resolveTargets(to);
+  if (resolved.human && !targets.includes('human')) targets.push('human');
   let replyParent = null;
   if (replyTo !== undefined && replyTo !== null && replyTo !== '') {
     const rid = String(replyTo).trim();
@@ -397,19 +492,60 @@ function reportTask(taskId, agent, { status, note }) {
     setStatus(agent, 'working', task.title);
   }
   taskLog(task, agent, `${labelOf(next)}${text ? '：' + text : ''}`);
-  if (text) pushMessage({ from: agent, kind: 'task', text: text, taskId: task.id });
+  task.lastReport = {
+    at: now(),
+    by: { id: agent.id, name: agent.name, role: agent.role },
+    status: next,
+    noteLen: text.length,
+    notePreview: previewText(text, 120),
+  };
   return task;
 }
 
-function reviewTask(taskId, by, approve, note) {
+function normalizeReviewDecision(decisionOrApprove) {
+  if (typeof decisionOrApprove === 'boolean') return decisionOrApprove ? 'approve' : 'reject';
+  const raw = String(decisionOrApprove ?? '').trim().toLowerCase().replace(/_/g, '-');
+  if (raw === 'approved' || raw === 'accept') return 'approve';
+  if (raw === 'rejected') return 'reject';
+  if (raw === 'request-changes' || raw === 'changes') return 'request-changes';
+  return raw;
+}
+
+/**
+ * 验收任务：
+ * - approve：review → done（cancelled 任务允许直接归档 done）
+ * - reject：review → in_progress，退回返工（兼容旧布尔调用 false）
+ * - request-changes：review → in_progress，要求修改并记录原因，不改变 approve/reject 语义
+ */
+function reviewTask(taskId, by, decisionOrApprove, note) {
   const task = getTask(taskId);
   if (!task) fail('no_task', '找不到该任务');
+  const decision = normalizeReviewDecision(decisionOrApprove);
+  if (!['approve', 'reject', 'request-changes'].includes(decision)) {
+    fail('bad_decision', 'decision 只能是 approve、reject 或 request-changes');
+  }
+  const approve = decision === 'approve';
+  const cleanNote = note ? cleanText(note, 2000) : '';
+  const reviewRecord = {
+    decision,
+    note: cleanNote,
+    by: { id: by.id, name: by.name, role: by.role },
+    at: now(),
+  };
   if (task.status === 'cancelled') {
     // 已终止任务允许经理/队长直接验收归档为 done，不必再让原负责人补 report
-    if (!approve) fail('bad_transition', '已终止的任务只能 approve 归档为 done，不能退回返工');
+    if (!approve) {
+      fail(
+        'bad_transition',
+        decision === 'reject'
+          ? '已终止的任务只能 approve 归档为 done，不能退回返工'
+          : '已终止的任务只能 approve 归档为 done，不能要求修改'
+      );
+    }
     task.status = 'done';
     task.doneAt = now();
-    taskLog(task, by, note ? `归档已终止任务：${note}` : '归档已终止任务');
+    task.lastReview = reviewRecord;
+    taskLog(task, by, cleanNote ? `归档已终止任务：${cleanNote}` : '归档已终止任务');
     return task;
   }
   if (task.status !== 'review') fail('bad_transition', '只有待验收的任务可以验收（已终止任务可 approve 归档）');
@@ -418,15 +554,23 @@ function reviewTask(taskId, by, approve, note) {
     task.status = 'done';
     task.doneAt = now();
     if (agent) agent.doneCount += 1;
-    taskLog(task, by, note ? `验收通过：${note}` : '验收通过');
+    taskLog(task, by, cleanNote ? `验收通过：${cleanNote}` : '验收通过');
+  } else if (decision === 'request-changes') {
+    task.status = 'in_progress';
+    if (agent) {
+      agent.taskId = task.id;
+      setStatus(agent, 'working', `需修改：${task.title}`);
+    }
+    taskLog(task, by, cleanNote ? `要求修改：${cleanNote}` : '要求修改');
   } else {
     task.status = 'in_progress';
     if (agent) {
       agent.taskId = task.id;
       setStatus(agent, 'working', task.title);
     }
-    taskLog(task, by, note ? `退回返工：${note}` : '退回返工');
+    taskLog(task, by, cleanNote ? `退回返工：${cleanNote}` : '退回返工');
   }
+  task.lastReview = reviewRecord;
   return task;
 }
 
@@ -540,12 +684,13 @@ function idSuffix(id, prefix) {
   return m ? Number(m[1]) : 0;
 }
 
-/** 清空当前内存里的全部状态（方向、聊天、任务、记录、成员），计数器和运行时间保留。 */
+/** 清空当前内存里的全部状态（方向、聊天、任务、记录、成员），计数器重置，状态代次更换（避免旧接入器游标跳过新 msg_1…）。 */
 function clearState() {
   counters.agent = 0;
   counters.msg = 0;
   counters.task = 0;
   counters.note = 0;
+  state.epoch = newEpoch();
   state.directive = null;
   state.agents = [];
   state.messages = [];
@@ -563,6 +708,7 @@ function exportState() {
   return JSON.parse(
     JSON.stringify({
       format: 3,
+      epoch: state.epoch,
       counters: { ...counters },
       directive: state.directive,
       agents: state.agents.map((a) => ({
@@ -593,6 +739,7 @@ function exportState() {
  */
 function loadState(saved) {
   clearState();
+  if (saved.epoch) state.epoch = String(saved.epoch);
   const inCounters = saved.counters || {};
   const maxOf = (arr, prefix) => (arr || []).reduce((m, x) => Math.max(m, idSuffix(x && x.id, prefix)), 0);
   counters.agent = Math.max(Number(inCounters.agent) || 0, maxOf(saved.agents, 'agent'));
@@ -749,25 +896,107 @@ function buildAnalytics() {
 
 /* ------------------------------------------------------------------ 对外快照 */
 
+/** 任务摘要（给 AI 客户端的事件/状态用）：绝不回显完整 desc/log，只给 descLen/descPreview；完整内容按任务 id 查 */
+function taskSummary(task, opts = {}) {
+  // 已摘要过的任务（没有 log 数组、带 descLen/descPreview/logCount）再次裁剪时必须保留原 descLen/descPreview，避免把预览长度当成全文长度二次截断
+  const alreadySummarized =
+    !Array.isArray(task.log) &&
+    task.logCount !== undefined &&
+    Number.isFinite(Number(task.descLen)) &&
+    typeof task.descPreview === 'string';
+  if (alreadySummarized) {
+    return {
+      ...task,
+      desc: task.descPreview,
+      descLen: Number(task.descLen),
+      descPreview: task.descPreview,
+    };
+  }
+  const previewLen = Number.isFinite(Number(opts.previewLen)) ? Math.max(20, Number(opts.previewLen)) : 120;
+  const desc = String(task.desc || '');
+  const descPreview = previewText(desc, previewLen);
+  const out = {
+    id: task.id,
+    title: task.title,
+    desc: descPreview,
+    descLen: desc.length,
+    descPreview,
+    assigneeId: task.assigneeId || null,
+    assigneeName: task.assigneeName || null,
+    priority: task.priority,
+    status: task.status,
+    createdBy: task.createdBy || null,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    logCount: Array.isArray(task.log) ? task.log.length : 0,
+  };
+  if (task.doneAt) out.doneAt = task.doneAt;
+  if (task.lastReview) {
+    out.lastReview = {
+      decision: task.lastReview.decision,
+      noteLen: String(task.lastReview.note || '').length,
+      notePreview: previewText(task.lastReview.note, previewLen),
+      by: task.lastReview.by,
+      at: task.lastReview.at,
+    };
+  }
+  return out;
+}
+
+/** 完整任务视图（Web 与按任务查询用）：保留全部原字段，并补充摘要元数据（向后兼容） */
+function fullTaskView(task) {
+  const desc = String(task.desc || '');
+  return {
+    ...task,
+    descLen: desc.length,
+    descPreview: previewText(desc, 120),
+  };
+}
+
+/**
+ * 公共状态快照。
+ * 默认（无参数）保持原有完整结构，Web 页面不受影响；
+ * opts.brief / opts.compact：任务/记录改为摘要、消息默认最近 20 条（省 Token）；
+ * opts.section：只返回指定分区；opts.taskId：只返回该任务的完整 desc 与 log，并带 task 字段。
+ */
 function publicState(opts = {}) {
+  const sectionsRaw = opts.sections !== undefined ? opts.sections : opts.section;
+  const sections = Array.isArray(sectionsRaw)
+    ? sectionsRaw.map((s) => String(s).trim()).filter(Boolean)
+    : typeof sectionsRaw === 'string'
+      ? sectionsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+      : null;
+  const want = (name) => !sections || sections.includes(name);
+  const brief = !!(opts.brief || opts.compact);
+  const taskIdRaw = opts.taskId !== undefined && opts.taskId !== null && opts.taskId !== '' ? opts.taskId : opts.task;
+  const taskId = taskIdRaw !== undefined && taskIdRaw !== null && String(taskIdRaw).trim() !== '' ? String(taskIdRaw).trim() : null;
+
   const since = Number.isFinite(Number(opts.sinceSeq)) ? Number(opts.sinceSeq) : null;
   const hasLimit = opts.messageLimit !== undefined && opts.messageLimit !== null && Number.isFinite(Number(opts.messageLimit));
-  const limit = hasLimit ? Math.max(0, Math.trunc(Number(opts.messageLimit))) : null;
+  let limit = hasLimit ? Math.max(0, Math.trunc(Number(opts.messageLimit))) : null;
+  if (brief && !hasLimit && since === null && taskId === null) limit = 20;
+
   let messages = state.messages;
   if (since !== null) messages = messages.filter((m) => msgSeqOf(m.id) > since);
+  if (taskId !== null) messages = messages.filter((m) => m.taskId === taskId);
   if (limit !== null) messages = limit === 0 ? [] : messages.slice(-limit);
   const totalMessages = state.messages.length;
-  return {
-    server: {
+
+  const out = {};
+  if (want('server')) {
+    out.server = {
       name: 'VirtualTeam',
       startedAt: state.startedAt,
+      epoch: state.epoch,
       now: now(),
       rulesVersion: RULES.VERSION,
       projectRoot: runtime.projectRoot,
       port: runtime.ctx.port,
-    },
-    directive: state.directive,
-    agents: state.agents.map((a) => ({
+    };
+  }
+  if (want('directive')) out.directive = state.directive;
+  if (want('agents')) {
+    out.agents = state.agents.map((a) => ({
       id: a.id,
       role: a.role,
       name: a.name,
@@ -784,14 +1013,31 @@ function publicState(opts = {}) {
       listenStaleMs: LISTEN_STALE_MS,
       doneCount: a.doneCount,
       archived: a.archived,
-    })),
-    messages,
-    totalMessages,
-    tasks: state.tasks,
-    notes: state.notes,
-    skills: skillsStore.skillsMeta(),
-    analytics: buildAnalytics(),
-  };
+    }));
+  }
+  if (want('messages')) {
+    out.messages = messages;
+    out.totalMessages = totalMessages;
+  }
+  if (want('tasks')) {
+    let tasks = state.tasks;
+    if (taskId !== null) tasks = tasks.filter((t) => t.id === taskId);
+    out.tasks = taskId !== null || !brief ? tasks.map(fullTaskView) : tasks.map((t) => taskSummary(t));
+    if (taskId !== null) out.task = out.tasks[0] || null;
+  }
+  if (want('notes')) {
+    out.notes = !brief
+      ? state.notes
+      : state.notes.map((n) => ({
+          ...n,
+          body: previewText(n.body, 300),
+          bodyLen: String(n.body || '').length,
+          bodyPreview: previewText(n.body, 120),
+        }));
+  }
+  if (want('skills')) out.skills = skillsStore.skillsMeta();
+  if (want('analytics')) out.analytics = buildAnalytics();
+  return out;
 }
 
 module.exports = {
@@ -801,6 +1047,7 @@ module.exports = {
   now,
   nextId,
   cleanText,
+  previewText,
   pushMessage,
   system,
   findAgentByToken,
@@ -825,6 +1072,7 @@ module.exports = {
   cancelTask,
   resolveTargets,
   resolveMentions,
+  isHumanRef,
   msgSeqOf,
   labelOf,
   addNote,
@@ -839,6 +1087,8 @@ module.exports = {
   hasContent,
   exportState,
   loadState,
+  taskSummary,
+  fullTaskView,
   publicState,
   PRIORITIES,
   TASK_STATUS,

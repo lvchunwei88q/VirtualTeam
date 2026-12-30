@@ -8,13 +8,14 @@ const runtime = require('./runtime');
 /**
  * 唯一一份保存数据：<项目根>/.vt-agent/state.json，保存即覆盖，不需要名字、没有多存档。
  * - 启动时自动读取恢复
- * - 每 10 分钟自动保存（可用 VT_AUTOSAVE_MS 环境变量覆盖，仅测试用）
+ * - 每 1 分钟周期自动保存（可用 VT_AUTOSAVE_MS 环境变量覆盖，仅测试用）
+ * - 关键状态变更另外走 scheduleSave 短延迟落盘（1.2s 防抖 / 5s 上限）
  * - 也可手动“保存”
  * - “清空”会重置内存状态并删除这份保存数据
  */
 const AUTO_SAVE_MS = Number(process.env.VT_AUTOSAVE_MS) > 0
   ? Number(process.env.VT_AUTOSAVE_MS)
-  : 10 * 60 * 1000;
+  : 60 * 1000;
 
 const FILE = path.join(runtime.vtDir, 'state.json');
 
