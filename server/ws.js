@@ -19,6 +19,7 @@ let lastBroadcastMsgSeq = 0;
 let broadcastTimer = null;
 let forceFullNext = false;
 let forceResetNext = false;
+let lastDurableJson = null;
 
 function send(client, payload) {
   if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(payload));
@@ -43,6 +44,13 @@ function sendFullState(client, extra) {
   send(client, payload);
 }
 
+/** 分析数据比较时忽略每次都会变化的 generatedAt，只有真实统计变化才触发 state.patch */
+function analyticsFingerprint(analytics) {
+  if (!analytics) return '';
+  const { generatedAt, ...rest } = analytics;
+  return JSON.stringify(rest);
+}
+
 /** 上一次广播的可比较序列化快照（防止状态对象被原地修改导致比较失效） */
 function snapshotForDiff(pub) {
   return {
@@ -51,8 +59,48 @@ function snapshotForDiff(pub) {
     tasksJson: JSON.stringify(pub.tasks),
     notesJson: JSON.stringify(pub.notes),
     skillsJson: JSON.stringify(pub.skills),
+    analyticsJson: analyticsFingerprint(pub.analytics),
     totalMessages: pub.totalMessages,
   };
+}
+
+/**
+ * 需要落盘的真实状态指纹：忽略 listening/lastWaitAt/lastSeen 等瞬时保活字段，
+ * 避免 listening 心跳每 25 秒触发一次写盘。
+ */
+function durableFingerprint(pub) {
+  const agents = (pub.agents || []).map((a) => ({
+    id: a.id,
+    role: a.role,
+    name: a.name,
+    duty: a.duty,
+    caps: a.caps,
+    online: a.online,
+    status: a.status,
+    detail: a.detail,
+    taskId: a.taskId,
+    connectedAt: a.connectedAt,
+    doneCount: a.doneCount,
+    archived: a.archived,
+  }));
+  const msgs = pub.messages || [];
+  return JSON.stringify({
+    directive: pub.directive,
+    agents,
+    tasks: pub.tasks,
+    notes: pub.notes,
+    skills: pub.skills,
+    totalMessages: pub.totalMessages,
+    lastMessageId: msgs.length ? msgs[msgs.length - 1].id : null,
+  });
+}
+
+/** 只有真实状态变化且有内容时才安排短延迟自动保存 */
+function maybeScheduleSave(pub) {
+  const durable = durableFingerprint(pub);
+  if (durable === lastDurableJson) return;
+  lastDurableJson = durable;
+  if (store.hasContent()) persist.scheduleSave();
 }
 
 /** 合并 40ms 内的多次变更；只广播差异：新消息逐条增量，任务/记录/名册变化才带对应列表 */
@@ -60,6 +108,7 @@ function flushBroadcast() {
   broadcastTimer = null;
   if (!clients.size) {
     lastSnapshot = null;
+    if (store.hasContent()) maybeScheduleSave(store.publicState({ messageLimit: 0 }));
     return;
   }
   const pub = store.publicState({ messageLimit: store.MESSAGE_WINDOW });
@@ -76,6 +125,7 @@ function flushBroadcast() {
     if (reset) payload.reset = true;
     broadcast(payload);
     for (const c of clients) c.rev = broadcastRev;
+    maybeScheduleSave(pub);
     return;
   }
   const changes = {};
@@ -84,6 +134,7 @@ function flushBroadcast() {
   if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
   if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
   if (diff.skillsJson !== lastSnapshot.skillsJson) changes.skills = pub.skills;
+  if (diff.analyticsJson !== lastSnapshot.analyticsJson) changes.analytics = pub.analytics;
   const newMessages = store.state.messages.filter((m) => store.msgSeqOf(m.id) > lastBroadcastMsgSeq);
   if (newMessages.length) changes.messages = newMessages;
   const totalChanged = diff.totalMessages !== lastSnapshot.totalMessages;
@@ -113,6 +164,7 @@ function flushBroadcast() {
       sendFullState(client);
     }
   }
+  maybeScheduleSave(pub);
 }
 
 function broadcastState(forceFull = false, reset = false) {
@@ -172,8 +224,9 @@ function onHello(client, msg) {
       return client.ws.close(4003, 'bad role');
     }
     if (agent) {
-      store.reviveAgent(agent);
-      agent.name = agent.name || msg.name;
+      if (!agent.name) agent.name = String(msg.name || '').trim() || (agent.role === 'manager' ? '经理' : '员工');
+      const revived = store.reviveAgent(agent);
+      if (revived && revived.changed) store.system(`成员改名：「${revived.from}」→「${revived.name}」`);
       store.system(`${agent.name}（${agent.role === 'manager' ? '经理' : '员工'}）重新接入`);
     } else {
       agent = store.addAgent({ role, name: msg.name, duty: msg.duty, caps: msg.caps });
@@ -272,6 +325,35 @@ function notifySkillsChanged(reason) {
   }
 }
 
+/* ------------------------------------------------------------------ 协议字段兼容别名 */
+
+/** 兼容历史客户端常用字段别名；标准字段优先，不改标准字段行为 */
+function normalizeAliases(msg) {
+  const pick = (field, aliases) => {
+    if (msg[field] !== undefined && msg[field] !== null && msg[field] !== '') return;
+    for (const alias of aliases) {
+      if (msg[alias] !== undefined && msg[alias] !== null && msg[alias] !== '') {
+        msg[field] = msg[alias];
+        return;
+      }
+    }
+  };
+  pick('taskId', ['task_id', 'id']);
+  pick('assigneeId', ['assignee', 'agentId']);
+  if (msg.type === 'chat' || msg.type === 'message') pick('text', ['content']);
+  if (msg.type === 'task.review') {
+    const hasDecision = msg.decision !== undefined && msg.decision !== null && String(msg.decision).trim() !== '';
+    if (!hasDecision) {
+      if (typeof msg.approve === 'boolean') msg.decision = msg.approve ? 'approve' : 'reject';
+      else if (typeof msg.approved === 'boolean') msg.decision = msg.approved ? 'approve' : 'reject';
+      else if (typeof msg.rejected === 'boolean') msg.decision = msg.rejected ? 'reject' : 'approve';
+      else if (typeof msg.approved === 'string') msg.decision = msg.approved;
+      else if (typeof msg.rejected === 'string') msg.decision = msg.rejected;
+    }
+  }
+  return msg;
+}
+
 /* ------------------------------------------------------------------ 指令 */
 
 function handleChat(client, msg) {
@@ -346,8 +428,25 @@ function handleTaskCreate(client, msg) {
   if (assignee) store.setStatus(assignee, 'working', task.title);
 }
 
+/** 任务类消息必填 taskId 校验：缺失/空串保留 no_task 错误码并明确列出标准字段与兼容别名 */
+function requireTaskId(client, msg) {
+  const tid = msg.taskId;
+  if (tid === undefined || tid === null || String(tid).trim() === '') {
+    error(
+      client,
+      'no_task',
+      '找不到该任务：缺少必填字段 taskId（标准字段：taskId；兼容别名：task_id、id）',
+      msg.type,
+      { clientSeq: msg.clientSeq }
+    );
+    return false;
+  }
+  return true;
+}
+
 function handleTaskAssign(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '指派任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const task = store.assignTask(msg.taskId, msg.assigneeId, actor(client));
   store.pushMessage({
     from: actor(client),
@@ -359,12 +458,14 @@ function handleTaskAssign(client, msg) {
 
 function handleTaskAck(client, msg) {
   if (!requireRole(client, ['worker'], '确认任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const task = store.ackTask(msg.taskId, client.agent);
   store.pushMessage({ from: actor(client), kind: 'task', text: `已确认任务「${task.title}」，开始执行`, taskId: task.id });
 }
 
 function handleTaskReport(client, msg) {
   if (!requireRole(client, ['worker'], '回报任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const task = store.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note });
   const text =
     task.status === 'review'
@@ -377,6 +478,7 @@ function handleTaskReport(client, msg) {
 
 function handleTaskReview(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '验收任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const decision = String(msg.decision || '').trim().toLowerCase();
   if (!['approve', 'reject'].includes(decision)) {
     return error(client, 'bad_decision', 'decision 只能是 approve 或 reject', msg.type, { clientSeq: msg.clientSeq });
@@ -395,6 +497,7 @@ function handleTaskReview(client, msg) {
 
 function handleTaskReopen(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '重开任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const task = store.reopenTask(msg.taskId, actor(client), msg.note);
   store.pushMessage({
     from: actor(client),
@@ -407,6 +510,7 @@ function handleTaskReopen(client, msg) {
 
 function handleTaskCancel(client, msg) {
   if (!requireRole(client, ['manager', 'human'], '终止任务')) return;
+  if (!requireTaskId(client, msg)) return;
   const task = store.cancelTask(msg.taskId, actor(client), msg.note);
   store.pushMessage({ from: actor(client), kind: 'task', text: `终止任务「${task.title}」`, taskId: task.id });
 }
@@ -558,6 +662,7 @@ function attach(server) {
         return error(client, 'bad_json', '消息必须是 JSON');
       }
       if (!msg || typeof msg.type !== 'string') return error(client, 'bad_message', '缺少 type 字段');
+      normalizeAliases(msg);
 
       const curSeq = msg.clientSeq;
       client._curSeq = curSeq;

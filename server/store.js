@@ -157,9 +157,9 @@ function findAgentByToken(token) {
   return state.agents.find((a) => a.token === token) || null;
 }
 
-/** 名字是否已被占用：只看在册的真实成员（归档成员 archived 不占名），self 用于改名时排除自己 */
+/** 名字是否已被占用：只把「在线且未归档」的成员视为占用（离线旧成员不再占名），self 用于改名时排除自己 */
 function nameTaken(name, self) {
-  return state.agents.some((a) => a !== self && !a.archived && a.name === name);
+  return state.agents.some((a) => a !== self && a.online && !a.archived && a.name === name);
 }
 
 /**
@@ -242,6 +242,11 @@ function reviveAgent(agent) {
   // 重连时如果上一次 listening 还在 60 秒有效期内就保留，避免刚重连短暂显示「未监听」
   if (!agent.lastWaitAt || now() - agent.lastWaitAt >= LISTEN_STALE_MS) agent.lastWaitAt = 0;
   agent.status = agent.status === 'offline' ? 'idle' : agent.status;
+  // 原名字若已被其他在线成员占用，自动分配唯一新名并同步任务/记录/消息里的显示名；未占用则保持原名
+  if (agent.name && nameTaken(agent.name, agent)) {
+    return renameAgent(agent, agent.name);
+  }
+  return { name: agent.name, requested: agent.name, changed: false, from: agent.name };
 }
 
 function markOffline(agent) {
@@ -403,6 +408,7 @@ function reviewTask(taskId, by, approve, note) {
     // 已终止任务允许经理/队长直接验收归档为 done，不必再让原负责人补 report
     if (!approve) fail('bad_transition', '已终止的任务只能 approve 归档为 done，不能退回返工');
     task.status = 'done';
+    task.doneAt = now();
     taskLog(task, by, note ? `归档已终止任务：${note}` : '归档已终止任务');
     return task;
   }
@@ -410,6 +416,7 @@ function reviewTask(taskId, by, approve, note) {
   const agent = state.agents.find((a) => a.id === task.assigneeId);
   if (approve) {
     task.status = 'done';
+    task.doneAt = now();
     if (agent) agent.doneCount += 1;
     taskLog(task, by, note ? `验收通过：${note}` : '验收通过');
   } else {
@@ -597,7 +604,12 @@ function loadState(saved) {
     ? { text: saved.directive.text, by: saved.directive.by || { id: 'state', name: '系统', role: 'system' }, at: saved.directive.at || now() }
     : null;
   state.messages = (saved.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
-  state.tasks = (saved.tasks || []).map((t) => ({ ...t, log: Array.isArray(t.log) ? t.log : [] }));
+  state.tasks = (saved.tasks || []).map((t) => {
+    const task = { ...t, log: Array.isArray(t.log) ? t.log : [] };
+    // 兼容旧保存数据：已完成任务没有 doneAt 时回退到 updatedAt / createdAt
+    if (task.status === 'done' && !task.doneAt) task.doneAt = task.updatedAt || task.createdAt || now();
+    return task;
+  });
   state.notes = (saved.notes || []).map((n) => ({
     id: n.id || nextId('note'),
     title: n.title,
@@ -624,6 +636,115 @@ function loadState(saved) {
     doneCount: item.doneCount || 0,
     archived: !!item.archived,
   }));
+}
+
+/* ------------------------------------------------------------------ 运行分析 */
+
+function localDateKey(ts) {
+  const d = new Date(ts);
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+const CJK_CHAR_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+
+/** 粗估文本 token 与字符数：CJK≈1 token，其他可见字符≈1/4 token；空白/控制字符不计 token */
+function scanText(text) {
+  let tokens = 0;
+  let chars = 0;
+  const s = String(text || '');
+  for (const ch of s) {
+    chars += 1;
+    const code = ch.codePointAt(0);
+    if (code < 32 || code === 127 || /\s/u.test(ch)) continue;
+    tokens += CJK_CHAR_RE.test(ch) ? 1 : 0.25;
+  }
+  return { tokens, chars };
+}
+
+function buildAnalytics() {
+  const generatedAt = now();
+  const statusCounts = {};
+  for (const st of TASK_STATUS) statusCounts[st] = 0;
+
+  const dayMap = new Map();
+  const today = new Date(generatedAt);
+  today.setHours(0, 0, 0, 0);
+  const daily = [];
+  for (let i = 13; i >= 0; i -= 1) {
+    const d = new Date(today.getTime());
+    d.setDate(today.getDate() - i);
+    const date = localDateKey(d.getTime());
+    const item = { date, created: 0, done: 0 };
+    daily.push(item);
+    dayMap.set(date, item);
+  }
+
+  for (const t of state.tasks) {
+    if (Object.prototype.hasOwnProperty.call(statusCounts, t.status)) statusCounts[t.status] += 1;
+    const created = Number(t.createdAt);
+    if (Number.isFinite(created)) {
+      const c = dayMap.get(localDateKey(created));
+      if (c) c.created += 1;
+    }
+    const doneTs = Number(t.doneAt || (t.status === 'done' ? t.updatedAt || t.createdAt : 0));
+    if (Number.isFinite(doneTs) && doneTs > 0) {
+      const d = dayMap.get(localDateKey(doneTs));
+      if (d) d.done += 1;
+    }
+  }
+
+  const totalTasks = state.tasks.length;
+  const doneTasks = statusCounts.done;
+  const cancelledTasks = statusCounts.cancelled;
+  const activeTasks = statusCounts.assigned + statusCounts.in_progress + statusCounts.blocked + statusCounts.review;
+  const effective = totalTasks - cancelledTasks;
+  const completionRate = effective > 0 ? Math.round((doneTasks / effective) * 100) : 0;
+
+  const activeByAgent = new Map();
+  for (const t of state.tasks) {
+    if (!t.assigneeId || t.status === 'done' || t.status === 'cancelled') continue;
+    activeByAgent.set(t.assigneeId, (activeByAgent.get(t.assigneeId) || 0) + 1);
+  }
+  const agents = state.agents
+    .filter((a) => a.role === 'worker' && !a.archived)
+    .map((a) => ({ id: a.id, name: a.name, done: Number(a.doneCount) || 0, active: activeByAgent.get(a.id) || 0 }))
+    .sort((a, b) => b.done - a.done || String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN') || String(a.id).localeCompare(String(b.id)));
+
+  let rawTokens = 0;
+  let chars = 0;
+  const messages = state.messages.length;
+  const scan = (text) => {
+    const r = scanText(text);
+    rawTokens += r.tokens;
+    chars += r.chars;
+  };
+  for (const m of state.messages) {
+    scan(m.text);
+    rawTokens += 16;
+  }
+  for (const t of state.tasks) {
+    scan(t.title);
+    scan(t.desc);
+    for (const l of t.log || []) scan(l && l.text);
+    rawTokens += 120;
+  }
+  const total = Math.round(rawTokens);
+  const perTask = Math.round(total / Math.max(1, totalTasks));
+
+  return {
+    generatedAt,
+    totalTasks,
+    doneTasks,
+    activeTasks,
+    cancelledTasks,
+    completionRate,
+    statusCounts,
+    daily,
+    agents,
+    tokens: { total, perTask, messages, chars },
+  };
 }
 
 /* ------------------------------------------------------------------ 对外快照 */
@@ -669,6 +790,7 @@ function publicState(opts = {}) {
     tasks: state.tasks,
     notes: state.notes,
     skills: skillsStore.skillsMeta(),
+    analytics: buildAnalytics(),
   };
 }
 

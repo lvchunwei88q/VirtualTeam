@@ -99,6 +99,8 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 唯一会断开成员的途径是队长在网页名册卡片上点「断开」（发 `agent.kick`）：服务端先回 `error.code=kicked`，再 `close(4001)`，该成员标记离线并移出名册（带原 token 重新 hello 即可恢复）。成员进程被杀 / 网络断开属意外断线：服务端收到 close 后标记 `offline`、广播状态，并写一条系统消息说明已从名册隐藏。网页名册只显示在线成员。
 
+**名字占用规则**：只有「在线且未归档」的成员占用名字；离线但未归档的旧成员不再占名，新成员（例如新经理）请求同名时可直接使用原名字，不会被迫变成 `-2`。离线成员带原 token 重连时：若原名仍空闲就恢复原名；若原名已被其他在线成员占用，则自动分配唯一新名（如 `-2`），并同步更新任务负责人、记录作者与历史消息中的显示名，不报错。被归档成员仍可用原 token 重连恢复身份并遵循同样的重名规则。
+
 ## 3. 下行消息
 
 | type | 说明 |
@@ -108,7 +110,7 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 | `skills` | 对 `skills.list` 的回应：`{ skills: [{ ...metadata, content }] }` |
 | `skills.updated` | 技能变更后推送给在线 manager / worker：`{ skills, reason }`（按客户端角色过滤；human 不接收） |
 | `state` | 完整状态快照 `{ type, rev, state, reset? }`（首次连接、`state.get`、或清空数据后下发，`reset:true` 表示整体重置） |
-| `state.patch` | 增量状态 `{ type, rev, baseRev, changes: { directive?, agents?, tasks?, notes?, skills?, messages? }, server, totalMessages }`：`changes` 只含变化的键，`skills` 只含元数据（不含 `content`），`messages` 只含上次 `rev` 之后的新消息（约 40ms 合并一次）；客户端发现 `baseRev` 不等于本地 `rev` 时发 `state.get` 重新同步 |
+| `state.patch` | 增量状态 `{ type, rev, baseRev, changes: { directive?, agents?, tasks?, notes?, skills?, analytics?, messages? }, server, totalMessages }`：`changes` 只含变化的键，`skills` 只含元数据（不含 `content`），`analytics` 仅在任务/消息/成员统计变化时下发，`messages` 只含上次 `rev` 之后的新消息（约 40ms 合并一次）；客户端发现 `baseRev` 不等于本地 `rev` 时发 `state.get` 重新同步 |
 | `error` | `{ code, message, ref }` |
 | `renamed` | 对 `rename` 的回应：`{ name 最终名, requested, changed, previously, renamed }` |
 | `task.created` | 仅回给创建者，含新任务 `id` |
@@ -124,12 +126,21 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
-  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "log": [] }],
+  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "doneAt": 0, "log": [] }],
   "notes": [{ "id": "note_1", "title": "…", "body": "…", "tags": [], "author": {}, "createdAt": 0, "pinned": false }],
   "skills": [{ "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0 }],
+  "analytics": {
+    "generatedAt": 0, "totalTasks": 3, "doneTasks": 1, "activeTasks": 1, "cancelledTasks": 0, "completionRate": 33,
+    "statusCounts": { "backlog": 0, "assigned": 1, "in_progress": 0, "blocked": 0, "review": 0, "done": 1, "cancelled": 0 },
+    "daily": [{ "date": "YYYY-MM-DD", "created": 0, "done": 0 }],
+    "agents": [{ "id": "agent_1", "name": "…", "done": 1, "active": 1 }],
+    "tokens": { "total": 0, "perTask": 0, "messages": 0, "chars": 0 }
+  },
   "totalMessages": 512
 }
 ```
+
+`state.analytics` 为运行分析视图数据：`doneTasks` 按任务状态 `done` 统计（含已终止后归档为 done 的任务）；`activeTasks = assigned + in_progress + blocked + review`；`completionRate = round(doneTasks / (totalTasks - cancelledTasks) * 100)`（无有效任务为 0，0-100 整数）；`daily` 固定 14 项（oldest→newest，本地时区按天，`created` 用 `task.createdAt`，`done` 用任务完成时写入的 `task.doneAt`，旧存档缺失时回退 `updatedAt` / `createdAt`）；`agents` 只含未归档 worker，`done` 取成员 `doneCount`，`active` 为该成员当前未结束任务数，按 `done` 降序、`name` 升序；`tokens` 为粗估（遍历全部消息 `text` 与任务 `title` + `desc` + `log[].text`，CJK 字符≈1 token、其他可见字符≈1/4 token，每条消息 +16、每个任务 +120，四舍五入；`perTask = round(total / max(1, totalTasks))`；`messages` 为消息条数，`chars` 为计入文本的总字符数）。`analytics` 随完整 `state` 下发，并仅在真实统计变化时通过 `state.patch.changes.analytics` 增量下发（`generatedAt` 每次变化不单独触发推送）。
 
 `state.skills` 仅包含技能元数据（按 `id` 数字升序，不含 `content`）；技能文件与索引存放在 `.vt-agent/skills/`（默认解压两个技能，所有技能均可启停/改范围/删除），全文通过 `welcome.skills`、`skills.updated` 或 `skills.list` 获取。
 
@@ -174,6 +185,14 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 | `state.get` | 全部 | 无 |
 | `tools.list` | 全部 | 无 |
 | `skills.list` | 全部 | 无（回应 `type:"skills"`，含适用于本角色的启用技能全文） |
+
+**协议字段兼容别名**（历史客户端容错，标准字段优先；错误提示仍以标准字段为准）：
+
+- 任务类消息（`task.assign` / `task.ack` / `task.report` / `task.review` / `task.reopen` / `task.cancel`）：`taskId` 缺省时兼容 `task_id`、`id`。
+- `task.create` / `task.assign`：`assigneeId` 缺省时兼容 `assignee`、`agentId`。
+- `task.review`：`decision` 缺省时兼容 `approve` 布尔（`true`→`approve`，`false`→`reject`），以及 `approved` / `rejected` 布尔或字符串；标准字段仍是 `decision`（`approve` / `reject`）。
+- `chat`（及别名 `message`）：`text` 缺省时兼容 `content`；标准字段仍是 `text`。
+- `message` 作为 `chat` 的类型别名继续保留；其余消息类型与权限/校验行为不变。
 
 ## 5. 任务状态机
 

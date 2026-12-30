@@ -69,11 +69,13 @@ function migrateLegacyLayout() {
       return;
     }
     fs.mkdirSync(vtDir, { recursive: true });
-    // 旧 snapshot.json → 新 state.json
+    // 旧 state.json（优先）或旧 snapshot.json → 新 state.json；新文件已存在时不覆盖
+    const legacyState = path.join(legacy, 'state.json');
     const legacySnap = path.join(legacy, 'snapshot.json');
     const stateFile = path.join(vtDir, 'state.json');
-    if (fs.existsSync(legacySnap) && !fs.existsSync(stateFile)) {
-      fs.copyFileSync(legacySnap, stateFile);
+    if (!fs.existsSync(stateFile)) {
+      if (fs.existsSync(legacyState)) fs.copyFileSync(legacyState, stateFile);
+      else if (fs.existsSync(legacySnap)) fs.copyFileSync(legacySnap, stateFile);
     }
     // 旧 agents/ → 新 agents/（已存在的文件不覆盖）
     const srcAgents = path.join(legacy, 'agents');

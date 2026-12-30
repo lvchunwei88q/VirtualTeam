@@ -34,6 +34,10 @@
         <span class="nav-label">任务流水</span>
         <span class="nav-badge" id="badge-tasks">0</span>
       </button>
+      <button class="nav-item" data-view="analytics" aria-label="运行分析" title="运行分析">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 15v3"/><path d="M12 10v8"/><path d="M17 6v12"/></svg>
+        <span class="nav-label">运行分析</span>
+      </button>
       <button class="nav-item" data-view="memory" aria-label="重要记录" title="重要记录">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
         <span class="nav-label">重要记录</span>
@@ -160,6 +164,31 @@
           <div class="task-count" id="taskTotal"></div>
         </div>
         <div class="tbl" id="taskList"></div>
+      </section>
+
+      <!-- ===== 视图：运行分析 ===== -->
+      <section class="view" id="view-analytics">
+        <div class="analytics-head"><div class="stat-row" id="analyticsStats"></div></div>
+        <div class="analytics-grid">
+          <section class="analytics-card" aria-labelledby="analyticsStatusTitle">
+            <div class="panel-head"><h2 id="analyticsStatusTitle">任务状态分布</h2><span class="analytics-sub">全部任务</span></div>
+            <div class="analytics-body" id="analyticsStatusChart"></div>
+            <div class="analytics-legend" id="analyticsStatusLegend"></div>
+          </section>
+          <section class="analytics-card" aria-labelledby="analyticsTrendTitle">
+            <div class="panel-head"><h2 id="analyticsTrendTitle">近 14 天任务趋势</h2><span class="analytics-sub">新增 / 完成</span></div>
+            <div class="analytics-body" id="analyticsTrendChart"></div>
+            <div class="analytics-legend" id="analyticsTrendLegend"></div>
+          </section>
+          <section class="analytics-card analytics-wide" aria-labelledby="analyticsAgentTitle">
+            <div class="panel-head"><h2 id="analyticsAgentTitle">成员贡献</h2><span class="analytics-sub">已完成任务数</span></div>
+            <div class="analytics-body" id="analyticsAgents"></div>
+          </section>
+          <section class="analytics-card analytics-wide" aria-labelledby="analyticsTokenTitle">
+            <div class="panel-head"><h2 id="analyticsTokenTitle">Token 消耗估算</h2><span class="analytics-sub">按任务与消息文本量粗估</span></div>
+            <div class="analytics-body" id="analyticsToken"></div>
+          </section>
+        </div>
       </section>
 
       <!-- ===== 视图：重要记录 ===== -->

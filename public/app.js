@@ -49,6 +49,7 @@ const VIEW_META = {
   chat: { title: '指挥聊天', sub: '人类下达方向，经理统筹，员工执行' },
   roster: { title: 'AI 成员', sub: '仅显示在线成员，下线即隐藏' },
   tasks: { title: '任务流水', sub: '经理派活与验收；队长只做改派、终止与裁决' },
+  analytics: { title: '运行分析', sub: '任务进度与资源消耗概览' },
   memory: { title: '重要记录', sub: '全员共享黑板，随状态保存' },
   skills: { title: '技能', sub: '管理 AI 技能与协作模式' },
 };
@@ -100,8 +101,8 @@ const app = {
   skillsCache: null,
   skillFilter: 'all',
   skillBusy: false,
-  viewScroll: { tasks: 0, memory: 0, skills: 0 },
-  sig: { roster: '', tasks: '', notes: '', noteTags: '', badges: '', directive: '', skills: '' },
+  viewScroll: { tasks: 0, analytics: 0, memory: 0, skills: 0 },
+  sig: { roster: '', tasks: '', analytics: '', notes: '', noteTags: '', badges: '', directive: '', skills: '' },
 };
 
 /* --------------------------------------------------------- 工具 */
@@ -305,6 +306,7 @@ function handleServerMessage(msg) {
 
 function viewScrollNode(view) {
   if (view === 'tasks') return el.taskList ? el.taskList.querySelector('.tbl-body') : null;
+  if (view === 'analytics') return $('#view-analytics .analytics-grid') || $('#view-analytics');
   if (view === 'memory') return el.noteList;
   if (view === 'skills') return $('#skillList');
   return null;
@@ -338,6 +340,7 @@ function setView(view) {
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
   restoreViewScroll(view);
   if (view === 'chat') autoGrow();
+  if (view === 'analytics') renderAnalytics(app.data);
   if (view === 'skills') refreshSkills();
 }
 
@@ -359,6 +362,7 @@ function applyStatePatch(msg) {
   if (Object.prototype.hasOwnProperty.call(c, 'directive')) app.data.directive = c.directive;
   if (c.agents) app.data.agents = c.agents;
   if (c.tasks) app.data.tasks = c.tasks;
+  if (Object.prototype.hasOwnProperty.call(c, 'analytics')) app.data.analytics = c.analytics;
   if (c.notes) app.data.notes = c.notes;
   if (Object.prototype.hasOwnProperty.call(c, 'skills')) {
     app.data.skills = Array.isArray(c.skills) ? c.skills : [];
@@ -388,6 +392,7 @@ function renderAll() {
   renderDirective(data.directive);
   renderRoster(data);
   renderTasks(data);
+  renderAnalytics(data);
   renderNotes(data);
   renderSkills(data);
   renderBadges(data);
@@ -1105,6 +1110,297 @@ function highlightTask(taskId) {
   node.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
   node.classList.add('is-flash');
   setTimeout(() => node.classList.remove('is-flash'), 1600);
+}
+
+/* --------------------------------------------------------- 运行分析 */
+
+const ANALYTICS_EMPTY_TEXT = '暂无任务数据，团队开始执行后这里会出现统计';
+const ANALYTICS_STATUS_META = [
+  { key: 'backlog', label: '待处理' },
+  { key: 'assigned', label: '待确认' },
+  { key: 'in_progress', label: '进行中' },
+  { key: 'blocked', label: '阻塞' },
+  { key: 'review', label: '待验收' },
+  { key: 'done', label: '已完成' },
+  { key: 'cancelled', label: '已取消' },
+];
+
+function analyticsCount(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : 0;
+}
+
+function analyticsGroup(n) {
+  const s = String(Math.max(0, Math.round(Number(n) || 0)));
+  return s.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+function analyticsEmptyNode(text) {
+  const node = document.createElement('div');
+  node.className = 'analytics-empty';
+  node.textContent = text;
+  return node;
+}
+
+function svgNode(tag, attrs = {}, text) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const node = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+  if (text !== undefined) node.textContent = String(text);
+  return node;
+}
+
+function renderAnalytics(data) {
+  const source = data && typeof data === 'object' ? data : {};
+  const raw = source.analytics && typeof source.analytics === 'object' ? source.analytics : null;
+  // generatedAt 每次快照都会变化，不纳入签名，避免无意义重绘
+  const sig = JSON.stringify(raw ? { ...raw, generatedAt: 0 } : null);
+  if (sig === app.sig.analytics) return;
+  app.sig.analytics = sig;
+
+  const statsHost = $('#analyticsStats');
+  const statusChart = $('#analyticsStatusChart');
+  const statusLegend = $('#analyticsStatusLegend');
+  const trendChart = $('#analyticsTrendChart');
+  const trendLegend = $('#analyticsTrendLegend');
+  const agentsHost = $('#analyticsAgents');
+  const tokenHost = $('#analyticsToken');
+  if (!statsHost || !statusChart || !statusLegend || !trendChart || !trendLegend || !agentsHost || !tokenHost) return;
+
+  const a = raw || {};
+  const totalTasks = analyticsCount(a.totalTasks);
+  const doneTasks = analyticsCount(a.doneTasks);
+  const activeTasks = analyticsCount(a.activeTasks);
+  const isEmpty = !raw || totalTasks === 0;
+
+  const counts = {};
+  const rawCounts = a.statusCounts && typeof a.statusCounts === 'object' ? a.statusCounts : {};
+  for (const { key } of ANALYTICS_STATUS_META) counts[key] = analyticsCount(rawCounts[key]);
+  const rawRate = Number(a.completionRate);
+  const effective = totalTasks - counts.cancelled;
+  const fallbackRate = effective > 0 ? Math.round((doneTasks / effective) * 100) : 0;
+  const completionRate = Number.isFinite(rawRate) && a.completionRate !== null && a.completionRate !== ''
+    ? Math.min(100, Math.max(0, Math.round(rawRate)))
+    : Math.min(100, Math.max(0, fallbackRate));
+
+  // 4 个统计卡：沿用 .stat > b + span 结构
+  statsHost.replaceChildren();
+  const statDefs = [
+    [totalTasks, '累计任务'],
+    [doneTasks, '已完成'],
+    [activeTasks, '进行中'],
+    [completionRate, '完成率(%)'],
+  ];
+  for (const [value, label] of statDefs) {
+    const card = document.createElement('div');
+    card.className = 'stat';
+    const b = document.createElement('b');
+    b.textContent = String(value);
+    const span = document.createElement('span');
+    span.textContent = label;
+    card.append(b, span);
+    statsHost.appendChild(card);
+  }
+
+  // 状态分布环形图 + 图例
+  statusChart.replaceChildren();
+  statusLegend.replaceChildren();
+  if (isEmpty) {
+    statusChart.appendChild(analyticsEmptyNode(ANALYTICS_EMPTY_TEXT));
+  } else {
+    const C = 2 * Math.PI * 46;
+    const donut = svgNode('svg', {
+      class: 'ana-donut',
+      viewBox: '0 0 120 120',
+      role: 'img',
+      'aria-label': `任务状态分布：累计 ${totalTasks} 个任务`,
+      focusable: 'false',
+    });
+    donut.appendChild(svgNode('circle', { class: 'ana-ring', cx: 60, cy: 60, r: 46 }));
+    const denom = Math.max(1, totalTasks);
+    let offset = 0;
+    for (const { key } of ANALYTICS_STATUS_META) {
+      const count = counts[key];
+      if (!count) continue;
+      const frac = Math.min(1, count / denom);
+      const len = C * frac;
+      const gap = Math.max(0, C - len);
+      donut.appendChild(svgNode('circle', {
+        class: 'ana-seg',
+        'data-status': key,
+        cx: 60,
+        cy: 60,
+        r: 46,
+        'stroke-dasharray': `${len.toFixed(2)} ${gap.toFixed(2)}`,
+        'stroke-dashoffset': String((-offset).toFixed(2)),
+        transform: 'rotate(-90 60 60)',
+      }));
+      offset += len;
+    }
+    donut.appendChild(svgNode('text', { class: 'ana-donut-total', x: 60, y: 56 }, String(totalTasks)));
+    donut.appendChild(svgNode('text', { class: 'ana-donut-label', x: 60, y: 74 }, '累计'));
+    statusChart.appendChild(donut);
+  }
+  for (const { key, label } of ANALYTICS_STATUS_META) {
+    const count = counts[key];
+    const item = document.createElement('span');
+    item.className = `ana-legend-item${count === 0 ? ' is-zero' : ''}`;
+    if (count === 0) item.dataset.zero = '1';
+    const dot = document.createElement('i');
+    dot.className = 'ana-dot';
+    dot.dataset.status = key;
+    const txt = document.createElement('span');
+    txt.textContent = `${label} ${count}`;
+    item.append(dot, txt);
+    statusLegend.appendChild(item);
+  }
+
+  // 近 14 天趋势折线 + 图例
+  const rawDaily = Array.isArray(a.daily) ? a.daily : [];
+  const recent = rawDaily.slice(-14).map((d) => ({
+    date: d && typeof d === 'object' ? String(d.date ?? '') : '',
+    created: d && typeof d === 'object' ? analyticsCount(d.created) : 0,
+    done: d && typeof d === 'object' ? analyticsCount(d.done) : 0,
+  }));
+  while (recent.length < 14) recent.unshift({ date: '', created: 0, done: 0 });
+
+  trendChart.replaceChildren();
+  trendLegend.replaceChildren();
+  if (isEmpty) {
+    trendChart.appendChild(analyticsEmptyNode(ANALYTICS_EMPTY_TEXT));
+  } else {
+    const yMax = Math.max(4, ...recent.map((d) => d.created), ...recent.map((d) => d.done));
+    const chartTop = 12;
+    const chartBottom = 108;
+    const chartH = chartBottom - chartTop;
+    const xAt = (i) => (recent.length > 1 ? (i / (recent.length - 1)) * 360 : 0);
+    const yAt = (v) => chartBottom - (Math.min(v, yMax) / yMax) * chartH;
+    const trend = svgNode('svg', {
+      class: 'ana-trend',
+      viewBox: '0 0 360 140',
+      role: 'img',
+      'aria-label': '近 14 天任务新增与完成趋势',
+      focusable: 'false',
+    });
+    for (let i = 0; i < 4; i += 1) {
+      const y = Number((chartTop + (chartH * i) / 3).toFixed(2));
+      trend.appendChild(svgNode('line', { class: 'ana-grid-line', x1: 0, y1: y, x2: 360, y2: y }));
+    }
+    for (const [field, cls] of [['created', 'is-created'], ['done', 'is-done']]) {
+      const pts = recent.map((d, i) => `${xAt(i).toFixed(1)} ${yAt(d[field]).toFixed(1)}`);
+      const d = pts.length ? `M ${pts[0]} L ${pts.slice(1).join(' L ')}` : '';
+      trend.appendChild(svgNode('path', { class: `ana-line ${cls}`, d, fill: 'none' }));
+    }
+    for (let i = 0; i < recent.length; i += 2) {
+      const date = recent[i].date;
+      const label = date.length >= 10 && date.charAt(4) === '-' ? date.slice(5, 10) : date;
+      if (!label) continue;
+      const x = xAt(i);
+      trend.appendChild(svgNode('text', {
+        class: 'ana-axis-label',
+        x: x.toFixed(1),
+        y: 130,
+        'text-anchor': i === 0 ? 'start' : 'middle',
+      }, label));
+    }
+    trendChart.appendChild(trend);
+  }
+  for (const [cls, label] of [['is-created', '新增'], ['is-done', '完成']]) {
+    const item = document.createElement('span');
+    item.className = 'ana-legend-item';
+    const dot = document.createElement('i');
+    dot.className = `ana-dot ${cls}`;
+    const txt = document.createElement('span');
+    txt.textContent = label;
+    item.append(dot, txt);
+    trendLegend.appendChild(item);
+  }
+
+  // 成员贡献
+  agentsHost.replaceChildren();
+  if (isEmpty) {
+    agentsHost.appendChild(analyticsEmptyNode(ANALYTICS_EMPTY_TEXT));
+  } else {
+    const agents = (Array.isArray(a.agents) ? a.agents : [])
+      .filter((x) => x && typeof x === 'object')
+      .map((x) => ({
+        id: String(x.id ?? ''),
+        name: String(x.name ?? x.id ?? '未命名成员'),
+        done: analyticsCount(x.done),
+        active: analyticsCount(x.active),
+      }));
+    if (!agents.length) {
+      agentsHost.appendChild(analyticsEmptyNode('暂无成员贡献数据，团队完成任务后会出现在这里'));
+    } else {
+      const maxDone = Math.max(0, ...agents.map((x) => x.done));
+      for (const agent of agents) {
+        const row = document.createElement('div');
+        row.className = 'ana-agent-row';
+        if (agent.id) row.dataset.agentId = agent.id;
+        const name = document.createElement('span');
+        name.className = 'ana-agent-name';
+        name.textContent = agent.name;
+        name.title = agent.name;
+        const track = document.createElement('span');
+        track.className = 'ana-bar-track';
+        const fill = document.createElement('span');
+        fill.className = 'ana-bar-fill';
+        const pct = maxDone > 0 ? Math.round((agent.done / maxDone) * 1000) / 10 : 0;
+        fill.style.width = `${pct}%`;
+        track.appendChild(fill);
+        const val = document.createElement('span');
+        val.className = 'ana-agent-val';
+        val.textContent = `${agent.done} 个完成`;
+        row.append(name, track, val);
+        agentsHost.appendChild(row);
+      }
+    }
+  }
+
+  // Token 粗估
+  tokenHost.replaceChildren();
+  if (!raw || !a.tokens || typeof a.tokens !== 'object') {
+    tokenHost.appendChild(analyticsEmptyNode('暂无 Token 估算数据'));
+  } else {
+    const tk = a.tokens;
+    const total = analyticsCount(tk.total);
+    const perTaskRaw = Number(tk.perTask);
+    const perTask = Number.isFinite(perTaskRaw) && tk.perTask !== null && tk.perTask !== ''
+      ? analyticsCount(perTaskRaw)
+      : Math.round(total / Math.max(1, totalTasks));
+    const messages = analyticsCount(tk.messages);
+    const chars = analyticsCount(tk.chars);
+    const head = document.createElement('div');
+    const value = document.createElement('span');
+    value.className = 'ana-token-value';
+    value.textContent = `≈ ${analyticsGroup(total)}`;
+    const unit = document.createElement('span');
+    unit.className = 'ana-token-unit';
+    unit.textContent = 'tokens（估算）';
+    head.append(value, unit);
+    const sub = document.createElement('div');
+    sub.className = 'ana-token-sub';
+    sub.textContent = `≈ ${analyticsGroup(perTask)} / 任务 · ${analyticsGroup(messages)} 条消息`;
+    const note = document.createElement('div');
+    note.className = 'ana-token-note';
+    note.textContent = '按累计消息与任务文本字符量粗估，仅供参考';
+    const row = document.createElement('div');
+    row.className = 'ana-token-row';
+    const metric = (label, val) => {
+      const span = document.createElement('span');
+      span.append(document.createTextNode(`${label} `));
+      const b = document.createElement('b');
+      b.textContent = val;
+      span.appendChild(b);
+      return span;
+    };
+    row.append(
+      metric('消息数', analyticsGroup(messages)),
+      metric('字符数', analyticsGroup(chars)),
+      metric('每任务', `≈ ${analyticsGroup(perTask)}`)
+    );
+    tokenHost.append(head, sub, note, row);
+  }
 }
 
 /* --------------------------------------------------------- 记录 */

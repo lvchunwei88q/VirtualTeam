@@ -4230,10 +4230,12 @@ var require_runtime = __commonJS({
           return;
         }
         fs2.mkdirSync(vtDir, { recursive: true });
+        const legacyState = path2.join(legacy, "state.json");
         const legacySnap = path2.join(legacy, "snapshot.json");
         const stateFile = path2.join(vtDir, "state.json");
-        if (fs2.existsSync(legacySnap) && !fs2.existsSync(stateFile)) {
-          fs2.copyFileSync(legacySnap, stateFile);
+        if (!fs2.existsSync(stateFile)) {
+          if (fs2.existsSync(legacyState)) fs2.copyFileSync(legacyState, stateFile);
+          else if (fs2.existsSync(legacySnap)) fs2.copyFileSync(legacySnap, stateFile);
         }
         const srcAgents = path2.join(legacy, "agents");
         const dstAgents = path2.join(vtDir, "agents");
@@ -4878,7 +4880,7 @@ var require_store = __commonJS({
       return state.agents.find((a) => a.token === token) || null;
     }
     function nameTaken(name, self) {
-      return state.agents.some((a) => a !== self && !a.archived && a.name === name);
+      return state.agents.some((a) => a !== self && a.online && !a.archived && a.name === name);
     }
     function uniqueAgentName(base, self) {
       let candidate = base.slice(0, 40);
@@ -4950,6 +4952,10 @@ var require_store = __commonJS({
       agent.lastSeen = now();
       if (!agent.lastWaitAt || now() - agent.lastWaitAt >= LISTEN_STALE_MS) agent.lastWaitAt = 0;
       agent.status = agent.status === "offline" ? "idle" : agent.status;
+      if (agent.name && nameTaken(agent.name, agent)) {
+        return renameAgent(agent, agent.name);
+      }
+      return { name: agent.name, requested: agent.name, changed: false, from: agent.name };
     }
     function markOffline(agent) {
       agent.online = false;
@@ -5085,6 +5091,7 @@ var require_store = __commonJS({
       if (task.status === "cancelled") {
         if (!approve) fail("bad_transition", "\u5DF2\u7EC8\u6B62\u7684\u4EFB\u52A1\u53EA\u80FD approve \u5F52\u6863\u4E3A done\uFF0C\u4E0D\u80FD\u9000\u56DE\u8FD4\u5DE5");
         task.status = "done";
+        task.doneAt = now();
         taskLog(task, by, note ? `\u5F52\u6863\u5DF2\u7EC8\u6B62\u4EFB\u52A1\uFF1A${note}` : "\u5F52\u6863\u5DF2\u7EC8\u6B62\u4EFB\u52A1");
         return task;
       }
@@ -5092,6 +5099,7 @@ var require_store = __commonJS({
       const agent = state.agents.find((a) => a.id === task.assigneeId);
       if (approve) {
         task.status = "done";
+        task.doneAt = now();
         if (agent) agent.doneCount += 1;
         taskLog(task, by, note ? `\u9A8C\u6536\u901A\u8FC7\uFF1A${note}` : "\u9A8C\u6536\u901A\u8FC7");
       } else {
@@ -5244,7 +5252,11 @@ var require_store = __commonJS({
       counters.note = Math.max(Number(inCounters.note) || 0, maxOf(saved.notes, "note"));
       state.directive = saved.directive ? { text: saved.directive.text, by: saved.directive.by || { id: "state", name: "\u7CFB\u7EDF", role: "system" }, at: saved.directive.at || now() } : null;
       state.messages = (saved.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
-      state.tasks = (saved.tasks || []).map((t) => ({ ...t, log: Array.isArray(t.log) ? t.log : [] }));
+      state.tasks = (saved.tasks || []).map((t) => {
+        const task = { ...t, log: Array.isArray(t.log) ? t.log : [] };
+        if (task.status === "done" && !task.doneAt) task.doneAt = task.updatedAt || task.createdAt || now();
+        return task;
+      });
       state.notes = (saved.notes || []).map((n) => ({
         id: n.id || nextId("note"),
         title: n.title,
@@ -5271,6 +5283,99 @@ var require_store = __commonJS({
         doneCount: item.doneCount || 0,
         archived: !!item.archived
       }));
+    }
+    function localDateKey(ts) {
+      const d = new Date(ts);
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${d.getFullYear()}-${m}-${day}`;
+    }
+    var CJK_CHAR_RE = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+    function scanText(text) {
+      let tokens = 0;
+      let chars = 0;
+      const s = String(text || "");
+      for (const ch of s) {
+        chars += 1;
+        const code = ch.codePointAt(0);
+        if (code < 32 || code === 127 || /\s/u.test(ch)) continue;
+        tokens += CJK_CHAR_RE.test(ch) ? 1 : 0.25;
+      }
+      return { tokens, chars };
+    }
+    function buildAnalytics() {
+      const generatedAt = now();
+      const statusCounts = {};
+      for (const st of TASK_STATUS) statusCounts[st] = 0;
+      const dayMap = /* @__PURE__ */ new Map();
+      const today = new Date(generatedAt);
+      today.setHours(0, 0, 0, 0);
+      const daily = [];
+      for (let i = 13; i >= 0; i -= 1) {
+        const d = new Date(today.getTime());
+        d.setDate(today.getDate() - i);
+        const date = localDateKey(d.getTime());
+        const item = { date, created: 0, done: 0 };
+        daily.push(item);
+        dayMap.set(date, item);
+      }
+      for (const t of state.tasks) {
+        if (Object.prototype.hasOwnProperty.call(statusCounts, t.status)) statusCounts[t.status] += 1;
+        const created = Number(t.createdAt);
+        if (Number.isFinite(created)) {
+          const c = dayMap.get(localDateKey(created));
+          if (c) c.created += 1;
+        }
+        const doneTs = Number(t.doneAt || (t.status === "done" ? t.updatedAt || t.createdAt : 0));
+        if (Number.isFinite(doneTs) && doneTs > 0) {
+          const d = dayMap.get(localDateKey(doneTs));
+          if (d) d.done += 1;
+        }
+      }
+      const totalTasks = state.tasks.length;
+      const doneTasks = statusCounts.done;
+      const cancelledTasks = statusCounts.cancelled;
+      const activeTasks = statusCounts.assigned + statusCounts.in_progress + statusCounts.blocked + statusCounts.review;
+      const effective = totalTasks - cancelledTasks;
+      const completionRate = effective > 0 ? Math.round(doneTasks / effective * 100) : 0;
+      const activeByAgent = /* @__PURE__ */ new Map();
+      for (const t of state.tasks) {
+        if (!t.assigneeId || t.status === "done" || t.status === "cancelled") continue;
+        activeByAgent.set(t.assigneeId, (activeByAgent.get(t.assigneeId) || 0) + 1);
+      }
+      const agents = state.agents.filter((a) => a.role === "worker" && !a.archived).map((a) => ({ id: a.id, name: a.name, done: Number(a.doneCount) || 0, active: activeByAgent.get(a.id) || 0 })).sort((a, b) => b.done - a.done || String(a.name || "").localeCompare(String(b.name || ""), "zh-CN") || String(a.id).localeCompare(String(b.id)));
+      let rawTokens = 0;
+      let chars = 0;
+      const messages = state.messages.length;
+      const scan = (text) => {
+        const r = scanText(text);
+        rawTokens += r.tokens;
+        chars += r.chars;
+      };
+      for (const m of state.messages) {
+        scan(m.text);
+        rawTokens += 16;
+      }
+      for (const t of state.tasks) {
+        scan(t.title);
+        scan(t.desc);
+        for (const l of t.log || []) scan(l && l.text);
+        rawTokens += 120;
+      }
+      const total = Math.round(rawTokens);
+      const perTask = Math.round(total / Math.max(1, totalTasks));
+      return {
+        generatedAt,
+        totalTasks,
+        doneTasks,
+        activeTasks,
+        cancelledTasks,
+        completionRate,
+        statusCounts,
+        daily,
+        agents,
+        tokens: { total, perTask, messages, chars }
+      };
     }
     function publicState(opts = {}) {
       const since = Number.isFinite(Number(opts.sinceSeq)) ? Number(opts.sinceSeq) : null;
@@ -5312,7 +5417,8 @@ var require_store = __commonJS({
         totalMessages,
         tasks: state.tasks,
         notes: state.notes,
-        skills: skillsStore.skillsMeta()
+        skills: skillsStore.skillsMeta(),
+        analytics: buildAnalytics()
       };
     }
     module2.exports = {
@@ -5382,6 +5488,7 @@ var require_persist = __commonJS({
     var FILE = path2.join(runtime2.vtDir, "state.json");
     function legacyFiles() {
       const list = [
+        path2.join(runtime2.projectRoot, "vt-agent", "state.json"),
         path2.join(runtime2.vtDir, "snapshot.json"),
         path2.join(runtime2.projectRoot, "vt-agent", "snapshot.json")
       ];
@@ -5452,31 +5559,36 @@ var require_persist = __commonJS({
       return metaOf(read());
     }
     function save({ by = null, reason = "manual" } = {}) {
-      const full = store2.exportState();
-      const payload = {
-        app: "VirtualTeam",
-        format: 3,
-        savedAt: Date.now(),
-        savedBy: by ? { id: by.id || null, name: by.name || null, role: by.role || "human" } : null,
-        reason,
-        ...full
-      };
-      fs2.mkdirSync(path2.dirname(FILE), { recursive: true });
-      const tmp = FILE + ".tmp";
-      const body = JSON.stringify(payload, null, 2);
-      fs2.writeFileSync(tmp, body, "utf8");
       try {
-        fs2.renameSync(tmp, FILE);
-      } catch (e) {
+        const full = store2.exportState();
+        const payload = {
+          app: "VirtualTeam",
+          format: 3,
+          savedAt: Date.now(),
+          savedBy: by ? { id: by.id || null, name: by.name || null, role: by.role || "human" } : null,
+          reason,
+          ...full
+        };
+        fs2.mkdirSync(path2.dirname(FILE), { recursive: true });
+        const tmp = FILE + ".tmp";
+        const body = JSON.stringify(payload, null, 2);
+        fs2.writeFileSync(tmp, body, "utf8");
         try {
-          fs2.unlinkSync(FILE);
-        } catch {
+          fs2.renameSync(tmp, FILE);
+        } catch (e) {
+          try {
+            fs2.unlinkSync(FILE);
+          } catch {
+          }
+          fs2.renameSync(tmp, FILE);
         }
-        fs2.renameSync(tmp, FILE);
+        return metaOf(payload);
+      } finally {
+        clearPendingSave();
       }
-      return metaOf(payload);
     }
     function remove() {
+      clearPendingSave();
       const targets = [FILE, ...legacyFiles()];
       const dirs = [
         path2.join(runtime2.vtDir, "snapshots"),
@@ -5508,8 +5620,47 @@ var require_persist = __commonJS({
       return removed;
     }
     var autoTimer = null;
+    var pendingTimer = null;
+    var pendingSince = 0;
+    var pendingReason = "auto";
+    var saveCallbacks = { onSaved: null, onError: null };
+    var SCHEDULE_DEBOUNCE_MS = 1200;
+    var SCHEDULE_MAX_WAIT_MS = 5e3;
+    function clearPendingSave() {
+      if (pendingTimer) clearTimeout(pendingTimer);
+      pendingTimer = null;
+      pendingSince = 0;
+      pendingReason = "auto";
+    }
+    function scheduleSave({ delay = SCHEDULE_DEBOUNCE_MS, reason = "auto" } = {}) {
+      if (!store2.hasContent()) return false;
+      const debounce = Number(delay) > 0 ? Number(delay) : SCHEDULE_DEBOUNCE_MS;
+      const nowTs = Date.now();
+      if (!pendingSince) pendingSince = nowTs;
+      pendingReason = reason || "auto";
+      if (pendingTimer) clearTimeout(pendingTimer);
+      const elapsed = nowTs - pendingSince;
+      const wait = Math.max(0, Math.min(debounce, SCHEDULE_MAX_WAIT_MS - elapsed));
+      pendingTimer = setTimeout(() => {
+        pendingTimer = null;
+        const useReason = pendingReason;
+        pendingSince = 0;
+        pendingReason = "auto";
+        try {
+          if (!store2.hasContent() && !fs2.existsSync(FILE)) return;
+          const m = save({ by: null, reason: useReason });
+          if (typeof saveCallbacks.onSaved === "function") saveCallbacks.onSaved(m);
+        } catch (e) {
+          if (typeof saveCallbacks.onError === "function") saveCallbacks.onError(e);
+          else console.error("[persist] \u81EA\u52A8\u4FDD\u5B58\u5931\u8D25", e.message);
+        }
+      }, wait);
+      if (pendingTimer.unref) pendingTimer.unref();
+      return true;
+    }
     function startAutoSave({ onSaved = null, onError = null } = {}) {
       stopAutoSave();
+      saveCallbacks = { onSaved, onError };
       autoTimer = setInterval(() => {
         try {
           if (!store2.hasContent() && !fs2.existsSync(FILE)) return;
@@ -5522,6 +5673,7 @@ var require_persist = __commonJS({
       if (autoTimer.unref) autoTimer.unref();
     }
     function stopAutoSave() {
+      clearPendingSave();
       if (autoTimer) clearInterval(autoTimer);
       autoTimer = null;
     }
@@ -5533,6 +5685,7 @@ var require_persist = __commonJS({
       metaOf,
       save,
       remove,
+      scheduleSave,
       startAutoSave,
       stopAutoSave
     };
@@ -5559,6 +5712,7 @@ var require_ws2 = __commonJS({
     var broadcastTimer = null;
     var forceFullNext = false;
     var forceResetNext = false;
+    var lastDurableJson = null;
     function send(client, payload) {
       if (client.ws.readyState === client.ws.OPEN) client.ws.send(JSON.stringify(payload));
     }
@@ -5578,6 +5732,11 @@ var require_ws2 = __commonJS({
       const payload = { type: "state", rev: broadcastRev, state: store2.publicState({ messageLimit: store2.MESSAGE_WINDOW }), ...extra || {} };
       send(client, payload);
     }
+    function analyticsFingerprint(analytics) {
+      if (!analytics) return "";
+      const { generatedAt, ...rest } = analytics;
+      return JSON.stringify(rest);
+    }
     function snapshotForDiff(pub) {
       return {
         directiveJson: JSON.stringify(pub.directive),
@@ -5585,13 +5744,47 @@ var require_ws2 = __commonJS({
         tasksJson: JSON.stringify(pub.tasks),
         notesJson: JSON.stringify(pub.notes),
         skillsJson: JSON.stringify(pub.skills),
+        analyticsJson: analyticsFingerprint(pub.analytics),
         totalMessages: pub.totalMessages
       };
+    }
+    function durableFingerprint(pub) {
+      const agents = (pub.agents || []).map((a) => ({
+        id: a.id,
+        role: a.role,
+        name: a.name,
+        duty: a.duty,
+        caps: a.caps,
+        online: a.online,
+        status: a.status,
+        detail: a.detail,
+        taskId: a.taskId,
+        connectedAt: a.connectedAt,
+        doneCount: a.doneCount,
+        archived: a.archived
+      }));
+      const msgs = pub.messages || [];
+      return JSON.stringify({
+        directive: pub.directive,
+        agents,
+        tasks: pub.tasks,
+        notes: pub.notes,
+        skills: pub.skills,
+        totalMessages: pub.totalMessages,
+        lastMessageId: msgs.length ? msgs[msgs.length - 1].id : null
+      });
+    }
+    function maybeScheduleSave(pub) {
+      const durable = durableFingerprint(pub);
+      if (durable === lastDurableJson) return;
+      lastDurableJson = durable;
+      if (store2.hasContent()) persist2.scheduleSave();
     }
     function flushBroadcast() {
       broadcastTimer = null;
       if (!clients.size) {
         lastSnapshot = null;
+        if (store2.hasContent()) maybeScheduleSave(store2.publicState({ messageLimit: 0 }));
         return;
       }
       const pub = store2.publicState({ messageLimit: store2.MESSAGE_WINDOW });
@@ -5608,6 +5801,7 @@ var require_ws2 = __commonJS({
         if (reset) payload.reset = true;
         broadcast(payload);
         for (const c of clients) c.rev = broadcastRev;
+        maybeScheduleSave(pub);
         return;
       }
       const changes = {};
@@ -5616,6 +5810,7 @@ var require_ws2 = __commonJS({
       if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
       if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
       if (diff.skillsJson !== lastSnapshot.skillsJson) changes.skills = pub.skills;
+      if (diff.analyticsJson !== lastSnapshot.analyticsJson) changes.analytics = pub.analytics;
       const newMessages = store2.state.messages.filter((m) => store2.msgSeqOf(m.id) > lastBroadcastMsgSeq);
       if (newMessages.length) changes.messages = newMessages;
       const totalChanged = diff.totalMessages !== lastSnapshot.totalMessages;
@@ -5644,6 +5839,7 @@ var require_ws2 = __commonJS({
           sendFullState(client);
         }
       }
+      maybeScheduleSave(pub);
     }
     function broadcastState(forceFull = false, reset = false) {
       if (forceFull) {
@@ -5691,8 +5887,9 @@ var require_ws2 = __commonJS({
           return client.ws.close(4003, "bad role");
         }
         if (agent) {
-          store2.reviveAgent(agent);
-          agent.name = agent.name || msg.name;
+          if (!agent.name) agent.name = String(msg.name || "").trim() || (agent.role === "manager" ? "\u7ECF\u7406" : "\u5458\u5DE5");
+          const revived = store2.reviveAgent(agent);
+          if (revived && revived.changed) store2.system(`\u6210\u5458\u6539\u540D\uFF1A\u300C${revived.from}\u300D\u2192\u300C${revived.name}\u300D`);
           store2.system(`${agent.name}\uFF08${agent.role === "manager" ? "\u7ECF\u7406" : "\u5458\u5DE5"}\uFF09\u91CD\u65B0\u63A5\u5165`);
         } else {
           agent = store2.addAgent({ role, name: msg.name, duty: msg.duty, caps: msg.caps });
@@ -5778,6 +5975,31 @@ var require_ws2 = __commonJS({
         send(client, { type: "skills.updated", skills: skillsStore.skillsFor(client.role), reason: text });
       }
     }
+    function normalizeAliases(msg) {
+      const pick = (field, aliases) => {
+        if (msg[field] !== void 0 && msg[field] !== null && msg[field] !== "") return;
+        for (const alias of aliases) {
+          if (msg[alias] !== void 0 && msg[alias] !== null && msg[alias] !== "") {
+            msg[field] = msg[alias];
+            return;
+          }
+        }
+      };
+      pick("taskId", ["task_id", "id"]);
+      pick("assigneeId", ["assignee", "agentId"]);
+      if (msg.type === "chat" || msg.type === "message") pick("text", ["content"]);
+      if (msg.type === "task.review") {
+        const hasDecision = msg.decision !== void 0 && msg.decision !== null && String(msg.decision).trim() !== "";
+        if (!hasDecision) {
+          if (typeof msg.approve === "boolean") msg.decision = msg.approve ? "approve" : "reject";
+          else if (typeof msg.approved === "boolean") msg.decision = msg.approved ? "approve" : "reject";
+          else if (typeof msg.rejected === "boolean") msg.decision = msg.rejected ? "reject" : "approve";
+          else if (typeof msg.approved === "string") msg.decision = msg.approved;
+          else if (typeof msg.rejected === "string") msg.decision = msg.rejected;
+        }
+      }
+      return msg;
+    }
     function handleChat(client, msg) {
       const text = store2.cleanText(msg.text, 4e3);
       const m = store2.pushMessage({
@@ -5843,8 +6065,23 @@ var require_ws2 = __commonJS({
       const assignee = task.assigneeId && store2.state.agents.find((a) => a.id === task.assigneeId);
       if (assignee) store2.setStatus(assignee, "working", task.title);
     }
+    function requireTaskId(client, msg) {
+      const tid = msg.taskId;
+      if (tid === void 0 || tid === null || String(tid).trim() === "") {
+        error(
+          client,
+          "no_task",
+          "\u627E\u4E0D\u5230\u8BE5\u4EFB\u52A1\uFF1A\u7F3A\u5C11\u5FC5\u586B\u5B57\u6BB5 taskId\uFF08\u6807\u51C6\u5B57\u6BB5\uFF1AtaskId\uFF1B\u517C\u5BB9\u522B\u540D\uFF1Atask_id\u3001id\uFF09",
+          msg.type,
+          { clientSeq: msg.clientSeq }
+        );
+        return false;
+      }
+      return true;
+    }
     function handleTaskAssign(client, msg) {
       if (!requireRole(client, ["manager", "human"], "\u6307\u6D3E\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const task = store2.assignTask(msg.taskId, msg.assigneeId, actor(client));
       store2.pushMessage({
         from: actor(client),
@@ -5855,17 +6092,20 @@ var require_ws2 = __commonJS({
     }
     function handleTaskAck(client, msg) {
       if (!requireRole(client, ["worker"], "\u786E\u8BA4\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const task = store2.ackTask(msg.taskId, client.agent);
       store2.pushMessage({ from: actor(client), kind: "task", text: `\u5DF2\u786E\u8BA4\u4EFB\u52A1\u300C${task.title}\u300D\uFF0C\u5F00\u59CB\u6267\u884C`, taskId: task.id });
     }
     function handleTaskReport(client, msg) {
       if (!requireRole(client, ["worker"], "\u56DE\u62A5\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const task = store2.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note });
       const text = task.status === "review" ? `\u4EFB\u52A1\u300C${task.title}\u300D\u5B8C\u6210\uFF0C\u5DF2\u63D0\u4EA4\u9A8C\u6536` : task.status === "blocked" ? `\u4EFB\u52A1\u300C${task.title}\u300D\u53D7\u963B\uFF1A${msg.note || "\u9700\u8981\u652F\u63F4"}` : `\u4EFB\u52A1\u300C${task.title}\u300D\u8FDB\u5C55\uFF1A${msg.note || "\u8FDB\u884C\u4E2D"}`;
       store2.pushMessage({ from: actor(client), kind: "task", text, taskId: task.id });
     }
     function handleTaskReview(client, msg) {
       if (!requireRole(client, ["manager", "human"], "\u9A8C\u6536\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const decision = String(msg.decision || "").trim().toLowerCase();
       if (!["approve", "reject"].includes(decision)) {
         return error(client, "bad_decision", "decision \u53EA\u80FD\u662F approve \u6216 reject", msg.type, { clientSeq: msg.clientSeq });
@@ -5878,6 +6118,7 @@ var require_ws2 = __commonJS({
     }
     function handleTaskReopen(client, msg) {
       if (!requireRole(client, ["manager", "human"], "\u91CD\u5F00\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const task = store2.reopenTask(msg.taskId, actor(client), msg.note);
       store2.pushMessage({
         from: actor(client),
@@ -5889,6 +6130,7 @@ var require_ws2 = __commonJS({
     }
     function handleTaskCancel(client, msg) {
       if (!requireRole(client, ["manager", "human"], "\u7EC8\u6B62\u4EFB\u52A1")) return;
+      if (!requireTaskId(client, msg)) return;
       const task = store2.cancelTask(msg.taskId, actor(client), msg.note);
       store2.pushMessage({ from: actor(client), kind: "task", text: `\u7EC8\u6B62\u4EFB\u52A1\u300C${task.title}\u300D`, taskId: task.id });
     }
@@ -6022,6 +6264,7 @@ var require_ws2 = __commonJS({
             return error(client, "bad_json", "\u6D88\u606F\u5FC5\u987B\u662F JSON");
           }
           if (!msg || typeof msg.type !== "string") return error(client, "bad_message", "\u7F3A\u5C11 type \u5B57\u6BB5");
+          normalizeAliases(msg);
           const curSeq = msg.clientSeq;
           client._curSeq = curSeq;
           try {

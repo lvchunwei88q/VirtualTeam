@@ -21,6 +21,7 @@ const FILE = path.join(runtime.vtDir, 'state.json');
 // 旧版数据位置（兼容读取 + 清空时一并删掉，避免清空后又被旧文件复活）
 function legacyFiles() {
   const list = [
+    path.join(runtime.projectRoot, 'vt-agent', 'state.json'),
     path.join(runtime.vtDir, 'snapshot.json'),
     path.join(runtime.projectRoot, 'vt-agent', 'snapshot.json'),
   ];
@@ -97,31 +98,37 @@ function meta() {
 
 /** 保存当前全部状态到唯一文件 state.json（保存即覆盖） */
 function save({ by = null, reason = 'manual' } = {}) {
-  const full = store.exportState();
-  const payload = {
-    app: 'VirtualTeam',
-    format: 3,
-    savedAt: Date.now(),
-    savedBy: by ? { id: by.id || null, name: by.name || null, role: by.role || 'human' } : null,
-    reason,
-    ...full,
-  };
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  const tmp = FILE + '.tmp';
-  const body = JSON.stringify(payload, null, 2);
-  fs.writeFileSync(tmp, body, 'utf8');
   try {
-    fs.renameSync(tmp, FILE);
-  } catch (e) {
-    // Windows 上目标被短暂占用时兜底
-    try { fs.unlinkSync(FILE); } catch { /* ignore */ }
-    fs.renameSync(tmp, FILE);
+    const full = store.exportState();
+    const payload = {
+      app: 'VirtualTeam',
+      format: 3,
+      savedAt: Date.now(),
+      savedBy: by ? { id: by.id || null, name: by.name || null, role: by.role || 'human' } : null,
+      reason,
+      ...full,
+    };
+    fs.mkdirSync(path.dirname(FILE), { recursive: true });
+    const tmp = FILE + '.tmp';
+    const body = JSON.stringify(payload, null, 2);
+    fs.writeFileSync(tmp, body, 'utf8');
+    try {
+      fs.renameSync(tmp, FILE);
+    } catch (e) {
+      // Windows 上目标被短暂占用时兜底
+      try { fs.unlinkSync(FILE); } catch { /* ignore */ }
+      fs.renameSync(tmp, FILE);
+    }
+    return metaOf(payload);
+  } finally {
+    // 保存成功/失败都清理挂起的延迟保存定时器，避免重复写盘
+    clearPendingSave();
   }
-  return metaOf(payload);
 }
 
 /** 删除保存数据（清空时用）：主文件和旧版兼容文件都清掉，避免重启后旧数据复活 */
 function remove() {
+  clearPendingSave();
   const targets = [FILE, ...legacyFiles()];
   const dirs = [
     path.join(runtime.vtDir, 'snapshots'),
@@ -149,10 +156,55 @@ function remove() {
 }
 
 let autoTimer = null;
+let pendingTimer = null;
+let pendingSince = 0;
+let pendingReason = 'auto';
+let saveCallbacks = { onSaved: null, onError: null };
+const SCHEDULE_DEBOUNCE_MS = 1200;
+const SCHEDULE_MAX_WAIT_MS = 5000;
+
+function clearPendingSave() {
+  if (pendingTimer) clearTimeout(pendingTimer);
+  pendingTimer = null;
+  pendingSince = 0;
+  pendingReason = 'auto';
+}
+
+/**
+ * 关键状态变更后短延迟落盘：debounce 1200ms、最长等待 5000ms；定时器 unref，不阻止进程退出。
+ * 连续变更会重置防抖，但距第一次 pending 达到 maxWait 时强制落盘。
+ */
+function scheduleSave({ delay = SCHEDULE_DEBOUNCE_MS, reason = 'auto' } = {}) {
+  if (!store.hasContent()) return false;
+  const debounce = Number(delay) > 0 ? Number(delay) : SCHEDULE_DEBOUNCE_MS;
+  const nowTs = Date.now();
+  if (!pendingSince) pendingSince = nowTs;
+  pendingReason = reason || 'auto';
+  if (pendingTimer) clearTimeout(pendingTimer);
+  const elapsed = nowTs - pendingSince;
+  const wait = Math.max(0, Math.min(debounce, SCHEDULE_MAX_WAIT_MS - elapsed));
+  pendingTimer = setTimeout(() => {
+    pendingTimer = null;
+    const useReason = pendingReason;
+    pendingSince = 0;
+    pendingReason = 'auto';
+    try {
+      if (!store.hasContent() && !fs.existsSync(FILE)) return;
+      const m = save({ by: null, reason: useReason });
+      if (typeof saveCallbacks.onSaved === 'function') saveCallbacks.onSaved(m);
+    } catch (e) {
+      if (typeof saveCallbacks.onError === 'function') saveCallbacks.onError(e);
+      else console.error('[persist] 自动保存失败', e.message);
+    }
+  }, wait);
+  if (pendingTimer.unref) pendingTimer.unref();
+  return true;
+}
 
 /** 定时自动保存；空团队且从未保存过时跳过，避免凭空生成空数据 */
 function startAutoSave({ onSaved = null, onError = null } = {}) {
   stopAutoSave();
+  saveCallbacks = { onSaved, onError };
   autoTimer = setInterval(() => {
     try {
       if (!store.hasContent() && !fs.existsSync(FILE)) return;
@@ -166,6 +218,7 @@ function startAutoSave({ onSaved = null, onError = null } = {}) {
 }
 
 function stopAutoSave() {
+  clearPendingSave();
   if (autoTimer) clearInterval(autoTimer);
   autoTimer = null;
 }
@@ -178,6 +231,7 @@ module.exports = {
   metaOf,
   save,
   remove,
+  scheduleSave,
   startAutoSave,
   stopAutoSave,
 };
