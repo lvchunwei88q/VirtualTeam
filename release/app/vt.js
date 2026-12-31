@@ -1776,9 +1776,15 @@ function usage() {
       --full 输出完整快照（可能很大）；--task <id> 查看单个任务的完整 desc 与 log；
       --section/--since/--messages 可只取某部分或某段历史（历史保留最近 5000 条，从服务端实时读取）。
       常用 send 消息类型：chat（message 为别名）{"type":"chat","text":"...","to":["agent_2"],"replyTo":"msg_10"}；status {"type":"status","status":"idle|working|blocked","detail":"..."}；
-      task.ack {"type":"task.ack","taskId":"task_1"}；task.report {"type":"task.report","taskId":"task_1","status":"review|in_progress|blocked","note":"..."}；
-      task.create {"type":"task.create","title":"...","desc":"...","assigneeId":"agent_2","priority":"normal"}（仅经理）；
-      task.assign {"type":"task.assign","taskId":"task_1","assigneeId":"agent_2"}；task.review {"type":"task.review","taskId":"task_1","decision":"approve|reject|request-changes","note":"..."}（request-changes 回到 in_progress；cancelled 任务 approve 即归档 done）；
+      task.ack {"type":"task.ack","taskId":"task_1"}；task.report {"type":"task.report","taskId":"task_1","status":"review|in_progress|blocked","note":"...","evidence":{...}}（status=review 同样必须附完整 evidence，无证据 missing_evidence）；
+      task.submit {"type":"task.submit","taskId":"task_1","evidence":{"changedFiles":["..."],"commit":"...","selfCheck":{"command":"...","exitCode":0,"outputSummary":"..."},"testResults":"...","apiEvidence":"...","riskRollback":"..."}}（提交验收，证据必填）；
+      task.create {"type":"task.create","title":"...","desc":"...","acceptanceCriteria":["验收标准"],"riskLevel":"L1|L2|L3","assigneeId":"agent_2","priority":"normal"}（仅经理；acceptanceCriteria 必填）；
+      task.assign {"type":"task.assign","taskId":"task_1","assigneeId":"agent_2"}；
+      task.review.start {"type":"task.review.start","taskId":"task_1","reviewerId":"agent_3"}（指定非负责人独立审核者）；
+      task.review.result {"type":"task.review.result","taskId":"task_1","decision":"approve|reject|request-changes","issues":[{"file":"...","line":1,"issue":"..."}],"evidence":"...","note":"..."}（不通过必须写清 file/line/issue 与证据）；
+      task.verify.result {"type":"task.verify.result","taskId":"task_1","gate":"test|ci","status":"pass|fail","command":"...","exitCode":0,"outputSummary":"...","evidence":"..."}（测试/CI 门禁结果）；
+      task.humanApprove {"type":"task.humanApprove","taskId":"task_1","note":"..."}（仅队长，L3 终审标记 humanApproved，不直接改 done）；
+      task.review {"type":"task.review","taskId":"task_1","decision":"approve|reject|request-changes","note":"..."}（approve 按 riskLevel 门禁强校验：L1 self+test/ci；L2 self+review+test；L3 self+review+test+ci+humanApproved；cancelled 任务 approve 即归档 done）；
       task.reopen {"type":"task.reopen","taskId":"task_1","note":"..."}（仅经理/队长，重开已终止任务）；
       task.cancel {"type":"task.cancel","taskId":"task_1"}；note.add {"type":"note.add","title":"...","body":"...","tags":[]}（仅经理）；
       rename {"type":"rename","name":"新名字"}；tools.list {"type":"tools.list"}（完整字段与示例以 welcome.tools / tools.list 为准）。

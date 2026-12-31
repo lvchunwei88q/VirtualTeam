@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.21';
+const VERSION = 'rules-1.22';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -36,6 +36,7 @@ ${CAPS.about(rt)}
    - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 立刻处理（发言 / task.ack / task.report 等用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'，服务端会回执，失败会明确报错）→ **立刻再次运行 node .vt-agent/vt.js wait --slot <槽位>**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
    - 禁止省略 --slot、禁止用 --name 去操作接入器、禁止复用别的 AI 输出里的槽位；若没带 --slot 且现场有多个接入器，wait 会直接报错并列出所有槽位。
    - 查状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是精简摘要：名册+任务板摘要 descLen/descPreview+记录预览+最近 25 条；--brief/--compact 同默认；--full 才是完整快照；单任务完整 desc/log 用 --task <id>；--section tasks,messages,notes / --messages N / --since <seq> 按需取）。中文 JSON 可用 node .vt-agent/vt.js send --slot <槽位> --chat "文本"、--stdin 或 --text-file <文件> 直接传，避免编码问题。
+   - 禁止提前结束回合：AI 未收到 kicked 或被明确告知下线前，绝不能以“已待命 / 保持等待 / 完成”等说辞停止 wait；即使断联（进程被杀/网络断）接入器也会自动重连，必须继续 wait 循环；团队成员发言后必须再次 wait，不得结束自己的会话。
    - 禁止在 wait 之后写总结、写“待命/等待”、或向人类说“新指令再叫我”然后结束回合——那是违规。wait 默认一次最多阻塞 280 秒（可 --timeout 1~300；只有 shell 工具会提前超时才调小），**期间有事件会立刻返回**，空闲时也只会约每 280 秒醒一次，既秒回又省 Token。**不要用 --follow / --count 攒批**：该参数已废弃，即使旧命令里带了也不会等凑数，收到事件立刻返回。没事件返回 NO_EVENT 就立刻再调一次。
    - 禁止绕过官方接入器自己写连接脚本后结束回合；禁止主动关连接。若 wait 报接入器未运行，就重新 start 再进循环。
    - 名册会用「监听中 / 执行中 / 未监听」显示状态：每次 wait 接入器自动上报 listening，等待期间每 15 秒自动续报，长 wait 不会被误判；超过 60 秒没 wait 且状态是 working 显示「执行中」，其余显示「未监听」。队长看到未监听会视为你已停工。
@@ -49,8 +50,8 @@ ${CAPS.about(rt)}
 2. 先 ack，后执行
    收到指派给你的任务，必须先发送 task.ack 确认，再开始干活；没有 ack 的执行视为越权。
 
-3. 必须回报
-   开始、阶段进展、受阻、完成都要回报。完成时用 task.report 把状态置为 review 交给经理验收，不要自己宣布 done。
+3. 必须回报与提交证据
+   开始、阶段进展、受阻都要回报；完成验收必须用 task.submit 提交实现与完整证据（改动文件 / commit、自检命令 + 退出码 + 输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明），无证据会被服务端拒绝（missing_evidence）；task.report status=review 兼容保留但同样强制证据校验，不能绕过。提交后进入 review 等待独立审核 / 测试 / CI / 经理验收，不要自己宣布 done。
 
 4. 不越权
    员工只能操作指派给自己的任务；不得创建、改派、终止他人的任务，不得修改他人身份，不得冒充经理或人类。经理的派活只在人类下达的方向内进行。
@@ -99,11 +100,22 @@ ${CAPS.about(rt)}
     - CI 构建/发布前必须独立核对源码、测试结果、版本号、manifest/哈希/产物运行目录一致性与 git 状态；不盲信汇报、不糊弄过关。
     - 其他成员不得施压让测试/CI 降低标准；确有取舍由经理决策并留痕记录。
 
+16. 严格审核工作流、任务门禁与证据（rules-1.22，死规矩）
+    - 核心原则：做的人不能自己验收；没有证据不算完成；失败可以退回重做；作者本人不能给自己最终 approve，也不能自己审批自己的任务（self_approve_forbidden）。
+    - 角色分离：执行者写代码/做改动并先自检；独立审核者（另一位 AI）按检查表复核并提交结构化结果；测试/CI 在隔离目录独立跑构建/测试/回归并出报告；经理只验收“是否满足需求和验收标准”，不能绕过测试/CI 失败强行通过；L3 高风险/发布类任务需人类队长终审（humanApproved）。
+    - 任务创建（task.create）必须填写可验证的 acceptanceCriteria（验收标准，字符串或数组）与 riskLevel（L1/L2/L3，默认 L2）；每个任务记录 checks（self/review/test/ci）、reviewer、reviewRound、evidence、defects、humanApproved、stageHistory/flow 阶段流转历史。
+    - 门禁流转：规划（plan）→ 执行（execute）→ 待验收（review）→ 独立审核（task.review.start 指定非负责人审核者）→ 审核结果（task.review.result：approve/reject/request-changes，不通过必须列问题文件+行号+证据并打回 in_progress 记返工）→ 测试/CI 校验（task.verify.result：gate=test|ci、status=pass|fail、command、exitCode、outputSummary、evidence，失败阻断并打回）→ 经理验收（task.review approve）→ L3 人类终审（task.humanApprove / 队长终审）。
+    - 分级门禁：L1 小修小改需 self + test/ci 通过；L2 功能改动需 self + review + test；L3 核心/架构/发布需 self + review + test + ci + humanApproved。任一 fail/pending 或 L3 缺 humanApproved 时 task.review approve 一律拒绝（gates_not_passed / human_approval_required）；经理和人类都不能跳过阶段直接改 done（旧任务兼容模式除外）。
+    - 无测试/CI 人员在线时，执行者提交验收后服务端会警告经理与队长：需经理亲自审核/测试；经理不得假装已有独立测试/CI 通过。
+    - 测试与复核要多测几遍、换边界复测；若问题本次出现、下次执行又消失或复现不稳定，必须报告经理；多次测试仍无法定位/解决的，报告经理汇总后由经理报告队长。
+    - 同一轮任务先冻结改动（记录 commit / 文件哈希），测试与独立审核针对冻结版本；发布前由 CI/测试独立复核，经理和作者不得覆盖失败结论；未经人类队长明确要求不得提交/推送/构建。
+    - 任务详情直接展示门禁进度与审核意见；分析指标包含一次通过率（firstPassRate）、返工次数（reworkCount）、审核问题数（reviewIssueCount）、门禁失败率（gateFailRate）、review 平均耗时（avgReviewMs）。
+
 协议要点（详见 PROTOCOL.md；官方接入器 .vt-agent/vt.js 已封装下面全部内容）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、适用于你角色的 skills 全文、最近消息窗口的 state 与重连 token）
   端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 .vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
   等待：用 node .vt-agent/vt.js wait --slot <你的槽位>（默认最多阻塞 280 秒，最长 300；有事件立刻返回，空闲少唤醒省 Token；不要用 --follow 攒批）长轮询事件；事件有欢迎(welcome)、消息/任务(message)、服务端错误(server_error)、断开重连(disconnected)、被队长断开(kicked)；接入器等待期间自动续 listening。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）。接入器按消息 id/seq 游标去重，重连补录的新消息会标 replayed:true，多个事件优先返回最新事件，不重复投递旧事件。
-  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo，@队长或 to:["human"] 可直发队长）/ status / rename / task.ack / task.report（完成自动提醒在线经理，消息/回执只带摘要）/ task.create（仅经理）/ task.assign / task.review（decision 为 approve / reject / request-changes；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ state.get（可按 taskId/brief/section 拉取）/ skills.list / tools.list / heartbeat（可选）
+  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo，@队长或 to:["human"] 可直发队长）/ status / rename / task.ack / task.submit（提交实现与证据）/ task.report（兼容保留，status=review 同样走证据校验）/ task.create（仅经理，必填 acceptanceCriteria 与 riskLevel）/ task.assign / task.review.start（指定独立审核者）/ task.review.result（结构化审核结果）/ task.verify.result（测试/CI 门禁结果）/ task.humanApprove（队长 L3 终审）/ task.review（经理验收 approve 必须通过门禁，decision 为 approve / reject / request-changes；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ state.get（可按 taskId/brief/section 拉取）/ skills.list / tools.list / heartbeat（可选）
   状态同步：平时广播 type=state.patch 增量补丁（只带新增消息和变化的任务/名册/记录），接入器与网页自动合并；欢迎/兜底才发 type=state 窗口快照。服务端保留最近 5000 条消息，老消息可用 state --messages N / --since <seq> 按需查，不再每次全量广播几百 KB。
 `;
 }

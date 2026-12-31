@@ -58,6 +58,26 @@ const DEFAULT_SKILLS = [
       '',
     ].join('\n'),
   },
+  {
+    name: '严格审核不糊弄',
+    target: 'all',
+    fileName: '严格审核不糊弄.md',
+    content: [
+      '# 严格审核不糊弄',
+      '',
+      '所有 AI 严禁糊弄、走过场或“没证据就通过”：',
+      '',
+      '- 开发者必须先自检（自己先审查自己写的对不对），但作者本人不能给自己最终 approve，也不能自己给自己发门禁通过；',
+      '- 另一位 AI（CI / 独立审核者 / 测试）必须独立复核并给出结构化结果（approve / reject + 问题列表 + 证据），不能只在聊天里说“没问题”；',
+      '- 测试与复核要多测几遍、换边界与反例复测，不能只跑一遍就下结论；',
+      '- 若问题本次出现、下次执行又消失或复现不稳定，必须如实报告经理；多次测试仍无法定位或无法解决，报告经理汇总后由经理报告队长；',
+      '- 发现问题必须写清文件与行号、复现步骤、实际/期望结果与证据，不得淡化、隐瞒或带病放行；',
+      '- 任务提交验收必须附验收证据：改动文件 / commit、自检命令 + 退出码 + 输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明；',
+      '- CI / 独立复核不通过必须如实写明 FAIL 与原因并阻断发布，经理不得绕过测试 / CI 失败强行通过；',
+      '- 任何 AI 未收到 kicked 或明确下线指令前，不得以“已待命 / 保持等待”结束回合，必须保持 wait 循环，断联也要自动重连继续等待。',
+      '',
+    ].join('\n'),
+  },
 ];
 
 // 内存镜像：meta 仅保存元数据；content 始终从磁盘 <id>.md 读取（确保以文件系统为唯一真源）
@@ -212,7 +232,59 @@ function seedDefaults() {
   current = { counter: metas.length, metas };
 }
 
-/** 启动初始化：首次创建目录并解压两个默认技能；已有索引按索引加载，不重复解压/覆盖 */
+/**
+ * 已有实例启动/加载时补种缺失的默认技能：按名称判重，不重复、不覆盖用户已有同名技能（用户改动原样保留）。
+ */
+function seedMissingDefaults() {
+  const existingNames = new Set(current.metas.map((m) => m.name));
+  const missing = DEFAULT_SKILLS.filter((item) => !existingNames.has(item.name));
+  if (!missing.length) return;
+  fs.mkdirSync(DIR, { recursive: true });
+  const metas = [...current.metas];
+  const written = [];
+  let counter = current.counter;
+  const nowTs = Date.now();
+  try {
+    for (const item of missing) {
+      if (metas.length >= MAX_SKILLS) break;
+      const used = new Set(metas.map((m) => idNum(m.id)));
+      let n = counter + 1;
+      while (used.has(n) || fs.existsSync(contentFile(`skill_${n}`))) n += 1;
+      const id = `skill_${n}`;
+      const content = normalizeContent(item.content);
+      const file = contentFile(id);
+      fs.writeFileSync(file, content, { encoding: 'utf8', flag: 'wx' });
+      written.push(file);
+      metas.push({
+        id,
+        name: item.name,
+        description: computeDescription(content),
+        target: item.target,
+        enabled: true,
+        fileName: item.fileName,
+        size: Buffer.byteLength(content, 'utf8'),
+        createdAt: nowTs,
+        updatedAt: nowTs,
+      });
+      counter = n;
+    }
+    if (metas.length !== current.metas.length) {
+      writeIndexAtomic(metas, counter);
+      current = { counter, metas };
+    }
+  } catch (err) {
+    for (const file of written) {
+      try {
+        fs.unlinkSync(file);
+      } catch {
+        /* ignore */
+      }
+    }
+    // 补种默认技能失败不阻断服务启动；下次启动会再尝试
+  }
+}
+
+/** 启动初始化：首次创建目录并解压默认技能；已有索引按索引加载并补种缺失默认技能，不覆盖用户改动 */
 function init() {
   fs.mkdirSync(DIR, { recursive: true });
   if (!fs.existsSync(INDEX_FILE)) {
@@ -267,15 +339,17 @@ function init() {
   if (metas.length > MAX_SKILLS) metas.length = MAX_SKILLS;
   const counter = Math.max(Number(saved.counters && saved.counters.skill) || 0, metas.reduce((m, x) => Math.max(m, idNum(x.id)), 0));
   current = { counter, metas };
+  // 已有实例补齐缺失的默认技能（含新增「严格审核不糊弄」；按名称不重复、不覆盖用户改动）
+  seedMissingDefaults();
   // 清理掉缺失/被截断条目时，同步回写索引
   try {
-    writeIndexAtomic(metas, counter);
+    writeIndexAtomic(current.metas, current.counter);
   } catch {
     /* 回写失败不阻断服务启动，下次变更时还会再写 */
   }
 }
 
-/** 清空全部数据时调用：删除技能目录内容并重新解压两个默认技能 */
+/** 清空全部数据时调用：删除技能目录内容并重新解压默认技能 */
 function reset() {
   fs.rmSync(DIR, { recursive: true, force: true });
   seedDefaults();

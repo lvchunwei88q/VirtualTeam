@@ -1,13 +1,13 @@
 {
   "app": "VirtualTeam",
-  "version": "0.24.0.0",
-  "releaseId": "4dd5ddaee6d38effd4e101592580ec7e0b1763fa73380f1bcc8280555a2eca36",
-  "builtAt": "2026-12-30T14:23:49.798Z",
+  "version": "0.25.0.0",
+  "releaseId": "bd57dfcf692d18a8a65815bbbaa1f510ac53aa12997be41af526de48035d25e3",
+  "builtAt": "2026-12-31T10:40:07.927Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {
-      "sha256": "b8ff701bd7f4f0402eace1c308f2c58fc3f95be58ec61b0538be5ba2f51a4cfa",
-      "size": 123521
+      "sha256": "900e912b21bf1aabbd4f2c8641ce45cb8911851d0b7b5aa8101a39d37ae0e682",
+      "size": 172079
     },
     "public/brand.png": {
       "sha256": "451164ebeb8e1b1ceb697d21ce0f74431321d27f9e8a134865b00742ef718e4d",
@@ -18,20 +18,20 @@
       "size": 5253
     },
     "public/index.html": {
-      "sha256": "21734601c93612c6fa46b466a9fdb31ad8bee09d2c18791260a1c3bad8d0e145",
-      "size": 14121
+      "sha256": "ebbe1e89e244b579dbebc0ed8fa1cdb3da1e26631294ae4b768c3589f3333645",
+      "size": 15123
     },
     "public/styles.css": {
-      "sha256": "00ad20035c12f7daba9a61acf047c3d300a3c187f58b4233ec92574c0ada0022",
-      "size": 92082
+      "sha256": "df329f30b315b064f1bdd113c5314504bb7ef730e890ca78845c641a34c159d3",
+      "size": 126578
     },
     "server.cjs": {
-      "sha256": "663bab4135448c1a3c0665c92bdabc1b65aad514ecaf054b12275b62bda783ec",
-      "size": 310480
+      "sha256": "a8edf9a16d578feedb615c32cc0a29f5b117c07f8abf500b5ad407a67758fcc6",
+      "size": 384063
     },
     "vt.js": {
-      "sha256": "c76b1064736995d9a3885145a80690367852e7c3a1a86c163dc7337d35184915",
-      "size": 72298
+      "sha256": "a13680b67a8d5ac2b4f4dc3f94a363dcc0fc4e1ccef899bb84d94a211616d340",
+      "size": 73596
     }
   }
 }

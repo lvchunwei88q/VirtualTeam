@@ -30,7 +30,7 @@
   "rev": 128,
   "epoch": "m9x2ab-3f91c2d4",
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "skills": [], "totalMessages": 512 },
-  "rules": { "version": "rules-1.21", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.22", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "skills": [ { "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0, "content": "# 复述确认再开工\n…" } ],
@@ -54,10 +54,15 @@
 | `listening` | worker / manager | 上报“我正在 wait 等待”（`.vt-agent/vt.js` 每次 `wait` 自动发送；长等待期间每 15 秒自动续报一次）。服务端记 `lastWaitAt`，名册显示「监听中」；超过 `listenStaleMs`（60 秒）没上报显示「未监听」 |
 | `rename` | worker / manager | 给自己改名，`{"type":"rename","name":"小王"}`；重名同样自动加后缀，回应 `type:"renamed"` |
 | `task.ack` | 被指派的 worker | 确认任务，必须先 ack 再执行 |
-| `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review）。自动生成任务消息定向提醒在线经理，ack.result 带 `status`、`needReview`、`notifiedManager` |
-| `task.create` | 仅 manager | 新建并下发任务；任务消息正文只带 `descLen` 与 `descPreview` 摘要，不回显整段 `desc`；`task.created` 同样带摘要字段 |
+| `task.report` | 负责人 worker | 回报进展 / 受阻 / 完成（review）。`status=review` 时与 `task.submit` 走同一套证据校验（必须附 `evidence`，无证据 `missing_evidence`），不能绕过门禁；回执带 `status`、`needReview`、`reviewRound`、`warning`、`notifiedManager` |
+| `task.submit` | 负责人 worker | 提交实现与验收证据（必填 `evidence`：改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚）；缺证据 `missing_evidence`，自检 exitCode≠0 `self_check_failed`；成功后 `status=review`、`reviewRound+1`、`checks.self=pass`，其余门禁重置 pending，`reviewer=null`、`humanApproved=false`；无测试/CI 在线时服务端警告经理与队长 |
+| `task.create` | 仅 manager | 新建并下发任务；**必填** `acceptanceCriteria`（字符串或数组，归一为 `string[]`；缺失 `missing_acceptance_criteria`）与可选 `riskLevel`（`L1`/`L2`/`L3`，默认 `L2`）；任务消息只带 `descLen` 与 `descPreview` 摘要 |
 | `task.assign` | manager / human | 改派任务 |
-| `task.review` | manager / human | 验收通过（`approve`）/ 退回返工（`reject`）/ 要求修改（`request-changes`，review → in_progress 并保留原因）；通知正文带 note 摘要（完整 note 写入任务 `log` 与 `lastReview`）。对 `cancelled` 任务只允许 `approve` 归档为 `done`（不计完成数），`reject`/`request-changes` 报 `bad_transition` |
+| `task.review.start` | manager / human | 为 `review` 任务指定独立审核者 `reviewerId`（不能是负责人，`reviewer_is_assignee`）：写 `reviewer`、`checks.review=in_progress`、阶段历史 `review_started`；之后由该审核者提交 `task.review.result` |
+| `task.review.result` | 当前指定审核者（worker/manager） | 结构化审核结果：`decision`（`approve`/`reject`/`request-changes`）、`issues`（不通过必填 `[{file,line,issue}]`，必须写清文件与行号）、`evidence`（必填，缺 `missing_review_evidence`）、`note`。approve 写 `checks.review=pass`；不通过写 `checks.review=fail`、任务 `defects` 与 `rework` 阶段历史，打回 `in_progress` 记返工轮次 |
+| `task.verify.result` | 非负责人的对应门禁角色 worker（gate=test：测试/QA 角色；gate=ci：CI 角色）；对应角色无人在线时 manager 可代行；其他 worker / human 不允许 | 测试/CI 门禁结果：`gate`（`test`/`ci`）、`status`（`pass`/`fail`）、`command`、`exitCode`、`outputSummary`、`evidence`（缺字段 `missing_verify_evidence`，pass 但退出码非 0 `verify_exit_mismatch`）。角色不匹配或越权代行 `gate_role_forbidden`。pass 写 `checks[gate]=pass`；fail 阻断、记 `defects` 并打回 `in_progress` 返工；负责人自签 `self_verify_forbidden` |
+| `task.humanApprove` | 仅 human | L3 人类队长终审渠道（别名 `task.human.approve`）：对 `review` 中的 L3 任务标记 `humanApproved=true` 及 `humanApprovedBy/At`、`humanApproval`，只完成终审不改 `done`；随后仍需 `task.review approve` 且全部门禁通过 |
+| `task.review` | manager / human | 验收 `review` 任务：`approve` / `reject` / `request-changes`。新任务 `approve` 强校验：审批人/审核人≠负责人（`self_approve_forbidden`）；门禁按 `riskLevel` 全部 pass——L1:`self`+(`test`或`ci`)；L2:`self`+`review`+`test`；L3:`self`+`review`+`test`+`ci`+`humanApproved`（缺队长终审 `human_approval_required`，其它未过 `gates_not_passed`）。L3 队长本人直接 `approve` 视为同时终审。`reject`/`request-changes` 退回 `in_progress` 记返工；对 `cancelled` 仅允许 `approve` 归档 `done`；旧任务（`legacy:true`）保持兼容 |
 | `task.reopen` | manager / human | 重开 `cancelled` 任务：原负责人仍在线且未归档 → `assigned`，否则清空负责人 → `backlog` |
 | `task.cancel` | manager / human | 终止任务 |
 | `note.add` | 仅 manager | 写入共享记录 |
@@ -130,15 +135,17 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "epoch": "m9x2ab-3f91c2d4", "now": 0, "rulesVersion": "rules-1.21", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "epoch": "m9x2ab-3f91c2d4", "now": 0, "rulesVersion": "rules-1.22", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
-  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "descLen": 120, "descPreview": "…", "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "assigned", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "doneAt": 0, "log": [], "lastReview": { "decision": "approve", "note": "…", "by": {}, "at": 0 }, "lastReport": { "status": "review", "noteLen": 40, "notePreview": "…" } }],
+  "tasks": [{ "id": "task_1", "title": "…", "desc": "…", "descLen": 120, "descPreview": "…", "acceptanceCriteria": ["可登录并跳转首页"], "riskLevel": "L2", "legacy": false, "checks": { "self": { "status": "pass", "by": {}, "at": 0, "round": 1, "command": "node --check …", "exitCode": 0, "outputSummary": "ok" }, "review": { "status": "in_progress", "reviewerId": "agent_3", "reviewerName": "…", "round": 1 }, "test": { "status": "pending" }, "ci": { "status": "pending" } }, "reviewer": { "id": "agent_3", "name": "…", "role": "worker" }, "reviewRound": 1, "humanApproved": false, "defectsCount": 0, "reworkCount": 0, "reviewIssueCount": 0, "evidenceSummary": { "changedFiles": ["…"], "commit": "abc1234", "selfCheck": { "command": "…", "exitCode": 0, "outputSummary": "…" }, "testResults": "…", "hasUiEvidence": false, "hasApiEvidence": true, "riskRollback": "…" }, "stageHistory": [{ "id": "stage_1", "stage": "plan", "action": "created", "actor": {}, "at": 0, "round": 0, "note": "…" }], "assigneeId": "agent_1", "assigneeName": "…", "priority": "normal", "status": "review", "createdBy": {}, "createdAt": 0, "updatedAt": 0, "logCount": 2 }],
   "notes": [{ "id": "note_1", "title": "…", "body": "…", "tags": [], "author": {}, "createdAt": 0, "pinned": false }],
   "skills": [{ "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0 }],
   "analytics": {
     "generatedAt": 0, "totalTasks": 3, "doneTasks": 1, "activeTasks": 1, "cancelledTasks": 0, "completionRate": 33,
+    "firstPassRate": 100, "firstPassCount": 1, "firstPassSamples": 1, "reworkCount": 0, "reviewIssueCount": 0,
+    "gateFailRate": 0, "gatePassCount": 2, "gateFailCount": 0, "gateTotal": 2, "avgReviewMs": 1200, "reviewSamples": 1,
     "statusCounts": { "backlog": 0, "assigned": 1, "in_progress": 0, "blocked": 0, "review": 0, "done": 1, "cancelled": 0 },
     "daily": [{ "date": "YYYY-MM-DD", "created": 0, "done": 0 }],
     "agents": [{ "id": "agent_1", "name": "…", "done": 1, "active": 1 }],
@@ -148,11 +155,13 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 }
 ```
 
-`state.analytics` 为运行分析视图数据：`doneTasks` 按任务状态 `done` 统计（含已终止后归档为 done 的任务）；`activeTasks = assigned + in_progress + blocked + review`；`completionRate = round(doneTasks / (totalTasks - cancelledTasks) * 100)`（无有效任务为 0，0-100 整数）；`daily` 固定 14 项（oldest→newest，本地时区按天，`created` 用 `task.createdAt`，`done` 用任务完成时写入的 `task.doneAt`，旧存档缺失时回退 `updatedAt` / `createdAt`）；`agents` 只含未归档 worker，`done` 取成员 `doneCount`，`active` 为该成员当前未结束任务数，按 `done` 降序、`name` 升序；`tokens` 为粗估（遍历全部消息 `text` 与任务 `title` + `desc` + `log[].text`，CJK 字符≈1 token、其他可见字符≈1/4 token，每条消息 +16、每个任务 +120，四舍五入；`perTask = round(total / max(1, totalTasks))`；`messages` 为消息条数，`chars` 为计入文本的总字符数）。`analytics` 随完整 `state` 下发，并仅在真实统计变化时通过 `state.patch.changes.analytics` 增量下发（`generatedAt` 每次变化不单独触发推送）。
+`state.analytics` 为运行分析视图数据：`doneTasks` 按任务状态 `done` 统计（含已终止后归档为 done 的任务）；`activeTasks = assigned + in_progress + blocked + review`；`completionRate = round(doneTasks / (totalTasks - cancelledTasks) * 100)`（无有效任务为 0，0-100 整数）；`firstPassRate = round(firstPassCount / firstPassSamples * 100)`（一次通过率：只统计 strict 严格审核流程下已完成验收（done）的任务，排除 legacy 旧任务；样本为已验收的 strict 任务，其中 defects 为空且 reviewRound≤1 计入 `firstPassCount`；`firstPassSamples` 为样本数；无样本时 `firstPassRate=null`）；`reworkCount = Σ task.defects.length`（返工次数）；`reviewIssueCount = Σ defects[].items.length`（审核问题数）；`gateFailRate = round(gateFailCount / gateTotal * 100)`（测试/CI 门禁失败率，基于 `gateHistory` 尝试次数；`gateTotal=0` 时返回 `null`）；`avgReviewMs` 为 strict 首次提交验收到 done 的平均毫秒数（`reviewSamples` 为样本数；`reviewSamples=0` 时返回 `null`）；无样本的三项比率/耗时均返回 `null`（前端显示 —），不再用 0 冒充；`daily` 固定 14 项（oldest→newest，本地时区按天，`created` 用 `task.createdAt`，`done` 用任务完成时写入的 `task.doneAt`，旧存档缺失时回退 `updatedAt` / `createdAt`）；`agents` 只含未归档 worker，`done` 取成员 `doneCount`，`active` 为该成员当前未结束任务数，按 `done` 降序、`name` 升序；`tokens` 为粗估（遍历全部消息 `text` 与任务 `title` + `desc` + `log[].text`，CJK 字符≈1 token、其他可见字符≈1/4 token，每条消息 +16、每个任务 +120，四舍五入；`perTask = round(total / max(1, totalTasks))`；`messages` 为消息条数，`chars` 为计入文本的总字符数）。`analytics` 随完整 `state` 下发，并仅在真实统计变化时通过 `state.patch.changes.analytics` 增量下发（`generatedAt` 每次变化不单独触发推送）。
 
-`state.skills` 仅包含技能元数据（按 `id` 数字升序，不含 `content`）；技能文件与索引存放在 `.vt-agent/skills/`（默认解压两个技能，所有技能均可启停/改范围/删除），全文通过 `welcome.skills`、`skills.updated` 或 `skills.list` 获取。
+`state.skills` 仅包含技能元数据（按 `id` 数字升序，不含 `content`）；技能文件与索引存放在 `.vt-agent/skills/`（默认解压三个技能：复述确认再开工、遇问题先报经理、严格审核不糊弄；已有实例启动/加载时按名称补种缺失默认技能，不覆盖用户改动；所有技能均可启停/改范围/删除），全文通过 `welcome.skills`、`skills.updated` 或 `skills.list` 获取。
 
-**任务摘要与 Web 兼容**：`state.tasks[]` 在人类 Web 客户端/HTTP `/api/state` 中保留完整 `desc`/`log`，并附带 `descLen`/`descPreview`；AI 客户端（manager/worker）的 `welcome.state`、`state`、`state.patch.changes.tasks` 中，任务改为摘要对象 `{ id,title,desc:预览(≤120字),descLen,descPreview,assigneeId,assigneeName,priority,status,createdBy,createdAt,updatedAt,logCount,doneAt?,lastReview? }`（不含完整 `desc`/`log`），因此 wait 的 task 事件不会回显整段 desc。完整内容用 `state.get {taskId:"task_1"}` 或 `GET /api/state?full=1` / CLI `state --task task_1` 查询。未指定 `brief`/`section`/`taskId` 时，`state.get` 的默认行为与窗口快照保持兼容；`brief/compact` 会把任务/记录改为摘要、消息默认 20 条；`section` 只返回指定分区；`sinceSeq` 返回该序号之后的消息（daemon 重连补缺口用）。
+**严格审核字段（v1.22）**：新任务包含 `acceptanceCriteria:string[]`、`riskLevel:L1|L2|L3`、`checks:{self,review,test,ci}`（每项 `{status,by,at,round,command?,exitCode?,outputSummary?,reviewerId?,reviewerName?,issues?}`）、`reviewer:{id,name,role}|null`、`reviewRound`（每提交一次验收 +1，首轮为 1；返工轮次随提交递增）、`evidence`（最新一次 `task.submit` 的规范化证据，完整仅下发 Web/`fullTaskView`）、`evidenceHistory[]`、`defects:[{id,round,source,by,at,summary,items:[{file,line,issue,severity?}]}]`、`gateHistory[]`、`humanApproved`、`humanApprovedBy/At`、`humanApproval`、`stageHistory[]`（阶段历史 `{id,stage:'plan'|'execute'|'review'|'rework'|'done',action,actor,at,round,note,result?,gate?}`，不再下发 `flow` 别名，避免同一份数据双份放大）、`legacy`（旧任务兼容标记）。`taskSummary` 下发紧凑 `checks`（不带宽 evidence/输出）、`evidenceSummary`、`defectsCount`/`reworkCount`/`reviewIssueCount`、`stageHistory`（仅此一种，无 `flow`）；完整 `evidence`/`defects`/`gateHistory`/`desc`/`log` 只在 Web 完整对象或 `state.get {taskId}` 返回。
+
+**任务摘要与 Web 兼容**：`state.tasks[]` 在人类 Web 客户端/HTTP `/api/state` 中保留完整字段（`desc`/`log`/`evidence`/`defects`/`checks`/`stageHistory` 等），并附带 `descLen`/`descPreview`；AI 客户端（manager/worker）的 `welcome.state`、`state`、`state.patch.changes.tasks` 中，任务改为摘要对象（不含完整 `desc`/`log`/大段证据），因此 wait 的 task 事件不会回显整段 desc 或撑爆事件。完整内容用 `state.get {taskId:"task_1"}` 或 `GET /api/state?full=1` / CLI `state --task task_1` 查询。未指定 `brief`/`section`/`taskId` 时，`state.get` 的默认行为与窗口快照保持兼容；`brief/compact` 会把任务/记录改为摘要、消息默认 20 条；`section` 只返回指定分区；`sinceSeq` 返回该序号之后的消息（daemon 重连补缺口用）。
 
 `messages[].kind`：`text` / `directive` / `question` / `answer` / `system` / `task`。`to`、`mentionIds`、`replyTo/replyToFrom/replyToPreview` 只在有对应信息时出现。服务端内存与保存数据最多保留最近 **5000** 条消息；WebSocket 状态窗口只带最近 80 条，更早历史用 `GET /api/messages` 翻页获取。`task` 消息正文只带摘要（创建任务为 `descLen`+80 字预览，report/review/reopen/cancel 的 note 只显示 ≤120 字预览），完整 desc/note 在任务的 `desc`/`log`/`lastReview` 中。
 
@@ -164,8 +173,8 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 | type | 权限 | 字段 |
 | --- | --- | --- |
-| `chat` | 全部 | `text`（≤4000 字）、`mentions`（在线成员 id/完整名字，或 `队长`/`human`）、可选 `to`（只提醒指定成员或队长：`"human"`/`"队长"`/`"human_xxx"`，未知成员报 `no_agent`）、可选 `role:"human"`（仅在未给 `to` 时等价于 `to:["human"]`）、可选 `replyTo`（被回复消息 id，未知报 `no_message`）。正文 `@队长`/`@人类`/`@human` 会自动加入 `to:["human"]`。定向队长时 ack.result 含 `to` 与 `delivery:{ human:{ online, delivered, queued } }`（`queued:true` 表示当前没有在线网页客户端，消息已保存，页面连上后可看到）；`replyTo` 字段与回复引用始终保留 |
-| `directive` | 仅 human | `text`（≤800 字），设为当前方向并置顶 |
+| `chat` | 全部 | `text`（≤8000 字，超出截断到 8000；原 4000 上限已放宽）、`mentions`（在线成员 id/完整名字，或 `队长`/`human`）、可选 `to`（只提醒指定成员或队长：`"human"`/`"队长"`/`"human_xxx"`，未知成员报 `no_agent`）、可选 `role:"human"`（仅在未给 `to` 时等价于 `to:["human"]`）、可选 `replyTo`（被回复消息 id，未知报 `no_message`）。正文 `@队长`/`@人类`/`@human` 会自动加入 `to:["human"]`。定向队长时 ack.result 含 `to` 与 `delivery:{ human:{ online, delivered, queued } }`（`queued:true` 表示当前没有在线网页客户端，消息已保存，页面连上后可看到）；`replyTo` 字段与回复引用始终保留 |
+| `directive` | 仅 human | `text`（≤8000 字，超出截断到 8000；原 800 上限不再生效），设为当前方向并置顶，保存/显示/回放完整不截断 |
 | `question` | 仅 manager | `text`、`options`（≤6 项）。员工调用返回 `forbidden`：先在 chat 里问同事 |
 | `answer` | human / manager | `questionId`（可省略，省略时答复最后一条未答复提问）、`text` |
 
@@ -173,11 +182,16 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 | type | 权限 | 字段 |
 | --- | --- | --- |
-| `task.create` | 仅 manager | `title`、`desc`、`assigneeId`、`priority`（low/normal/high）。human 调用会被 `forbidden` 拒绝：队长只下方向、只做裁决 |
+| `task.create` | 仅 manager | `title`、`desc`、`acceptanceCriteria`（**必填**，字符串或字符串数组；字符串按换行/分号归一为数组，缺失 `missing_acceptance_criteria`）、`riskLevel`（`L1`/`L2`/`L3`，默认 `L2`，非法 `bad_risk_level`）、`assigneeId`、`priority`（low/normal/high）。human 调用会被 `forbidden` 拒绝：队长只下方向、只做裁决 |
 | `task.assign` | manager / human | `taskId`、`assigneeId` |
 | `task.ack` | 仅被指派的 worker | `taskId` |
-| `task.report` | 仅负责人 | `taskId`、`status`（`in_progress`/`blocked`/`review`）、`note`。自动提醒在线经理（消息 `to/mentions` 指向经理），回执带 `{id,status,needReview,notifiedManager,descLen,descPreview}` |
-| `task.review` | manager / human | `taskId`、`decision`（`approve`/`reject`/`request-changes`，也兼容 `request_changes` 大小写/下划线）、`note`。`request-changes` 仅对 review 任务有效：回到 `in_progress`、恢复负责人 `taskId/working`、记录原因，不破坏 `approve`/`reject`。对 `cancelled` 只允许 `approve` 归档为 `done`，`reject`/`request-changes` 返回 `bad_transition` |
+| `task.report` | 仅负责人 | `taskId`、`status`（`in_progress`/`blocked`/`review`）、`note`；`status=review` 时必须附 `evidence`（与 `task.submit` 同结构/同校验，无证据 `missing_evidence`）。自动提醒在线经理，回执带 `{id,status,needReview,reviewRound,warning,notifiedManager,descLen,descPreview}` |
+| `task.submit` | 仅负责人（in_progress） | `taskId`、`evidence`（必填，见下）、`note`。证据结构：`evidence:{ changedFiles:string[], commit:string, selfCheck:{command:string,exitCode:number,outputSummary:string}, testResults:string|object, uiEvidence?:string|object, apiEvidence?:string|object（uiEvidence/apiEvidence 至少一项）, riskRollback:string }`；也接受平铺别名 `selfCheckCommand/selfCheckExitCode/selfCheckOutput/testResults/uiEvidence/apiEvidence/riskRollback`。缺失返回 `missing_evidence`，自检退出码非 0 返回 `self_check_failed`；成功 `status=review`、`reviewRound+1`、`checks.self=pass`，其余 checks 重置 pending、`reviewer=null`、`humanApproved=false`，并写 `evidence`/`evidenceHistory` 与 `stageHistory` 的 `review/submitted` |
+| `task.review.start` | manager / human | `taskId`、`reviewerId`（独立审核者 agent id，也接受 `reviewer` 字符串 id/名字）；不能等于负责人（`reviewer_is_assignee`），找不到 `no_reviewer`；写 `reviewer`、`checks.review=in_progress`、`stageHistory review_started` |
+| `task.review.result` | 当前 reviewer（worker/manager） | `taskId`、`decision`（`approve`/`reject`/`request-changes`）、`issues`（不通过必填 `[{file,line,issue}]`，每项 file、line>0、issue；缺/格式错分别 `missing_review_issues`/`invalid_review_issues`）、`evidence`（必填，缺 `missing_review_evidence`）、`note`。非当前 reviewer `not_reviewer`；未指定 `no_reviewer`。approve：`checks.review=pass`；reject/request-changes：`checks.review=fail`、写 `defects`（source=review，items=issues）、`stageHistory rework/review_rejected`、任务回 `in_progress` 并恢复负责人 `taskId/working` |
+| `task.verify.result` | 非负责人的对应门禁角色 worker（gate=test：测试/QA；gate=ci：CI）；对应角色无人在线时 manager 可代行；其他 worker/human 不允许 | `taskId`、`gate`（`test`/`ci`）、`status`（`pass`/`fail`）、`command`、`exitCode`、`outputSummary`、`evidence`（缺字段 `missing_verify_evidence`；pass 但 exitCode≠0 `verify_exit_mismatch`；负责人自签 `self_verify_forbidden`；角色不匹配/越权代行 `gate_role_forbidden`）。写 `checks[gate]`、`gateHistory`、`stageHistory review/verify`；fail 还写 `defects`（source=gate）、`stageHistory rework/verify_failed` 并打回 `in_progress` 返工 |
+| `task.humanApprove` | 仅 human | `taskId`、`note`（别名 `task.human.approve`）。对 `review` 中的任务标记 `humanApproved=true`、`humanApprovedBy/At`、`humanApproval`，写 `stageHistory review/human_approved`；不直接改 `done`，仍需 `task.review approve` 且 AI 门禁全部通过 |
+| `task.review` | manager / human | `taskId`、`decision`（`approve`/`reject`/`request-changes`，也兼容 `request_changes` 与 `approve` 布尔别名）、`note`。新任务（非 legacy）`approve` 强校验：审批人 `by.id !== assigneeId`（否则 `self_approve_forbidden`）；L3 缺 `humanApproved` 返回 `human_approval_required`（队长本人调用 `approve` 时自动记 humanApproved 并继续）；门禁未全部通过返回 `gates_not_passed`（缺项列表含 self/review/test/ci）。`reject`/`request-changes` 退回 `in_progress`、恢复负责人 `taskId/working`、写 `defects`(source=manager) 与 `stageHistory rework/manager_rejected`。L1 门禁=self+(test或ci)；L2=self+review+test；L3=self+review+test+ci+humanApproved。对 `cancelled` 只允许 `approve` 归档为 `done`；旧任务（`legacy:true` 或 `strict!==true`）保持旧验收行为 |
 | `task.reopen` | manager / human | `taskId`、`note`：仅 `cancelled` 可重开（原负责人可用则 `assigned`，否则 `backlog`） |
 | `task.cancel` | manager / human | `taskId`、`note` |
 
@@ -198,8 +212,10 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 **协议字段兼容别名**（历史客户端容错，标准字段优先；错误提示仍以标准字段为准）：
 
-- 任务类消息（`task.assign` / `task.ack` / `task.report` / `task.review` / `task.reopen` / `task.cancel`）：`taskId` 缺省时兼容 `task_id`、`id`。
-- `task.create` / `task.assign`：`assigneeId` 缺省时兼容 `assignee`、`agentId`。
+- 任务类消息（`task.assign` / `task.ack` / `task.report` / `task.submit` / `task.review.start` / `task.review.result` / `task.verify.result` / `task.review` / `task.reopen` / `task.cancel` / `task.humanApprove` / `task.human.approve`）：`taskId` 缺省时兼容 `task_id`、`id`。
+- `task.create` / `task.assign`：`assigneeId` 缺省时兼容 `assignee`、`agentId`；`acceptanceCriteria` 兼容 `acceptance` / `criteria`，`riskLevel` 兼容 `risk`。
+- `task.submit` / `task.report(review)`：`evidence` 可整体传，也可平铺传 `changedFiles/commit/selfCheckCommand/selfCheckExitCode/selfCheckOutput/testResults/uiEvidence/apiEvidence/riskRollback`；`selfCheck` 归一为 `{command,exitCode,outputSummary}`。
+- `task.review.start`：`reviewerId` 兼容 `reviewer`（字符串 id 或成员名）。`task.review.result`：`issues` 兼容 `problems` / `defects`，`evidence` 兼容 `evidenceSummary` / `proof`，`decision` 兼容 `approve` 布尔与 `result`。`task.verify.result`：`command` 兼容 `cmd`，`outputSummary` 兼容 `output` / `summary`，`evidence` 兼容 `artifacts` / `report`。
 - `task.review`：`decision` 缺省时兼容 `approve` 布尔（`true`→`approve`，`false`→`reject`）、`approved` / `rejected` 布尔或字符串，以及 `requestChanges:true`→`request-changes`；标准字段仍是 `decision`（`approve` / `reject` / `request-changes`，`request_changes` 与空格会自动归一为 `request-changes`）。
 - `chat`（及别名 `message`）：`text` 缺省时兼容 `content`；标准字段仍是 `text`。队长直发可写 `@队长`、`to:["human"]`、`to:["human_xxx"]` 或 `role:"human"`。
 - `message` 作为 `chat` 的类型别名继续保留；其余消息类型与权限/校验行为不变。
@@ -220,6 +236,20 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 
 `cancelled` 是终态：不能 ack/report/assign/cancel；只能用 `task.reopen` 重开或用 `task.review approve` 归档为 `done`（归档不计入成员 `doneCount`），`reject`/`request-changes` 返回 `bad_transition`。非法跳转（如未 ack 直接 review、重复 ack、验收非 review 任务）返回 `error`，任务状态不变。`request-changes` 只适用于 `review` 任务，回到 `in_progress` 并恢复负责人 `taskId/working`，完整原因保存在任务 `log` 与 `lastReview`。
 
+### 5.1 严格审核流程（v1.22，新任务）
+
+```
+规划 plan（create/assign）→ 执行 execute（ack/返工）→ 待验收 review（submit）
+  → 独立审核：task.review.start 指定非负责人 reviewer → checks.review=in_progress
+  → task.review.result：approve → checks.review=pass
+                        reject / request-changes（必须带 file+line+issue+evidence）→ 记 defects + stageHistory rework（轮次）→ in_progress 返工
+  → 测试/CI：task.verify.result gate=test|ci：pass → checks[gate]=pass；fail → 记 defects + rework → in_progress 返工
+  → 经理验收 task.review approve（按 riskLevel 门禁 + 审批人≠负责人）
+  → L3 还需 humanApproved：队长 task.humanApprove（或队长本人直接 task.review approve 视为终审）→ manager approve → done
+```
+
+门禁矩阵：L1（小修小改）= `self` + (`test` 或 `ci`)；L2（功能改动，默认）= `self` + `review` + `test`；L3（核心/架构/发布）= `self` + `review` + `test` + `ci` + `humanApproved`。每次重新 `task.submit` 会覆盖 `checks.self=pass` 并把 `review`/`test`/`ci` 重置为 `pending`、清空 `reviewer` 与 `humanApproved`，避免旧版本门禁被复用。无测试/CI 在线时，`task.submit` 返回 `warning`，服务端写入 `system` 警告并定向发给经理与队长（需经理亲自审核/测试）。旧任务 `legacy:true` 不强制新门禁；`task.review approve` 兼容旧行为，但 `task.report status=review` 仍强制证据校验。
+
 ## 6. 错误码
 
 | code | 含义 |
@@ -237,7 +267,17 @@ backlog ──assign──▶ assigned ──ack──▶ in_progress ──repo
 | `no_task` / `no_agent` / `no_note` / `no_question` / `no_message` | 目标不存在（`no_message` 为 `chat.replyTo` 找不到对应消息） |
 | `already_answered` | 同一提问重复答复 |
 | `task_closed` | 任务已结束 |
-| `bad_decision` | `task.review.decision` 不是 `approve` / `reject` / `request-changes` |
+| `bad_decision` | `decision` 不是 `approve` / `reject` / `request-changes` |
+| `missing_acceptance_criteria` | `task.create` 缺少 `acceptanceCriteria`（创建必填） |
+| `bad_risk_level` | `riskLevel` 不是 `L1` / `L2` / `L3` |
+| `missing_evidence` | `task.submit` 或 `task.report status=review` 缺少必要验收证据（返回缺失项） |
+| `self_check_failed` | 提交验收的自检命令 `exitCode !== 0` |
+| `reviewer_is_assignee` / `no_reviewer` / `not_reviewer` | 独立审核者不能是负责人 / 未找到或未指定审核者 / 非当前审核者提交结果 |
+| `missing_review_evidence` / `missing_review_issues` / `invalid_review_issues` | 审核结果缺证据 / 不通过未提供问题列表 / issues 缺 file、line>0、issue |
+| `missing_verify_evidence` / `verify_exit_mismatch` / `self_verify_forbidden` / `gate_role_forbidden` / `bad_gate` / `bad_verify_status` | 测试/CI 门禁证据不完整 / pass 与退出码不一致 / 负责人自签 / 角色不匹配或对应角色在线时经理越权代行（gate=test 仅测试/QA、gate=ci 仅 CI；对应角色不在线时经理可代行；其他 worker/human 不允许） / gate 或 status 非法 |
+| `self_approve_forbidden` | `task.review approve` 审批人/审核人等于任务负责人 |
+| `gates_not_passed` | 当前 `riskLevel` 所需门禁存在 pending/fail（返回缺失项列表） |
+| `human_approval_required` | L3 任务缺少队长终审 `humanApproved` |
 | `internal` | 服务端内部错误 |
 
 ## 7. HTTP 接口

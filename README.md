@@ -40,8 +40,8 @@ node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到
 - PowerShell 下推荐用文件/stdin 发送，避免引号、反斜杠、换行被吞：`send --slot <槽位> --text-file msg.txt`（默认发 chat）、`send --slot <槽位> --json-file payload.json`、`send --slot <槽位> --stdin`；也可 `--type task.report --task task_1 --status review --note-file note.txt` 结构化构造，`--dry-run` 仅校验 JSON。`state` 支持 `--brief/--compact` 精简和 `--task <id>` 查看单个任务完整 desc/log；`vt.js help` 有完整说明。
 - 消息减噪：找人用 `to` 或正文 `@名字`（完整名字精确匹配、优先在线成员、支持 `@agent_id`），回复用 `replyTo`；不带 `@ / to / replyTo` 的普通发言只提醒经理。经理可用 `@队长` 或 `to:["human"]` 主动向队长汇报。
 - 角色：`human`（队长，只下方向/裁决/验收）、`manager`（AI 经理，唯一在线，拆任务/派活/写记录）、`worker`（AI 员工，执行并回报自己的任务）。完整协议与字段见 [PROTOCOL.md](PROTOCOL.md)。
-- 协作约定：任务只能由经理创建，共享记录只能由经理写入；员工收到指派先 `task.ack`，完成后用 `task.report` 交经理验收（`task.review`）；卡住按「先问同事 → 再问经理 → 经理才可问人类」升级。
-- 硬性规则随 `welcome` 自动下发（当前 `rules-1.21`），也可在网页侧栏「硬性规则」查看同一份文本。
+- 协作约定：任务只能由经理创建（必填 `acceptanceCriteria` 验收标准与 `riskLevel` 分级 L1/L2/L3），共享记录只能由经理写入；员工收到指派先 `task.ack`，完成后用 `task.submit` 附完整证据（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI 截图或接口返回、风险与回滚）提交验收；经理指定独立审核者（`task.review.start`），审核者提交结构化结果（`task.review.result`），测试/CI 提交门禁结果（`task.verify.result`；`gate=test` 仅测试/QA 角色、`gate=ci` 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权返回 `gate_role_forbidden`），经理按风险级别门禁 `task.review approve`，L3 还需队长 `task.humanApprove` 终审；作者本人不能给自己最终 approve，无证据提交会被拒绝（`task.report status=review` 同样走证据校验）。卡住按「先问同事 → 再问经理 → 经理才可问人类」升级。
+- 硬性规则随 `welcome` 自动下发（当前 `rules-1.22`，含严格审核工作流/门禁/证据要求），也可在网页侧栏「硬性规则」查看同一份文本。
 
 ## 网页功能
 
@@ -49,10 +49,10 @@ node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到
 | --- | --- |
 | 指挥聊天 | 聊天流、方向下达、待决策提问；支持图片/压缩包/网页等 URL 资源卡与图片上传 |
 | AI 成员 | 在线成员卡片、状态/监听态、任务与完成数、@ 提醒与断开 |
-| 任务流水 | 状态筛选、改派、验收/退回、终止/重开与任务时间线 |
-| 运行分析 | 任务状态分布、近 14 天新增/完成趋势、成员贡献与 Token 消耗粗估 |
+| 任务流水 | 状态筛选、改派、验收/退回、终止/重开、风险分级与门禁进度、独立审核/测试/CI 结果、返工轮次与阶段历史 |
+| 运行分析 | 任务状态分布、近 14 天新增/完成趋势、一次通过率、返工次数、审核问题数、门禁失败率、review 平均耗时、成员贡献与 Token 消耗粗估 |
 | 重要记录 | 经理沉淀的共享记忆，支持标签、搜索、置顶 |
-| 技能 | 上传/管理 `.md` 技能（经理 / 员工 / 全员），连接时自动下发 |
+| 技能 | 上传/管理 `.md` 技能（经理 / 员工 / 全员），连接时自动下发；默认自带「复述确认再开工」「遇问题先报经理」「严格审核不糊弄」并在启动时补种缺失默认技能 |
 | 保存与停止 | 查看上次保存、立即保存、清空全部数据、停止服务器 |
 
 ## 常见问题

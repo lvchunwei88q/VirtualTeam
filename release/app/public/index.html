@@ -159,11 +159,21 @@
 
       <!-- ===== 视图：任务流水 ===== -->
       <section class="view" id="view-tasks">
-        <div class="task-bar">
-          <div class="seg" id="taskFilter" role="group" aria-label="按状态筛选任务"></div>
+        <div class="task-bar task-tabs-bar">
+          <div class="task-tabs" id="taskTabs" role="tablist" aria-label="任务视图" data-slot="tabs-list">
+            <button type="button" class="task-tab is-on" id="taskTabFlow" role="tab" aria-selected="true" aria-controls="taskFlow" data-task-tab="flow" data-state="active" data-slot="tabs-trigger">任务执行图</button>
+            <button type="button" class="task-tab" id="taskTabList" role="tab" aria-selected="false" aria-controls="taskListPanel" data-task-tab="list" data-state="inactive" tabindex="-1" data-slot="tabs-trigger">任务列表</button>
+          </div>
           <div class="task-count" id="taskTotal"></div>
         </div>
-        <div class="tbl" id="taskList"></div>
+        <div class="task-flow" id="taskFlow" role="tabpanel" aria-labelledby="taskTabFlow" data-slot="task-flow"></div>
+        <div class="task-list-panel" id="taskListPanel" role="tabpanel" aria-labelledby="taskTabList" data-slot="task-list-panel" hidden>
+          <div class="task-bar task-list-bar">
+            <div class="seg" id="taskFilter" role="group" aria-label="按状态筛选任务"></div>
+            <div class="task-count" id="taskListTotal"></div>
+          </div>
+          <div class="tbl" id="taskList"></div>
+        </div>
       </section>
 
       <!-- ===== 视图：运行分析 ===== -->

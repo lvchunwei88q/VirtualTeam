@@ -31,8 +31,12 @@ const el = {
   rosterList: $('#rosterList'),
   rosterStats: $('#rosterStats'),
   taskList: $('#taskList'),
+  taskFlow: $('#taskFlow'),
+  taskTabs: $('#taskTabs'),
+  taskListPanel: $('#taskListPanel'),
   taskFilter: $('#taskFilter'),
   taskTotal: $('#taskTotal'),
+  taskListTotal: $('#taskListTotal'),
   noteList: $('#noteList'),
   noteSearch: $('#noteSearch'),
   tagBar: $('#tagBar'),
@@ -67,8 +71,12 @@ const TASK_STATUS_TEXT = {
   backlog: '待派',
   assigned: '已派',
   in_progress: '进行中',
+  self_check: '自检中',
   blocked: '受阻',
   review: '待验收',
+  testing: '测试中',
+  ci: 'CI 中',
+  manager_accept: '待终验',
   done: '已完成',
   cancelled: '已终止',
 };
@@ -89,6 +97,7 @@ const app = {
   view: 'chat',
   mode: 'chat', // chat | directive
   taskFilter: 'all',
+  taskTab: 'flow', // flow（任务执行图，默认） | list（任务列表）
   msgNodes: new Map(),
   renderedQuestionAnswer: new Map(),
   chatLastTs: null,
@@ -306,7 +315,10 @@ function handleServerMessage(msg) {
 /* --------------------------------------------------------- 视图 */
 
 function viewScrollNode(view) {
-  if (view === 'tasks') return el.taskList ? el.taskList.querySelector('.tbl-body') : null;
+  if (view === 'tasks') {
+    if (app.taskTab === 'flow') return el.taskFlow || null;
+    return el.taskList ? el.taskList.querySelector('.tbl-body') : null;
+  }
   if (view === 'analytics') return $('#view-analytics .analytics-grid') || $('#view-analytics');
   if (view === 'memory') return el.noteList;
   if (view === 'skills') return $('#skillList');
@@ -771,6 +783,211 @@ function isLongChatText(text) {
   return lines.some((line) => line.length > 160);
 }
 
+/* --------------------------------------------------------- 安全 Markdown（AI 消息） */
+
+function isSafeHttpLink(url) {
+  const raw = String(url || '').trim();
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return false;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+/** 行内解析：只创建文本/受控元素节点，永远不把原始 HTML 写入 DOM */
+function appendMarkdownInline(parent, text) {
+  const src = String(text ?? '');
+  const re = /(`+)([^`]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\n]+?)\*|_([^_\n]+?)_|\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g;
+  let last = 0;
+  let m;
+  while ((m = re.exec(src))) {
+    if (m.index > last) parent.appendChild(document.createTextNode(src.slice(last, m.index)));
+    if (m[1] !== undefined) {
+      const code = document.createElement('code');
+      code.className = 'md-inline-code';
+      code.textContent = m[2] || '';
+      parent.appendChild(code);
+    } else if (m[3] !== undefined || m[4] !== undefined) {
+      const strong = document.createElement('strong');
+      appendMarkdownInline(strong, m[3] !== undefined ? m[3] : m[4]);
+      parent.appendChild(strong);
+    } else if (m[5] !== undefined || m[6] !== undefined) {
+      const em = document.createElement('em');
+      appendMarkdownInline(em, m[5] !== undefined ? m[5] : m[6]);
+      parent.appendChild(em);
+    } else if (m[7] !== undefined) {
+      const label = m[7];
+      const href = m[8];
+      if (isSafeHttpLink(href)) {
+        const a = document.createElement('a');
+        a.className = 'md-link';
+        a.href = href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer nofollow';
+        a.title = href;
+        appendMarkdownInline(a, label);
+        parent.appendChild(a);
+      } else {
+        parent.appendChild(document.createTextNode(label));
+      }
+    }
+    last = re.lastIndex;
+  }
+  if (last < src.length) parent.appendChild(document.createTextNode(src.slice(last)));
+}
+
+/** 安全 Markdown -> DocumentFragment：先按行分块，所有内容通过 textContent 写入，天然转义原始 HTML */
+function buildSafeMarkdown(text) {
+  const root = document.createDocumentFragment();
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
+  let i = 0;
+
+  const appendBlocks = (target, blockLines) => {
+    let idx = 0;
+    const isBlockStart = (line) => {
+      const t = line.trim();
+      return (
+        !t ||
+        /^(`{3,}|~{3,})/.test(t) ||
+        /^#{1,4}\s+/.test(t) ||
+        /^(?:[-*_])(?:\s*(?:[-*_])\s*){2,}$/.test(t) ||
+        /^\s{0,3}>/.test(line) ||
+        /^\s*[-*+]\s+/.test(line) ||
+        /^\s*\d+[.)]\s+/.test(line)
+      );
+    };
+    while (idx < blockLines.length) {
+      const line = blockLines[idx];
+      const trimmed = line.trim();
+      if (!trimmed) {
+        idx += 1;
+        continue;
+      }
+      // 围栏代码块
+      const fence = trimmed.match(/^(`{3,}|~{3,})\s*([\w.+-]*)/);
+      if (fence) {
+        const marker = fence[1][0];
+        const fenceLen = fence[1].length;
+        const lang = fence[2] || '';
+        const codeLines = [];
+        idx += 1;
+        while (idx < blockLines.length) {
+          const close = blockLines[idx].trim().match(/^(`{3,}|~{3,})\s*$/);
+          if (close && close[1][0] === marker && close[1].length >= fenceLen) {
+            idx += 1;
+            break;
+          }
+          codeLines.push(blockLines[idx]);
+          idx += 1;
+        }
+        const pre = document.createElement('pre');
+        pre.className = 'md-code';
+        if (lang) pre.dataset.lang = lang;
+        const code = document.createElement('code');
+        code.textContent = codeLines.join('\n');
+        pre.appendChild(code);
+        target.appendChild(pre);
+        continue;
+      }
+      // 标题
+      const heading = trimmed.match(/^(#{1,4})\s+(.+?)\s*#*\s*$/);
+      if (heading) {
+        const tag = `h${heading[1].length}`;
+        const node = document.createElement(tag);
+        node.className = 'md-h';
+        node.dataset.level = String(heading[1].length);
+        appendMarkdownInline(node, heading[2]);
+        target.appendChild(node);
+        idx += 1;
+        continue;
+      }
+      // 分割线
+      if (/^(?:[-*_])(?:\s*(?:[-*_])\s*){2,}$/.test(trimmed)) {
+        const hr = document.createElement('hr');
+        hr.className = 'md-hr';
+        target.appendChild(hr);
+        idx += 1;
+        continue;
+      }
+      // 引用
+      if (/^\s{0,3}>/.test(line)) {
+        const inner = [];
+        while (idx < blockLines.length && /^\s{0,3}>/.test(blockLines[idx])) {
+          inner.push(blockLines[idx].replace(/^\s{0,3}>\s?/, ''));
+          idx += 1;
+        }
+        const quote = document.createElement('blockquote');
+        quote.className = 'md-quote';
+        appendBlocks(quote, inner);
+        target.appendChild(quote);
+        continue;
+      }
+      // 无序列表
+      if (/^\s*[-*+]\s+/.test(line)) {
+        const list = document.createElement('ul');
+        list.className = 'md-list';
+        while (idx < blockLines.length && /^\s*[-*+]\s+/.test(blockLines[idx])) {
+          const item = document.createElement('li');
+          appendMarkdownInline(item, blockLines[idx].replace(/^\s*[-*+]\s+/, ''));
+          list.appendChild(item);
+          idx += 1;
+        }
+        target.appendChild(list);
+        continue;
+      }
+      // 有序列表
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        const list = document.createElement('ol');
+        list.className = 'md-list';
+        const startMatch = line.match(/^\s*(\d+)[.)]/);
+        const startNum = startMatch ? Number(startMatch[1]) : 1;
+        if (Number.isFinite(startNum) && startNum !== 1) list.start = startNum;
+        while (idx < blockLines.length && /^\s*\d+[.)]\s+/.test(blockLines[idx])) {
+          const item = document.createElement('li');
+          appendMarkdownInline(item, blockLines[idx].replace(/^\s*\d+[.)]\s+/, ''));
+          list.appendChild(item);
+          idx += 1;
+        }
+        target.appendChild(list);
+        continue;
+      }
+      // 段落（连续普通行合并，换行用 br）
+      const paraLines = [];
+      while (idx < blockLines.length && !isBlockStart(blockLines[idx])) {
+        paraLines.push(blockLines[idx]);
+        idx += 1;
+      }
+      if (!paraLines.length) {
+        // 防御：遇到无法识别但非空的行，仍按段落消费一行，避免死循环
+        paraLines.push(blockLines[idx]);
+        idx += 1;
+      }
+      const p = document.createElement('p');
+      p.className = 'md-p';
+      paraLines.forEach((pl, pi) => {
+        if (pi > 0) p.appendChild(document.createElement('br'));
+        appendMarkdownInline(p, pl);
+      });
+      target.appendChild(p);
+    }
+  };
+
+  appendBlocks(root, lines);
+  return root;
+}
+
+function renderMessageText(node, text, isHuman) {
+  if (isHuman) {
+    node.textContent = String(text ?? '');
+    return;
+  }
+  node.classList.add('md-body');
+  node.setAttribute('data-slot', 'markdown');
+  node.replaceChildren(buildSafeMarkdown(text));
+}
+
 function messageNode(msg, cont = false) {
   const wrap = document.createElement('div');
   const isHuman = msg.from?.role === 'human';
@@ -858,7 +1075,7 @@ function messageNode(msg, cont = false) {
   const textNode = document.createElement('div');
   textNode.className = 'bubble-text';
   textNode.id = `msg-body-${safeId}`;
-  textNode.textContent = bodyText;
+  renderMessageText(textNode, bodyText, isHuman);
   bubble.appendChild(textNode);
 
   // 超长/多段/长路径消息默认折叠 4 行，点击展开全文；保留完整文本于 DOM（不丢信息）
@@ -1289,7 +1506,7 @@ function renderRoster(data) {
 /* --------------------------------------------------------- 任务表 */
 
 function renderTasks(data) {
-  const sig = JSON.stringify([data.tasks, app.taskFilter]);
+  const sig = JSON.stringify([data.tasks, app.taskFilter, app.taskTab, app.tasksRev || '']);
   if (sig === app.sig.tasks) return;
   app.sig.tasks = sig;
 
@@ -1297,6 +1514,19 @@ function renderTasks(data) {
   const current = TASK_FILTERS.find((f) => f.key === app.taskFilter) || TASK_FILTERS[0];
   const rows = current.statuses ? all.filter((t) => current.statuses.includes(t.status)) : all;
   const countOf = (f) => (f.statuses ? all.filter((t) => f.statuses.includes(t.status)).length : all.length);
+  const tab = app.taskTab === 'list' ? 'list' : 'flow';
+
+  if (el.taskTabs) {
+    $$('[data-task-tab]', el.taskTabs).forEach((btn) => {
+      const on = btn.dataset.taskTab === tab;
+      btn.classList.toggle('is-on', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      btn.setAttribute('data-state', on ? 'active' : 'inactive');
+      btn.tabIndex = on ? 0 : -1;
+    });
+  }
+  if (el.taskFlow) el.taskFlow.hidden = tab !== 'flow';
+  if (el.taskListPanel) el.taskListPanel.hidden = tab !== 'list';
 
   const filterHadFocus = el.taskFilter.contains(document.activeElement);
   el.taskFilter.innerHTML = TASK_FILTERS.map(
@@ -1315,7 +1545,19 @@ function renderTasks(data) {
     if (activeBtn) activeBtn.focus({ preventScroll: true });
   }
 
-  el.taskTotal.textContent = `${rows.length} / ${all.length} 条`;
+  if (tab === 'flow') {
+    const activeCount = all.filter((t) => !['done', 'cancelled'].includes(t.status)).length;
+    el.taskTotal.textContent = `活动 ${activeCount} / 共 ${all.length} 条`;
+  } else {
+    el.taskTotal.textContent = `${rows.length} / ${all.length} 条`;
+  }
+  if (el.taskListTotal) el.taskListTotal.textContent = `${rows.length} / ${all.length} 条`;
+
+  renderTaskFlow(all, data);
+
+  const listHadFocus = el.taskList.contains(document.activeElement);
+  const focusedTask = listHadFocus && el.taskList.querySelector('[data-tact]:focus')?.dataset.task;
+  const focusedTact = listHadFocus && el.taskList.querySelector('[data-tact]:focus')?.dataset.tact;
   el.taskList.innerHTML = `
     <div class="tbl-head">
       <span>状态</span>
@@ -1338,7 +1580,24 @@ function renderTasks(data) {
       }
     </div>`;
 
-  $$('[data-tact]', el.taskList).forEach((btn) => {
+  bindTaskActions(el.taskList, data);
+  if (focusedTask && focusedTact) {
+    const again = el.taskList.querySelector(`[data-tact="${focusedTact}"][data-task="${focusedTask}"]`);
+    if (again) again.focus({ preventScroll: true });
+  }
+  const emptyBtn = $('[data-empty-act="tasks-all"]', el.taskList);
+  if (emptyBtn) {
+    emptyBtn.onclick = () => {
+      app.taskFilter = 'all';
+      renderTasks(app.data);
+    };
+  }
+}
+
+function bindTaskActions(root, data) {
+  $$('[data-tact]', root).forEach((btn) => {
+    if (btn.dataset.bound === '1') return;
+    btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
       const task = data.tasks.find((t) => t.id === btn.dataset.task);
       if (!task) return;
@@ -1356,13 +1615,6 @@ function renderTasks(data) {
       if (act === 'detail') openTaskDetail(task.id);
     });
   });
-  const emptyBtn = $('[data-empty-act="tasks-all"]', el.taskList);
-  if (emptyBtn) {
-    emptyBtn.onclick = () => {
-      app.taskFilter = 'all';
-      renderTasks(app.data);
-    };
-  }
 }
 
 function taskRow(task) {
@@ -1397,12 +1649,513 @@ function taskRow(task) {
 }
 
 function highlightTask(taskId) {
-  const node = el.taskList.querySelector(`[data-task="${taskId}"]`);
-  if (!node) return;
+  let node = el.taskFlow && !el.taskFlow.hidden ? el.taskFlow.querySelector(`[data-task="${taskId}"]`) : null;
+  if (!node && el.taskList && !el.taskListPanel?.hidden) node = el.taskList.querySelector(`[data-task="${taskId}"]`);
+  if (!node && app.data) {
+    const task = app.data.tasks.find((t) => t.id === taskId);
+    if (task && ['done', 'cancelled'].includes(task.status) && app.taskTab === 'flow') {
+      app.taskTab = 'list';
+      renderTasks(app.data);
+      node = el.taskList.querySelector(`[data-task="${taskId}"]`);
+    }
+  }
+  if (!node) {
+    const task = app.data?.tasks.find((t) => t.id === taskId);
+    if (task) openTaskDetail(taskId);
+    return;
+  }
   const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   node.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
   node.classList.add('is-flash');
   setTimeout(() => node.classList.remove('is-flash'), 1600);
+}
+
+/* --------------------------------------------------------- 任务执行图 / 门禁 */
+
+const TASK_RISK_TEXT = {
+  L1: 'L1 轻量',
+  L2: 'L2 标准',
+  L3: 'L3 高风险',
+};
+const TASK_CHECK_META = [
+  { key: 'self', label: '自检' },
+  { key: 'review', label: '独立审查' },
+  { key: 'test', label: '测试' },
+  { key: 'ci', label: 'CI' },
+];
+
+function formatDuration(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1000) return `${Math.round(n)}ms`;
+  const sec = Math.round(n / 1000);
+  if (sec < 60) return `${sec}秒`;
+  const min = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  if (min < 60) return remSec ? `${min}分${remSec}秒` : `${min}分钟`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  if (hr < 24) return remMin ? `${hr}小时${remMin}分` : `${hr}小时`;
+  const day = Math.floor(hr / 24);
+  return `${day}天${hr % 24}小时`;
+}
+
+function timeTextOf(value, withDate = false) {
+  if (value === null || value === undefined || value === '') return '';
+  let ts = Number(value);
+  if (!Number.isFinite(ts)) ts = Date.parse(String(value));
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  const d = new Date(ts);
+  const p = (x) => String(x).padStart(2, '0');
+  const hm = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  if (!withDate) return hm;
+  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
+}
+
+function resolveActorName(value, fallback = '—') {
+  if (value === null || value === undefined || value === '') return fallback;
+  if (typeof value === 'object') {
+    const name = value.name || value.label || value.text;
+    if (name) return String(name);
+    const id = value.id || value.agentId;
+    if (id) return resolveActorName(String(id), fallback);
+    return fallback;
+  }
+  const raw = String(value);
+  const agent = (app.data?.agents || []).find((a) => a.id === raw || a.name === raw);
+  return agent ? agent.name : raw;
+}
+
+function normalizeRisk(task) {
+  const raw = String(task.riskLevel ?? task.risk ?? 'L2').toUpperCase();
+  return ['L1', 'L2', 'L3'].includes(raw) ? raw : 'L2';
+}
+
+function taskRoundOf(task) {
+  const n = Number(task.reviewRound ?? task.reworkRound ?? task.round ?? 0);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function normalizeCheckStatus(value) {
+  const s = String(value ?? '').trim().toLowerCase();
+  if (['pass', 'passed', 'ok', 'success', 'succeeded', 'done', '通过', '已完成'].includes(s)) return 'pass';
+  if (['fail', 'failed', 'error', 'rejected', 'blocked', '失败', '未通过'].includes(s)) return 'fail';
+  if (['in_progress', 'running', 'progress', 'doing', '进行中', '审核中'].includes(s)) return 'in_progress';
+  return 'pending';
+}
+
+function normalizeTaskChecks(task) {
+  const raw = task && task.checks && typeof task.checks === 'object' ? task.checks : {};
+  const out = {};
+  for (const { key } of TASK_CHECK_META) {
+    const v = raw[key];
+    let obj = {};
+    if (v && typeof v === 'object' && !Array.isArray(v)) obj = v;
+    else if (typeof v === 'string') {
+      const st = normalizeCheckStatus(v);
+      obj = { status: ['pending'].includes(st) ? v : st };
+    } else if (v === true) obj = { status: 'pass' };
+    else if (v === false) obj = { status: 'pending' };
+    const status = normalizeCheckStatus(obj.status ?? obj.state ?? obj.result ?? obj.passed);
+    const issues = Array.isArray(obj.issues) ? obj.issues : [];
+    out[key] = {
+      key,
+      status,
+      label: obj.label || TASK_CHECK_META.find((x) => x.key === key).label,
+      by: resolveActorName(obj.by ?? obj.reviewer ?? obj.reviewedBy ?? obj.actor ?? obj.owner ?? '', '—'),
+      evidence: obj.evidence ?? obj.note ?? obj.detail ?? obj.summary ?? '',
+      command: obj.command ?? obj.cmd ?? '',
+      exitCode: obj.exitCode ?? obj.code ?? obj.exit ?? '',
+      outputSummary: obj.outputSummary ?? obj.output ?? '',
+      issues,
+      updatedAt: obj.updatedAt ?? obj.at ?? obj.ts ?? null,
+      raw: obj,
+    };
+  }
+  return out;
+}
+
+/** 将任意来源的阶段/动作/状态归一为图节点 key：plan/execute/review/rework/done/cancelled */
+function normalizeStageKey(raw, fallbackStatus = '') {
+  const text = `${raw ?? ''} ${fallbackStatus ?? ''}`.toLowerCase();
+  if (/cancel|terminate|终止|取消/.test(text)) return 'cancelled';
+  if (/rework|reject|request.?change|打回|驳回|退回/.test(text)) return 'rework';
+  if (/done|complete|approved?|accepted|通过|完成|归档/.test(text)) return 'done';
+  if (/review|verify|verify|test|testing|ci\b|audit|self_check|manager_accept|submit|验收|审核|待验收|自检/.test(text)) return 'review';
+  if (/execute|exec|in_progress|working|doing|ack|blocked|start|执行|进行中|受阻/.test(text)) return 'execute';
+  if (/plan|planning|backlog|assigned|create|规划|待派|已派|待确认/.test(text)) return 'plan';
+  return '';
+}
+
+function statusStageKey(status) {
+  switch (String(status || '')) {
+    case 'backlog':
+    case 'assigned':
+      return 'plan';
+    case 'in_progress':
+    case 'self_check':
+    case 'blocked':
+      return 'execute';
+    case 'review':
+    case 'testing':
+    case 'ci':
+    case 'manager_accept':
+      return 'review';
+    case 'done':
+      return 'done';
+    case 'cancelled':
+      return 'cancelled';
+    default:
+      return 'plan';
+  }
+}
+
+function effectiveTaskStage(task) {
+  if (!task) return 'plan';
+  if (task.status === 'done') return 'done';
+  if (task.status === 'cancelled') return 'cancelled';
+  const fromField = normalizeStageKey(task.stage, '');
+  if (fromField) return fromField === 'rework' ? 'rework' : fromField;
+  return statusStageKey(task.status);
+}
+
+function stageTitleOf(key, raw) {
+  const rawText = String(raw ?? '');
+  if (key === 'plan') return '规划';
+  if (key === 'execute') return '执行';
+  if (key === 'review') return /test|testing/i.test(rawText) ? '测试' : /ci\b/i.test(rawText) ? 'CI' : '验收';
+  if (key === 'rework') return '打回重改';
+  if (key === 'done') return '完成';
+  if (key === 'cancelled') return '已终止';
+  return rawText || '阶段';
+}
+
+function normalizeFlowNodes(task) {
+  const rawList = ['stageHistory', 'flow', 'history', 'stages'].map((k) => task?.[k]).find((v) => Array.isArray(v));
+  const entries = rawList && rawList.length ? rawList : null;
+  const nodes = [];
+  if (entries) {
+    entries.forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') {
+        return;
+      }
+      const rawStage = entry.stage ?? entry.phase ?? entry.key ?? entry.type ?? entry.action ?? entry.event ?? entry.status ?? '';
+      const action = entry.action ?? entry.event ?? entry.type ?? '';
+      let key = normalizeStageKey(rawStage, '');
+      if (!key && action) key = normalizeStageKey(action, '');
+      if (!key) key = idx === 0 ? 'plan' : 'execute';
+      const atRaw = entry.at ?? entry.ts ?? entry.time ?? entry.createdAt ?? entry.timestamp ?? null;
+      const atNum = Number(atRaw);
+      const at = Number.isFinite(atNum) && atNum > 0 ? atNum : Date.parse(String(atRaw ?? '')) || null;
+      const durRaw = entry.durationMs ?? entry.duration ?? entry.elapsedMs ?? entry.tookMs ?? entry.ms ?? null;
+      let durationMs = null;
+      if (typeof durRaw === 'number' && Number.isFinite(durRaw)) durationMs = durRaw;
+      else if (typeof durRaw === 'string' && /^\d+(?:\.\d+)?$/.test(durRaw.trim())) durationMs = Number(durRaw);
+      const roundRaw = Number(entry.round ?? entry.reworkRound ?? entry.reviewRound ?? 0);
+      const round = Number.isFinite(roundRaw) && roundRaw > 0 ? Math.round(roundRaw) : 0;
+      const actor = resolveActorName(entry.by ?? entry.actor ?? entry.agent ?? entry.byName ?? entry.who ?? entry.reviewer ?? entry.assignee ?? entry.manager ?? entry.owner ?? '', '');
+      const note = entry.note ?? entry.text ?? entry.detail ?? entry.description ?? entry.comment ?? entry.reason ?? entry.summary ?? entry.message ?? '';
+      let result = entry.result ?? entry.outcome ?? entry.conclusion ?? entry.statusText ?? '';
+      if (typeof result === 'object' && result) result = result.label || result.text || result.status || '';
+      if (!result && entry.action) {
+        const act = String(entry.action);
+        if (act === 'submitted') result = '已提交';
+        else if (act === 'created') result = '已规划';
+        else if (act === 'assigned') result = '已指派';
+        else if (act === 'started') result = '执行中';
+        else if (act === 'review_started') result = '审核中';
+        else if (act === 'review_passed') result = '通过';
+        else if (act === 'review_rejected') result = '打回';
+      }
+      const resultText = String(result ?? '');
+      const resultMap = {
+        approve: '通过',
+        reject: '打回',
+        'request-changes': '要求修改',
+        submitted: '已提交',
+        assigned: '已指派',
+        in_progress: '进行中',
+        pass: '通过',
+        fail: '未通过',
+        done: '完成',
+        approved: '通过',
+        cancelled: '已终止',
+        blocked: '受阻',
+      };
+      if (resultMap[resultText]) result = resultMap[resultText];
+      if (key === 'rework' && !result) result = round ? `返工第 ${round} 轮` : '退回修改';
+      if (key === 'review' && !result) {
+        const st = normalizeCheckStatus(entry.result ?? entry.status ?? entry.state);
+        if (st === 'pass') result = '通过';
+        else if (st === 'fail') result = '未通过';
+      }
+      let title = entry.title || entry.label || stageTitleOf(key, rawStage);
+      if (!entry.title && !entry.label && key === 'review') {
+        const gate = String(entry.gate || '').toLowerCase();
+        const act = String(entry.action || '').toLowerCase();
+        if (gate === 'ci') title = 'CI 验收';
+        else if (gate === 'test') title = '测试验收';
+        else if (act === 'review_started' || act === 'review_passed' || act === 'review_rejected') title = '独立审查';
+      }
+      const tone = entry.tone || entry.resultTone || (key === 'rework' ? 'warn' : key === 'done' ? 'ok' : key === 'review' && /fail|reject|未通过|打回/i.test(String(result)) ? 'warn' : 'muted');
+      nodes.push({
+        stage: key === 'verify' ? 'review' : key,
+        rawStage: String(rawStage || key),
+        title,
+        actor,
+        at,
+        timeText: entry.timeText || (at ? timeTextOf(at, true) : ''),
+        durationText: entry.durationText || (durationMs ? formatDuration(durationMs) : ''),
+        note: String(note ?? ''),
+        result: String(result ?? ''),
+        tone,
+        round: key === 'rework' ? round || countReworkRound(entries, idx) : 0,
+      });
+    });
+  }
+
+  if (!nodes.length) {
+    const assignee = resolveActorName(task.assigneeName ?? task.assigneeId ?? '', '未指派');
+    const createdBy = resolveActorName(task.createdBy ?? task.createdByName ?? task.manager ?? '', '经理');
+    const planNote = task.planNote || task.goal || task.acceptanceCriteria || task.desc || '';
+    nodes.push({
+      stage: 'plan',
+      title: '规划',
+      actor: createdBy,
+      at: task.createdAt || null,
+      note: planNote ? `目标/方案：${String(Array.isArray(planNote) ? planNote.join('；') : planNote).slice(0, 160)}` : '明确目标与执行方案',
+      result: '已规划',
+      tone: 'ok',
+    });
+    const st = String(task.status || '');
+    const started = !['backlog'].includes(st);
+    if (started) {
+      const round = taskRoundOf(task);
+      nodes.push({
+        stage: 'execute',
+        title: '执行',
+        actor: assignee,
+        at: task.acceptedAt || task.startedAt || task.updatedAt || null,
+        note: round ? `返工第 ${round} 轮 · 实现与自测` : '实现与自测',
+        result: round ? `返工 ${round} 轮` : (task.assigneeName ? '执行中' : '待处理'),
+        tone: st === 'blocked' ? 'warn' : 'muted',
+      });
+    }
+    const hasReview =
+      ['review', 'testing', 'ci', 'manager_accept', 'done'].includes(st) ||
+      Object.values(normalizeTaskChecks(task)).some((c) => c.status !== 'pending') ||
+      taskRoundOf(task) > 0;
+    if (hasReview) {
+      const checks = normalizeTaskChecks(task);
+      const passed = Object.values(checks).filter((c) => c.status === 'pass').length;
+      const failed = Object.values(checks).filter((c) => c.status === 'fail').length;
+      const reviewer = resolveActorName(task.reviewer ?? checks.review.by ?? '', '审核/测试/CI');
+      nodes.push({
+        stage: 'review',
+        title: '验收',
+        actor: reviewer,
+        at: st === 'review' ? task.updatedAt || null : null,
+        note: `门禁 ${passed}/${TASK_CHECK_META.length} 通过${failed ? ` · ${failed} 项失败` : ''}`,
+        result: failed ? '未通过' : st === 'done' ? '已通过' : '待完成',
+        tone: failed ? 'warn' : st === 'done' ? 'ok' : 'muted',
+      });
+    }
+    if (st === 'done' || st === 'cancelled') {
+      nodes.push({
+        stage: st === 'cancelled' ? 'cancelled' : 'done',
+        title: st === 'cancelled' ? '已终止' : '完成',
+        actor: resolveActorName(task.reviewer ?? task.createdBy ?? '', st === 'cancelled' ? '经理/队长' : '验收通过'),
+        at: task.doneAt || task.completedAt || task.updatedAt || null,
+        note: st === 'cancelled' ? '任务已终止' : '验收通过，流程结束',
+        result: st === 'cancelled' ? '已终止' : '已完成',
+        tone: st === 'cancelled' ? 'warn' : 'ok',
+      });
+    }
+  }
+
+  // 当前节点：未完成任务最后一个实际节点；已完成/终止节点均为历史完成态
+  const active = !['done', 'cancelled'].includes(String(task.status || ''));
+  nodes.forEach((n, idx) => {
+    const isLast = idx === nodes.length - 1;
+    n.current = active && isLast;
+    n.dataState = n.stage === 'rework' ? 'rework' : n.current ? 'current' : 'done';
+    n.isRework = n.stage === 'rework';
+  });
+  return nodes;
+}
+
+function countReworkRound(entries, idx) {
+  let n = 0;
+  for (let i = 0; i <= idx; i += 1) {
+    const e = entries[i] || {};
+    const raw = `${e.stage ?? ''} ${e.phase ?? ''} ${e.action ?? ''} ${e.type ?? ''} ${e.key ?? ''}`;
+    if (/rework|reject|request.?change|打回|驳回/i.test(raw)) n += 1;
+  }
+  return n || 1;
+}
+
+function flowChainHtml(task, nodes, compact = false) {
+  if (!nodes.length) return '<p class="flow-chain-empty">暂无阶段记录</p>';
+  const parts = [];
+  nodes.forEach((n, idx) => {
+    if (idx > 0) parts.push('<li class="flow-connector" aria-hidden="true"></li>');
+    const cls = ['flow-node', `is-${n.dataState}`];
+    if (n.current) cls.push('is-current');
+    if (n.isRework) cls.push('is-rework');
+    const timeTitle = n.at ? new Date(n.at).toLocaleString() : '';
+    const metaBits = [];
+    if (n.actor) metaBits.push(`<span class="flow-node-actor">${esc(n.actor)}</span>`);
+    const timeStr = n.timeText || (n.at ? timeTextOf(n.at) : '');
+    if (timeStr) metaBits.push(`<time class="flow-node-time"${timeTitle ? ` title="${esc(timeTitle)}"` : ''}>${esc(timeStr)}${n.durationText ? ` · ${esc(n.durationText)}` : ''}</time>`);
+    else if (n.durationText) metaBits.push(`<span class="flow-node-time">${esc(n.durationText)}</span>`);
+    parts.push(
+      `<li class="${cls.join(' ')}" data-slot="flow-node" data-stage="${esc(n.stage)}" data-state="${esc(n.dataState)}"${n.current ? ' aria-current="step"' : ''}>
+        <span class="flow-node-dot" aria-hidden="true"><i></i></span>
+        <div class="flow-node-body">
+          <div class="flow-node-head"><b class="flow-node-title">${esc(n.title)}</b>${metaBits.join('')}</div>
+          ${n.round ? `<span class="flow-round-tag">返工第 ${esc(n.round)} 轮</span>` : ''}
+          ${n.note ? `<p class="flow-node-note">${esc(n.note)}</p>` : ''}
+          ${n.result ? `<span class="flow-node-result" data-tone="${esc(n.tone || 'muted')}">${esc(n.result)}</span>` : ''}
+        </div>
+      </li>`
+    );
+  });
+  return `<ol class="flow-chain${compact ? ' is-compact' : ''}" data-slot="flow-chain" aria-label="${esc(task.title || task.id)} 阶段流程">${parts.join('')}</ol>`;
+}
+
+function taskStatusLabel(status) {
+  return TASK_STATUS_TEXT[status] || status || '未知';
+}
+
+function taskStatusVariant(status) {
+  if (status === 'blocked' || status === 'cancelled') return 'destructive';
+  if (status === 'done') return 'default';
+  if (status === 'review' || status === 'testing' || status === 'ci' || status === 'manager_accept') return 'secondary';
+  return 'outline';
+}
+
+function taskCurrentStageLabel(task, nodes) {
+  if (task.status === 'done') return '已完成';
+  if (task.status === 'cancelled') return '已终止';
+  const last = nodes[nodes.length - 1];
+  if (last && last.current) return last.title;
+  return taskStatusLabel(task.status);
+}
+
+function taskStageOwner(task, nodes) {
+  if (task.status === 'done' || task.status === 'cancelled') {
+    const reviewer = resolveActorName(task.reviewer ?? task.createdBy ?? '', '');
+    return [resolveActorName(task.assigneeName ?? '', ''), reviewer].filter(Boolean).join(' / ') || '—';
+  }
+  const last = nodes[nodes.length - 1];
+  if (last && last.actor) return last.actor;
+  const stage = effectiveTaskStage(task);
+  if (stage === 'plan') return resolveActorName(task.createdBy ?? '', '经理');
+  if (stage === 'review') {
+    const checks = normalizeTaskChecks(task);
+    const by = resolveActorName(task.reviewer ?? checks.review.by ?? '', '');
+    return by || '审核 / 测试 / CI';
+  }
+  return resolveActorName(task.assigneeName ?? task.assigneeId ?? '', '未指派');
+}
+
+function taskElapsedText(task, nodes) {
+  const times = nodes.map((n) => n.at).filter((x) => Number.isFinite(x) && x > 0);
+  let total = 0;
+  if (times.length) {
+    const start = Math.min(...times);
+    const end = ['done', 'cancelled'].includes(task.status)
+      ? Math.max(...times, Number(task.doneAt || task.completedAt || task.updatedAt || start))
+      : Date.now();
+    total = Math.max(0, end - start);
+  } else if (task.createdAt) {
+    total = Math.max(0, (['done', 'cancelled'].includes(task.status) ? Number(task.updatedAt || task.createdAt) : Date.now()) - Number(task.createdAt));
+  }
+  if (!total) return '';
+  const label = ['done', 'cancelled'].includes(task.status) ? '耗时' : '已用时';
+  return `${label} ${formatDuration(total)}`;
+}
+
+function flowCardHtml(task) {
+  const nodes = normalizeFlowNodes(task);
+  const risk = normalizeRisk(task);
+  const round = taskRoundOf(task);
+  const status = String(task.status || '');
+  const stage = effectiveTaskStage(task);
+  const current = taskCurrentStageLabel(task, nodes);
+  const owner = taskStageOwner(task, nodes);
+  const elapsed = taskElapsedText(task, nodes);
+  const prio = PRIORITY_TEXT[task.priority] || task.priority || '中';
+  const tid = `#${String(task.id || '').replace('task_', 'T')}`;
+  const target = task.assigneeName ? `执行：${task.assigneeName}` : '负责人：未指派';
+  const roundText = round ? `返工 <b>${esc(round)}</b> 轮` : '未返工';
+  return `<article class="flow-card" data-slot="task-flow-card" data-task="${esc(task.id)}" data-status="${esc(status)}" data-stage="${esc(stage)}" data-risk="${esc(risk)}">
+    <header class="flow-card-head">
+      <div class="flow-card-title-row">
+        <span class="tid">${esc(tid)}</span>
+        <h3 class="flow-card-title" title="${esc(task.title)}">${esc(task.title || '未命名任务')}</h3>
+        <span class="badge" data-slot="badge" data-variant="${esc(taskStatusVariant(status))}">${esc(taskStatusLabel(status))}</span>
+        <span class="flow-risk-badge" data-risk="${esc(risk)}">${esc(TASK_RISK_TEXT[risk] || risk)}</span>
+        <span class="flow-prio" data-prio="${esc(task.priority || 'normal')}">优先级 · ${esc(prio)}</span>
+      </div>
+      <div class="flow-card-meta">
+        <span class="flow-owner">${esc(target)}</span>
+        <span class="flow-round">${roundText}</span>
+        <button type="button" class="soft-btn" data-tact="detail" data-task="${esc(task.id)}" aria-label="查看任务 ${esc(tid)} 详情">详情</button>
+      </div>
+    </header>
+    ${flowChainHtml(task, nodes)}
+    <footer class="flow-card-foot">
+      <span class="flow-current">当前：${esc(current)} · ${esc(owner)}</span>
+      ${elapsed ? `<span class="flow-elapsed">${esc(elapsed)}</span>` : ''}
+    </footer>
+  </article>`;
+}
+
+function renderTaskFlow(all, data) {
+  if (!el.taskFlow) return;
+  const active = all.filter((t) => !['done', 'cancelled'].includes(t.status));
+  const cancelled = all.filter((t) => t.status === 'cancelled').length;
+  const counts = { plan: 0, execute: 0, review: 0, rework: 0 };
+  for (const t of active) {
+    const stage = effectiveTaskStage(t);
+    if (stage === 'rework') {
+      counts.rework += 1;
+    } else if (counts[stage] !== undefined) {
+      counts[stage] += 1;
+      if (taskRoundOf(t) > 0) counts.rework += 1;
+    } else if (taskRoundOf(t) > 0) {
+      counts.rework += 1;
+    }
+  }
+  const summary = [
+    ['plan', '规划中'],
+    ['execute', '执行中'],
+    ['review', '验收中'],
+    ['rework', '返工过'],
+  ]
+    .map(
+      ([stage, label]) =>
+        `<div class="flow-stage-count" data-stage="${stage}"><i aria-hidden="true"></i><span>${label}</span><b>${counts[stage] || 0}</b></div>`
+    )
+    .join('');
+  const cards = active.map(flowCardHtml).join('');
+  el.taskFlow.innerHTML = `
+    <div class="task-flow-summary" data-slot="task-flow-summary" aria-label="活动阶段计数">${summary}</div>
+    ${
+      active.length
+        ? `<div class="task-flow-list" data-slot="task-flow-list">${cards}</div>`
+        : `<div class="empty-box task-flow-empty" style="border-style:dashed">当前没有进行中的任务，已通过的任务会自动从执行图隐藏。<button type="button" class="soft-btn" data-empty-act="tasks-list">查看任务列表</button></div>`
+    }
+    ${cancelled ? `<p class="task-flow-footnote">另有 ${cancelled} 个已终止任务已从执行图隐藏，可在「任务列表」查看。</p>` : ''}`;
+  bindTaskActions(el.taskFlow, data);
+  const listBtn = $('[data-empty-act="tasks-list"]', el.taskFlow);
+  if (listBtn) {
+    listBtn.addEventListener('click', () => {
+      app.taskTab = 'list';
+      renderTasks(app.data);
+    });
+  }
 }
 
 /* --------------------------------------------------------- 运行分析 */
@@ -1443,6 +2196,29 @@ function svgNode(tag, attrs = {}, text) {
   return node;
 }
 
+function analyticsRate(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+function analyticsDuration(ms) {
+  const n = Number(ms);
+  if (!Number.isFinite(n) || n < 0) return '—';
+  if (n < 1000) return `${Math.round(n)}ms`;
+  if (n < 60000) {
+    const sec = n / 1000;
+    return `${sec >= 10 ? Math.round(sec) : Number(sec.toFixed(1))}秒`;
+  }
+  const min = Math.floor(n / 60000);
+  const remSec = Math.round((n % 60000) / 1000);
+  if (min < 60) return remSec ? `${min}分${remSec}秒` : `${min}分钟`;
+  const hr = Math.floor(min / 60);
+  const remMin = min % 60;
+  return remMin ? `${hr}小时${remMin}分` : `${hr}小时`;
+}
+
 function renderAnalytics(data) {
   const source = data && typeof data === 'object' ? data : {};
   const raw = source.analytics && typeof source.analytics === 'object' ? source.analytics : null;
@@ -1476,19 +2252,50 @@ function renderAnalytics(data) {
     ? Math.min(100, Math.max(0, Math.round(rawRate)))
     : Math.min(100, Math.max(0, fallbackRate));
 
-  // 4 个统计卡：沿用 .stat > b + span 结构
+  // 统计卡：沿用 .stat > b + span 结构，追加严格审核流程的新指标（旧数据缺失时显示 —）
   statsHost.replaceChildren();
   const statDefs = [
-    [totalTasks, '累计任务'],
-    [doneTasks, '已完成'],
-    [activeTasks, '进行中'],
-    [completionRate, '完成率(%)'],
+    [totalTasks, '累计任务', ''],
+    [doneTasks, '已完成', ''],
+    [activeTasks, '进行中', ''],
+    [completionRate, '完成率(%)', ''],
   ];
-  for (const [value, label] of statDefs) {
+  for (const [value, label, metric] of statDefs) {
     const card = document.createElement('div');
     card.className = 'stat';
+    if (metric) card.dataset.metric = metric;
     const b = document.createElement('b');
     b.textContent = String(value);
+    const span = document.createElement('span');
+    span.textContent = label;
+    card.append(b, span);
+    statsHost.appendChild(card);
+  }
+  const metricSource = a.metrics && typeof a.metrics === 'object' ? { ...a, ...a.metrics } : a;
+  const firstPassRate = analyticsRate(metricSource.firstPassRate);
+  const gateFailRate = analyticsRate(metricSource.gateFailRate);
+  const reworkRaw = metricSource.reworkCount;
+  const reviewIssueRaw = metricSource.reviewIssueCount;
+  const avgReviewRaw = metricSource.avgReviewMs;
+  const reworkCount = reworkRaw === null || reworkRaw === undefined || reworkRaw === '' ? null : analyticsCount(reworkRaw);
+  const reviewIssueCount = reviewIssueRaw === null || reviewIssueRaw === undefined || reviewIssueRaw === '' ? null : analyticsCount(reviewIssueRaw);
+  const avgReviewMs = avgReviewRaw === null || avgReviewRaw === undefined || avgReviewRaw === ''
+    ? null
+    : Number(avgReviewRaw);
+  const extraDefs = [
+    ['firstPassRate', firstPassRate === null ? '—' : `${firstPassRate}%`, '一次通过率', '首次提交即通过验收的任务占比'],
+    ['reworkCount', reworkCount === null ? '—' : analyticsGroup(reworkCount), '返工次数', '审核打回/要求修改累计次数'],
+    ['reviewIssueCount', reviewIssueCount === null ? '—' : analyticsGroup(reviewIssueCount), '审核问题数', '独立审查发现的问题总数'],
+    ['gateFailRate', gateFailRate === null ? '—' : `${gateFailRate}%`, '门禁失败率', '测试/CI 门禁失败占比'],
+    ['avgReviewMs', Number.isFinite(avgReviewMs) ? analyticsDuration(avgReviewMs) : '—', '审核平均耗时', '从提交审核到给出审核结果的平均耗时'],
+  ];
+  for (const [metric, value, label, hint] of extraDefs) {
+    const card = document.createElement('div');
+    card.className = 'stat stat-metric';
+    card.dataset.metric = metric;
+    card.title = hint;
+    const b = document.createElement('b');
+    b.textContent = value;
     const span = document.createElement('span');
     span.textContent = label;
     card.append(b, span);
@@ -1817,10 +2624,16 @@ function syncBackgroundInert() {
   });
 }
 
-function openModal({ title, fields, submitText = '确认', onSubmit, footnote, danger = false }) {
+function openModal({ title, fields = [], submitText = '确认', onSubmit, footnote, danger = false, body = null, dialogSlot = '' }) {
   if (el.modal.hidden) modalOpener = document.activeElement;
   const form = document.createElement('form');
   form.innerHTML = `<h3 id="modalTitle">${esc(title)}</h3>`;
+  if (body) {
+    const bodyWrap = document.createElement('div');
+    bodyWrap.className = 'modal-body';
+    bodyWrap.appendChild(body);
+    form.appendChild(bodyWrap);
+  }
 
   for (const field of fields) {
     const wrap = document.createElement('div');
@@ -1883,6 +2696,7 @@ function openModal({ title, fields, submitText = '确认', onSubmit, footnote, d
   el.modalCard.setAttribute('role', 'dialog');
   el.modalCard.setAttribute('aria-modal', 'true');
   el.modalCard.setAttribute('aria-labelledby', 'modalTitle');
+  el.modalCard.setAttribute('data-slot', dialogSlot || 'dialog-content');
   if (footnote) el.modalCard.setAttribute('aria-describedby', 'modalFootnote');
   else el.modalCard.removeAttribute('aria-describedby');
   el.modal.hidden = false;
@@ -1910,6 +2724,7 @@ function closeModal() {
   el.modal.setAttribute('aria-hidden', 'true');
   el.modal.setAttribute('data-state', 'closed');
   el.modalCard.setAttribute('data-state', 'closed');
+  el.modalCard.setAttribute('data-slot', 'dialog-content');
   el.modalCard.innerHTML = '';
   syncBackgroundInert();
   const back = modalOpener;
@@ -1959,17 +2774,284 @@ function openRejectModal(taskId) {
   });
 }
 
+function normalizeCriteria(task) {
+  const raw = task.acceptanceCriteria ?? task.acceptance ?? task.criteria ?? task.acceptance_criteria ?? null;
+  const out = [];
+  const push = (v) => {
+    if (v === null || v === undefined) return;
+    if (typeof v === 'object') {
+      const text = v.text || v.label || v.content || v.value || v.desc || '';
+      if (text) out.push(String(text));
+      return;
+    }
+    String(v)
+      .split(/\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .forEach((s) => out.push(s));
+  };
+  if (Array.isArray(raw)) raw.forEach(push);
+  else push(raw);
+  return out;
+}
+
+function normalizeDefects(task) {
+  const raw = task.defects ?? task.reviewDefects ?? task.issues ?? task.reviewIssues ?? [];
+  const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+  const groups = [];
+  for (const d of list) {
+    if (d === null || d === undefined) continue;
+    if (typeof d === 'string') {
+      groups.push({ round: '', source: '', by: '', summary: d, items: [] });
+      continue;
+    }
+    if (typeof d !== 'object') {
+      groups.push({ round: '', source: '', by: '', summary: String(d), items: [] });
+      continue;
+    }
+    // 后端 defects 条目：{ id, round, source:'review'|'test'|'ci'|'manager', by, at, summary, items:[{file,line,issue,severity?}] }
+    const sub = d.summary || d.text || d.message || d.description || d.detail || d.title || d.issue || d.note || '';
+    const rawItems = Array.isArray(d.items) ? d.items : Array.isArray(d.issues) ? d.issues : [];
+    const items = rawItems
+      .map((it) => {
+        if (it === null || it === undefined) return null;
+        if (typeof it === 'string') return { file: '', line: '', issue: it, severity: '' };
+        if (typeof it !== 'object') return { file: '', line: '', issue: String(it), severity: '' };
+        return {
+          file: it.file || it.path || it.filename || '',
+          line: it.line ?? it.lineNumber ?? '',
+          issue: String(it.issue || it.text || it.message || it.description || it.detail || ''),
+          severity: it.severity || it.level || '',
+        };
+      })
+      .filter(Boolean);
+    groups.push({
+      round: d.round !== undefined && d.round !== null && d.round !== '' ? d.round : '',
+      source: d.source || d.kind || '',
+      by: resolveActorName(d.by ?? d.reviewer ?? d.author ?? '', ''),
+      at: d.at || d.ts || null,
+      summary: String(sub || (items.length ? '' : JSON.stringify(d))),
+      items,
+    });
+  }
+  return groups;
+}
+
+function formatEvidenceValue(v) {
+  if (v === null || v === undefined || v === '') return '';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map(formatEvidenceValue).filter(Boolean).join('；');
+  if (typeof v === 'object') {
+    if (v.command || v.exitCode !== undefined || v.outputSummary) {
+      const bits = [];
+      if (v.command) bits.push(String(v.command));
+      if (v.exitCode !== undefined && v.exitCode !== null && v.exitCode !== '') bits.push(`退出码 ${v.exitCode}`);
+      if (v.outputSummary || v.output) bits.push(String(v.outputSummary || v.output));
+      return bits.join(' · ');
+    }
+    const bits = [];
+    const label = v.label || v.title || v.name || v.type || v.kind || '';
+    const body = v.text || v.value || v.summary || v.evidence || v.note || v.message || v.detail || '';
+    if (label) bits.push(String(label));
+    if (body) bits.push(String(body));
+    if (v.file || v.path) bits.push(String(v.file || v.path));
+    if (v.url) bits.push(String(v.url));
+    if (v.ok !== undefined) bits.push(v.ok ? '通过' : '失败');
+    if (bits.length) return bits.join(' · ');
+    try {
+      return JSON.stringify(v);
+    } catch {
+      return String(v);
+    }
+  }
+  return String(v);
+}
+
+function normalizeEvidence(task) {
+  const raw = task.evidence ?? task.evidenceSummary ?? task.evidences ?? task.submission ?? task.submissions ?? task.proof ?? null;
+  if (raw === null || raw === undefined || raw === '') {
+    const extra = [];
+    if (task.commit) extra.push(`commit：${task.commit}`);
+    if (Array.isArray(task.files) && task.files.length) extra.push(`改动文件：${task.files.join('、')}`);
+    return extra;
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(/\n+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  if (Array.isArray(raw)) return raw.map(formatEvidenceValue).filter(Boolean);
+  if (typeof raw === 'object') {
+    // 后端最新 evidence 结构：{changedFiles,commit,selfCheck:{command,exitCode,outputSummary},testResults,uiEvidence,apiEvidence,riskRollback}
+    const known = [
+      ['changedFiles', '改动文件'],
+      ['commit', 'Commit'],
+      ['selfCheck', '自检'],
+      ['testResults', '测试结果'],
+      ['uiEvidence', 'UI 证据'],
+      ['apiEvidence', '接口证据'],
+      ['riskRollback', '风险与回滚'],
+      ['note', '备注'],
+      ['summary', '摘要'],
+    ];
+    const out = [];
+    const used = new Set();
+    for (const [key, label] of known) {
+      if (!Object.prototype.hasOwnProperty.call(raw, key)) continue;
+      used.add(key);
+      const text = formatEvidenceValue(raw[key]);
+      if (text) out.push(`${label}：${text}`);
+    }
+    for (const [key, val] of Object.entries(raw)) {
+      if (used.has(key) || val === null || val === undefined || val === '') continue;
+      const text = formatEvidenceValue(val);
+      if (text) out.push(`${key}：${text}`);
+    }
+    if (out.length) return out;
+  }
+  return [String(raw)];
+}
+
+function isHumanApproved(task) {
+  const h = task.humanApproved;
+  if (h === true || h === 'true' || h === 'approved' || h === 'yes') return true;
+  if (h && typeof h === 'object') {
+    if (h.approved === true || h.approved === 'true' || h.status === 'approved' || h.decision === 'approve' || h.pass === true) return true;
+  }
+  return false;
+}
+
 function openTaskDetail(taskId) {
   const task = app.data?.tasks.find((t) => t.id === taskId);
   if (!task) return;
-  const log = task.log
-    .map((l) => `${hhmmss(l.at)}  ${l.by.name}（${l.by.role}）  ${l.text}`)
-    .join('\n');
+  const nodes = normalizeFlowNodes(task);
+  const checks = normalizeTaskChecks(task);
+  const risk = normalizeRisk(task);
+  const round = taskRoundOf(task);
+  const status = String(task.status || '');
+  const acceptance = normalizeCriteria(task);
+  const defects = normalizeDefects(task);
+  const evidence = normalizeEvidence(task);
+  const reviewer = resolveActorName(task.reviewer ?? checks.review.by ?? '', '未指定');
+  const humanOk = isHumanApproved(task);
+  const passed = TASK_CHECK_META.filter(({ key }) => checks[key].status === 'pass').length;
+  const checkLabel = { pass: '通过', fail: '未通过', in_progress: '进行中', pending: '待完成' };
+  const checkVariant = { pass: 'default', fail: 'destructive', in_progress: 'secondary', pending: 'outline' };
+  const opinion =
+    task.lastReview?.note ||
+    task.lastReviewResult?.notePreview ||
+    task.reviewNote ||
+    task.reviewOpinion ||
+    task.reviewComment ||
+    task.reviewResult?.note ||
+    task.latestReview?.note ||
+    task.latestReview?.comment ||
+    '';
+  const tid = `#${String(task.id || '').replace('task_', 'T')}`;
+  const criteriaHtml = acceptance.length
+    ? `<ul class="task-criteria-list">${acceptance.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+    : `<p class="task-detail-empty">未填写验收标准（旧任务兼容）</p>${task.desc ? `<p class="task-detail-desc">${esc(task.desc)}</p>` : ''}`;
+  const defectGroupHtml = (d) => {
+    const sourceLabel = { review: '独立审查', test: '测试', ci: 'CI', manager: '经理' }[d.source] || d.source || '';
+    const itemsHtml = d.items.length
+      ? `<ul class="task-defect-items">${d.items
+          .map(
+            (it) =>
+              `<li class="task-defect-item">${it.severity ? `<span class="badge" data-slot="badge" data-variant="destructive">${esc(it.severity)}</span>` : ''}<code class="task-defect-loc">${esc(
+                [it.file, it.line ? `L${it.line}` : ''].filter(Boolean).join(':')
+              )}</code><span class="task-defect-text">${esc(it.issue)}</span></li>`
+          )
+          .join('')}</ul>`
+      : '';
+    return `<li class="task-defect">
+      <div class="task-defect-head">
+        ${sourceLabel ? `<span class="badge" data-slot="badge" data-variant="outline">${esc(sourceLabel)}</span>` : ''}
+        ${d.round !== '' ? `<span class="task-defect-round">第 ${esc(d.round)} 轮</span>` : ''}
+        ${d.by ? `<span class="task-defect-by">${esc(d.by)}</span>` : ''}
+        ${d.at ? `<time class="task-defect-time">${esc(hhmm(d.at))}</time>` : ''}
+      </div>
+      ${d.summary ? `<p class="task-defect-summary">${esc(d.summary)}</p>` : ''}
+      ${itemsHtml}
+    </li>`;
+  };
+  const defectsHtml = defects.length
+    ? `<ul class="task-defect-list">${defects.map(defectGroupHtml).join('')}</ul>`
+    : '<p class="task-detail-empty">暂无审核问题记录</p>';
+  const evidenceHtml = evidence.length
+    ? `<ul class="task-evidence-list">${evidence.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+    : '<p class="task-detail-empty">暂未提交交付证据（旧任务兼容）</p>';
+  const checksHtml = TASK_CHECK_META.map(({ key, label }) => {
+    const c = checks[key];
+    const bits = [];
+    if (c.by && c.by !== '—') bits.push(`审核者：${c.by}`);
+    if (c.command) bits.push(`命令：${c.command}`);
+    if (c.exitCode !== undefined && c.exitCode !== null && c.exitCode !== '') bits.push(`退出码：${c.exitCode}`);
+    if (c.issues && c.issues.length) bits.push(`问题：${c.issues.length} 个`);
+    const ev = [c.outputSummary, c.evidence].filter(Boolean).join(' · ');
+    if (ev) bits.push(ev);
+    return `<li class="task-check" data-slot="task-check" data-check="${key}" data-status="${c.status}">
+      <span class="task-check-dot" aria-hidden="true"><i></i></span>
+      <span class="task-check-name">${esc(label)}</span>
+      <span class="badge" data-slot="badge" data-variant="${checkVariant[c.status] || 'outline'}">${esc(checkLabel[c.status] || c.status)}</span>
+      <span class="task-check-by">${esc(c.by || '—')}</span>
+      <span class="task-check-evidence">${esc(bits.join(' · ') || '暂无证据')}</span>
+    </li>`;
+  }).join('');
+  const warningHtml = task.verifierWarning?.text ? `<p class="task-warning" role="note">${esc(task.verifierWarning.text)}</p>` : '';
+  const log = Array.isArray(task.log)
+    ? task.log
+        .map((l) => `${hhmmss(l.at)}  ${l.by?.name || '系统'}（${l.by?.role || '-'}）  ${l.text || ''}`)
+        .join('\n')
+    : '';
+  const detail = document.createElement('div');
+  detail.className = 'task-detail';
+  detail.dataset.slot = 'task-detail';
+  detail.innerHTML = `
+    <div class="task-detail-meta" data-slot="task-detail-meta">
+      <span class="badge" data-slot="badge" data-variant="${taskStatusVariant(status)}">${esc(taskStatusLabel(status))}</span>
+      <span class="flow-risk-badge" data-risk="${esc(risk)}">${esc(TASK_RISK_TEXT[risk] || risk)}</span>
+      <span class="task-detail-chip">阶段：${esc(taskCurrentStageLabel(task, nodes))}</span>
+      <span class="task-detail-chip">负责人：${esc(task.assigneeName || '未指派')}</span>
+      <span class="task-detail-chip">审核者：${esc(reviewer)}</span>
+      <span class="task-detail-chip">返工轮次：${esc(round)}</span>
+      <span class="badge" data-slot="badge" data-variant="${humanOk ? 'default' : 'outline'}">人类终审：${humanOk ? '已通过' : '未通过/不适用'}</span>
+    </div>
+    ${warningHtml}
+    <section class="task-detail-section" data-slot="task-detail-criteria">
+      <h4 class="task-detail-title">验收标准 <span class="task-detail-count">${acceptance.length || '—'}</span></h4>
+      ${criteriaHtml}
+    </section>
+    <section class="task-detail-section" data-slot="task-detail-checks">
+      <h4 class="task-detail-title">门禁进度 <span class="task-gate-summary">${passed} / ${TASK_CHECK_META.length} 通过</span></h4>
+      <ul class="task-checks">${checksHtml}</ul>
+      <p class="task-gate-hint">L1 需自检 + 测试/CI；L2 需自检 + 独立审查 + 测试；L3 需全部门禁 + 人类终审。</p>
+    </section>
+    <section class="task-detail-section" data-slot="task-detail-review">
+      <h4 class="task-detail-title">审核意见与问题 <span class="task-detail-count">${defects.length}</span></h4>
+      <div class="task-review-meta">审核者：${esc(reviewer)} · 返工轮次：${esc(round)}</div>
+      ${opinion ? `<p class="task-review-opinion">${esc(String(opinion))}</p>` : ''}
+      ${defectsHtml}
+    </section>
+    <section class="task-detail-section" data-slot="task-detail-evidence">
+      <h4 class="task-detail-title">交付证据 <span class="task-detail-count">${evidence.length}</span></h4>
+      ${evidenceHtml}
+    </section>
+    <section class="task-detail-section" data-slot="task-detail-flow">
+      <h4 class="task-detail-title">阶段流转历史</h4>
+      <div class="task-flow-history" data-slot="task-flow-history">${flowChainHtml(task, nodes, true)}</div>
+    </section>
+    <section class="task-detail-section" data-slot="task-detail-log">
+      <h4 class="task-detail-title">任务时间线</h4>
+      ${log ? `<pre class="task-detail-log">${esc(log)}</pre>` : '<p class="task-detail-empty">暂无时间线记录</p>'}
+    </section>`;
   openModal({
-    title: `任务 #${task.id.replace('task_', 'T')} · ${task.title}`,
-    fields: [{ name: 'log', label: '时间线', type: 'textarea', rows: 12, value: log }],
+    title: `任务 ${tid} · ${task.title || '详情'}`,
+    fields: [],
+    body: detail,
     submitText: '关闭',
     onSubmit: () => true,
+    dialogSlot: 'task-detail-modal',
   });
 }
 
@@ -2349,8 +3431,8 @@ function autoGrow() {
 
 /* --------------------------------------------------------- 输入区状态（发送禁用 / 字数 / 上传忙态） */
 
-const COMPOSER_MAX = 4000;
-const COMPOSER_WARN_AT = 3200;
+const COMPOSER_MAX = 8000;
+const COMPOSER_WARN_AT = 6400;
 
 function composerModeNote() {
   return app.mode === 'directive'
@@ -2600,8 +3682,8 @@ function submitComposer() {
   const attachLine = upload.url && ATT_FILE_PATH_RE.test(upload.url) ? `[img] ${upload.url}` : '';
   if (!text && !attachLine) return;
   const outgoing = attachLine ? (text ? `${text}\n${attachLine}` : attachLine) : text;
-  if (outgoing.length > 4000) {
-    toast('消息过长（含图片链接不能超过 4000 字）', 'warn');
+  if (outgoing.length > 8000) {
+    toast('消息过长（含图片链接不能超过 8000 字）', 'warn');
     return;
   }
 
@@ -3161,6 +4243,17 @@ function bindUi() {
   $$('.nav-item', el.nav).forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
   setupNavTabs();
   setupSegmented(el.taskFilter, '[data-f]');
+  if (el.taskTabs) {
+    $$('[data-task-tab]', el.taskTabs).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.taskTab === 'list' ? 'list' : 'flow';
+        if (app.taskTab === next) return;
+        app.taskTab = next;
+        if (app.data) renderTasks(app.data);
+      })
+    );
+    el.taskTabs.addEventListener('keydown', (ev) => handleRovingKeydown(ev, el.taskTabs, '[data-task-tab]'));
+  }
   setupSegmented($('#skillFilter'), '[data-skill-f]');
   if (el.modes) setupSegmented(el.modes, 'button[data-mode]');
   initDialogTriggers();

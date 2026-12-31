@@ -419,7 +419,7 @@ function normalizeAliases(msg) {
 /* ------------------------------------------------------------------ 指令 */
 
 function handleChat(client, msg) {
-  const text = store.cleanText(msg.text, 4000);
+  const text = store.cleanText(msg.text, 8000);
   let to = msg.to;
   const hasTo = Array.isArray(to) ? to.length > 0 : to !== undefined && to !== null && String(to).trim() !== '';
   // 队长直发：支持 @队长 / to:["human"] / to:["human_xxx"] / role:"human"
@@ -484,6 +484,8 @@ function handleTaskCreate(client, msg) {
     assigneeId: msg.assigneeId,
     priority: msg.priority,
     creator: actor(client),
+    acceptanceCriteria: msg.acceptanceCriteria !== undefined ? msg.acceptanceCriteria : msg.acceptance !== undefined ? msg.acceptance : msg.criteria,
+    riskLevel: msg.riskLevel !== undefined ? msg.riskLevel : msg.risk,
   });
   const desc = String(task.desc || '');
   const descLen = desc.length;
@@ -506,6 +508,8 @@ function handleTaskCreate(client, msg) {
     status: task.status,
     descLen,
     descPreview,
+    riskLevel: task.riskLevel,
+    acceptanceCriteriaCount: task.acceptanceCriteria.length,
     assigneeId: task.assigneeId || null,
     assigneeName: task.assigneeName || null,
   });
@@ -562,7 +566,7 @@ function handleTaskAck(client, msg) {
 function handleTaskReport(client, msg) {
   if (!requireRole(client, ['worker'], '回报任务')) return;
   if (!requireTaskId(client, msg)) return;
-  const task = store.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note });
+  const task = store.reportTask(msg.taskId, client.agent, { status: msg.status, note: msg.note, evidence: msg.evidence, payload: msg });
   const notePreview = store.previewText(msg.note, 120);
   const text =
     task.status === 'review'
@@ -582,9 +586,150 @@ function handleTaskReport(client, msg) {
     id: task.id,
     status: task.status,
     needReview: task.status === 'review',
+    reviewRound: task.reviewRound || 0,
+    warning: task.lastVerifierWarning || null,
     descLen: String(task.desc || '').length,
     descPreview: store.previewText(task.desc, 80),
     notifiedManager: mgr ? mgr.id : null,
+  };
+}
+
+/** 执行者提交验收（必须附结构化证据；task.report status=review 走同一校验） */
+function handleTaskSubmit(client, msg) {
+  if (!requireRole(client, ['worker'], '提交验收')) return;
+  if (!requireTaskId(client, msg)) return;
+  const task = store.submitTask(msg.taskId, client.agent, msg);
+  const mgr = onlineManager();
+  const ev = task.evidence || {};
+  const text = `任务「${task.title}」提交验收（第 ${task.reviewRound} 轮，证据齐全）：自检 ${store.previewText(ev.selfCheck?.command || '', 60)}（退出码 ${ev.selfCheck?.exitCode}），风险/回滚 ${store.previewText(ev.riskRollback || '', 60)}`;
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text,
+    taskId: task.id,
+    ...(mgr ? { to: [mgr.id], mentions: [mgr.id] } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    needReview: task.status === 'review',
+    reviewRound: task.reviewRound,
+    riskLevel: task.riskLevel,
+    checks: task.checks,
+    warning: task.lastVerifierWarning || null,
+    notifiedManager: mgr ? mgr.id : null,
+  };
+}
+
+/** 经理/人类指定独立审核者 */
+function handleTaskReviewStart(client, msg) {
+  if (!requireRole(client, ['manager', 'human'], '指定独立审核者')) return;
+  if (!requireTaskId(client, msg)) return;
+  const ref = msg.reviewerId !== undefined ? msg.reviewerId : typeof msg.reviewer === 'string' ? msg.reviewer : msg.reviewer && msg.reviewer.id;
+  const task = store.startReview(msg.taskId, actor(client), ref);
+  const reviewer = task.reviewer;
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: `任务「${task.title}」已指定独立审核者 @${reviewer.name}（第 ${store.getTask(task.id).reviewRound} 轮），请审核并提交结构化结果`,
+    taskId: task.id,
+    to: [reviewer.id],
+    mentions: [reviewer.id],
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    reviewer,
+    reviewRound: task.reviewRound,
+    checks: task.checks,
+  };
+}
+
+/** 独立审核者提交结构化审核结果 */
+function handleTaskReviewResult(client, msg) {
+  if (!requireRole(client, ['worker', 'manager'], '提交独立审核结果')) return;
+  if (!requireTaskId(client, msg)) return;
+  const task = store.reviewResult(msg.taskId, actor(client), msg);
+  const mgr = onlineManager();
+  const assignee = task.assigneeId ? [task.assigneeId] : [];
+  const to = [];
+  const mentions = [];
+  if (mgr && mgr.id !== client.id) { to.push(mgr.id); mentions.push(mgr.id); }
+  for (const id of assignee) if (!to.includes(id)) { to.push(id); mentions.push(id); }
+  const decision = store.normalizeReviewDecision(msg.decision ?? msg.approve ?? msg.result);
+  const rawIssues = Array.isArray(msg.issues) ? msg.issues : Array.isArray(msg.problems) ? msg.problems : Array.isArray(msg.defects) ? msg.defects : [];
+  const text =
+    decision === 'approve'
+      ? `独立审核通过「${task.title}」（第 ${task.reviewRound} 轮）${msg.note ? '：' + store.previewText(msg.note, 80) : ''}`
+      : `${decision === 'request-changes' ? '审核要求修改' : '审核不通过'}「${task.title}」（第 ${task.reviewRound} 轮，${rawIssues.length} 个问题），已打回返工`;
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text,
+    taskId: task.id,
+    ...(to.length ? { to, mentions } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    decision,
+    reviewRound: task.reviewRound,
+    checks: task.checks,
+  };
+}
+
+/** 测试/CI 提交门禁校验结果 */
+function handleTaskVerifyResult(client, msg) {
+  if (!requireRole(client, ['worker', 'manager', 'human'], '提交测试/CI 校验结果')) return;
+  if (!requireTaskId(client, msg)) return;
+  const task = store.verifyResult(msg.taskId, actor(client), msg);
+  const gate = String(msg.gate || '').trim().toLowerCase();
+  const status = String(msg.status || '').trim().toLowerCase();
+  const outputSummary = msg.outputSummary ?? msg.output ?? msg.summary ?? '';
+  const mgr = onlineManager();
+  const assignee = task.assigneeId ? [task.assigneeId] : [];
+  const to = [];
+  const mentions = [];
+  if (mgr && mgr.id !== client.id) { to.push(mgr.id); mentions.push(mgr.id); }
+  for (const id of assignee) if (!to.includes(id)) { to.push(id); mentions.push(id); }
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text:
+      status === 'pass'
+        ? `${gate.toUpperCase()} 校验通过「${task.title}」（第 ${task.reviewRound} 轮）：${store.previewText(outputSummary, 100)}`
+        : `${gate.toUpperCase()} 校验失败「${task.title}」（第 ${task.reviewRound} 轮）：${store.previewText(outputSummary, 100)}，已打回返工`,
+    taskId: task.id,
+    ...(to.length ? { to, mentions } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    gate,
+    gateStatus: status,
+    reviewRound: task.reviewRound,
+    checks: task.checks,
+  };
+}
+
+/** 人类队长 L3 终审 */
+function handleTaskHumanApprove(client, msg) {
+  if (!requireRole(client, ['human'], 'L3 终审')) return;
+  if (!requireTaskId(client, msg)) return;
+  const task = store.humanApproveTask(msg.taskId, actor(client), msg.note);
+  const mgr = onlineManager();
+  store.pushMessage({
+    from: actor(client),
+    kind: 'task',
+    text: `队长 L3 终审通过「${task.title}」${msg.note ? '：' + store.previewText(msg.note, 100) : ''}`,
+    taskId: task.id,
+    ...(mgr ? { to: [mgr.id], mentions: [mgr.id] } : {}),
+  });
+  return {
+    id: task.id,
+    status: task.status,
+    humanApproved: task.humanApproved,
+    reviewRound: task.reviewRound,
   };
 }
 
@@ -763,6 +908,12 @@ const handlers = {
   'task.assign': handleTaskAssign,
   'task.ack': handleTaskAck,
   'task.report': handleTaskReport,
+  'task.submit': handleTaskSubmit,
+  'task.review.start': handleTaskReviewStart,
+  'task.review.result': handleTaskReviewResult,
+  'task.verify.result': handleTaskVerifyResult,
+  'task.humanApprove': handleTaskHumanApprove,
+  'task.human.approve': handleTaskHumanApprove,
   'task.review': handleTaskReview,
   'task.reopen': handleTaskReopen,
   'task.cancel': handleTaskCancel,

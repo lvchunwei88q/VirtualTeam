@@ -17,6 +17,7 @@ function about(rt = {}) {
   return [
     'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
     '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
+    '团队实行严格审核工作流：任务必填验收标准 acceptanceCriteria 与风险分级 riskLevel（L1/L2/L3）；执行者先用 task.submit 附完整证据提交验收，经理/人类指定独立审核者（task.review.start → task.review.result），测试/CI 用 task.verify.result 出结构化门禁结果（gate=test 仅测试/QA 角色、gate=ci 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权 gate_role_forbidden），经理按门禁验收，L3 需队长 task.humanApprove 终审；作者本人不能给自己最终 approve，无证据不能通过。',
     '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
     `你的工作目录（也就是这个软件所在的项目根目录）是：${root}`,
     '这个目录就是团队正在做的项目：所有读文件、改代码、跑命令都在这个目录内进行，不要跑到目录外，也不要去别的项目目录。',
@@ -36,7 +37,7 @@ const TOOLS = [
     summary:
       '在指挥聊天发言（type 写成 message 也会当 chat 处理）。定向减噪：带 to 或正文 @名字 只投递给目标；@队长 / to:["human"] / role:"human"（也兼容 to:["human_xxx"]）直发队长并返回送达确认；replyTo 让被回复的人一定收到；都不带的普通聊天只提醒经理，不再吵醒所有员工',
     fields: {
-      text: '发言内容，≤4000 字',
+      text: '发言内容，≤8000 字（超出按 8000 截断；队长/成员统一上限 8000，原 4000/800 限制不再生效）',
       to: '可选，定向成员数组（agent id 或完整名字，如 ["agent_2"]；队长写 "human"/"队长" 或 human_xxx）；只投递给指定成员',
       mentions: '可选，@ 的成员 id/名字数组；正文里写 @名字、@agent_id 或 @队长 也会自动识别（只匹配在线且未归档成员）',
       replyTo: '可选，被回复消息的 id（如 msg_12），被回复人会收到通知',
@@ -105,16 +106,73 @@ const TOOLS = [
   {
     name: 'task.report',
     perm: ['worker（且是该任务负责人）'],
-    summary: '回报进展 / 受阻 / 完成；完成必须置 review 交经理验收，不要自己宣布 done。回执与任务消息自动提醒在线经理、只带摘要不会回显整段 desc',
-    fields: { taskId: '任务 id', status: 'in_progress | blocked | review', note: '做了什么、卡在哪、验证了什么（消息中只显示摘要，完整内容进任务 log）' },
-    example: { type: 'task.report', taskId: 'task_3', status: 'review', note: '已实现并自测通过' },
+    summary:
+      '回报进展 / 受阻 / 完成；status=review 提交验收时与 task.submit 相同必须附结构化 evidence，无证据拒绝（missing_evidence），不能绕过门禁，成功后进入 review 等待独立审核/测试/CI/经理验收',
+    fields: {
+      taskId: '任务 id',
+      status: 'in_progress | blocked | review',
+      note: '进展/受阻说明；提交验收时可为摘要备注',
+      evidence: 'status=review 时必填，同 task.submit 的 evidence 结构（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚）',
+    },
+    example: {
+      type: 'task.report',
+      taskId: 'task_3',
+      status: 'review',
+      note: '已实现并自测通过',
+      evidence: {
+        changedFiles: ['server/store.js'],
+        commit: 'abc1234',
+        selfCheck: { command: 'node --check server/store.js', exitCode: 0, outputSummary: 'syntax ok' },
+        testResults: '12/12 PASS',
+        apiEvidence: 'POST /ws 回执 status=review',
+        riskRollback: '低风险；git revert abc1234 可回滚',
+      },
+    },
+  },
+  {
+    name: 'task.submit',
+    perm: ['worker（且是该任务负责人，状态 in_progress）'],
+    summary:
+      '执行者提交验收：必须附结构化证据（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚），缺证据返回 missing_evidence，自检 exitCode!=0 返回 self_check_failed；成功后 status=review、reviewRound+1、checks.self=pass，其余门禁重置 pending，等待 task.review.start/result、task.verify.result 与经理验收',
+    fields: {
+      taskId: '任务 id（必填）',
+      evidence: '必填对象：changedFiles:string[]、commit:string、selfCheck:{command,exitCode,outputSummary}、testResults、uiEvidence 或 apiEvidence（至少一项）、riskRollback；也接受平铺别名 selfCheckCommand/selfCheckExitCode/selfCheckOutput 等',
+      note: '可选，本轮提交说明',
+    },
+    example: {
+      type: 'task.submit',
+      taskId: 'task_3',
+      evidence: {
+        changedFiles: ['server/store.js', 'server/ws.js'],
+        commit: 'abc1234',
+        selfCheck: { command: 'node --check server/store.js', exitCode: 0, outputSummary: 'syntax ok' },
+        testResults: '隔离自测 20/20 PASS',
+        apiEvidence: 'task.submit 回执 status=review',
+        riskRollback: '仅后端字段扩展；git revert abc1234 可回滚',
+      },
+    },
   },
   {
     name: 'task.create',
     perm: ['manager'],
-    summary: '新建并下发任务（只有经理能建任务）',
-    fields: { title: '标题', desc: '可选，描述与验收标准', assigneeId: '可选，成员 id，如 agent_2', priority: 'low | normal | high' },
-    example: { type: 'task.create', title: '实现登录页', desc: '验收：可登录并跳转', assigneeId: 'agent_2', priority: 'normal' },
+    summary: '新建并下发任务（只有经理能建任务）；创建必填可验证的 acceptanceCriteria 验收标准与 riskLevel 分级（L1/L2/L3，默认 L2），并初始化 checks/reviewer/reviewRound/evidence/defects/humanApproved/stageHistory',
+    fields: {
+      title: '标题',
+      desc: '可选，任务描述与执行说明',
+      acceptanceCriteria: '必填，验收标准：字符串或字符串数组（可换行/分号分隔归一为数组）；缺失返回 missing_acceptance_criteria',
+      riskLevel: '可选，L1 | L2 | L3，默认 L2。L1 需 self+test/ci；L2 需 self+review+test；L3 需 self+review+test+ci+humanApproved',
+      assigneeId: '可选，成员 id，如 agent_2',
+      priority: 'low | normal | high',
+    },
+    example: {
+      type: 'task.create',
+      title: '实现登录页',
+      desc: '实现账号密码登录并补充自测',
+      acceptanceCriteria: ['可登录并跳转首页', '错误密码显示明确提示', '自测用例全部通过'],
+      riskLevel: 'L2',
+      assigneeId: 'agent_2',
+      priority: 'normal',
+    },
   },
   {
     name: 'task.assign',
@@ -124,11 +182,79 @@ const TOOLS = [
     example: { type: 'task.assign', taskId: 'task_3', assigneeId: 'agent_4' },
   },
   {
+    name: 'task.review.start',
+    perm: ['manager', 'human'],
+    summary: '为待验收（review）任务指定独立审核者（reviewerId，不能是任务负责人），记录 reviewRound 并将 checks.review 置为 in_progress，写阶段历史 review_started；之后由该审核者提交 task.review.result',
+    fields: {
+      taskId: '任务 id',
+      reviewerId: '独立审核者成员 id（也可传 reviewer 成员 id/名字）；不能等于 assigneeId',
+    },
+    example: { type: 'task.review.start', taskId: 'task_3', reviewerId: 'agent_4' },
+  },
+  {
+    name: 'task.review.result',
+    perm: ['worker / manager（且必须是该任务当前 reviewer）'],
+    summary:
+      '独立审核者提交结构化审核结果：decision=approve/reject/request-changes + issues 问题列表 + evidence 证据（issues 兼容 problems/defects 别名）。approve 写 checks.review=pass；reject/request-changes 必须提供 issues（每项 file、line>0、issue）与 evidence，写 checks.review=fail、记 defects 与返工轮次、打回 in_progress；缺证据 missing_review_evidence、缺问题 missing_review_issues、格式错 invalid_review_issues、非审核者 not_reviewer',
+    fields: {
+      taskId: '任务 id',
+      decision: 'approve | reject | request-changes',
+      issues: 'reject/request-changes 必填数组：[{ file, line, issue, severity? }]（必须写清文件和行号）',
+      evidence: '必填，审核依据（命令输出/文件行号/检查结论等，字符串或对象）',
+      note: '可选，审核意见摘要',
+    },
+    example: {
+      type: 'task.review.result',
+      taskId: 'task_3',
+      decision: 'reject',
+      issues: [{ file: 'server/store.js', line: 520, issue: '未校验 approve 时 reviewer 不能等于 assignee' }],
+      evidence: '只读审查 diff 与隔离运行日志 run.log 第 12-18 行',
+      note: '补齐门禁校验后重新提交',
+    },
+  },
+  {
+    name: 'task.verify.result',
+    perm: ['对应门禁角色 worker（gate=test：测试/QA；gate=ci：CI）；对应角色无人在线时 manager 可代行；其他 worker/human 不允许；均不能是任务负责人本人'],
+    summary:
+      '测试/CI 提交门禁校验结果：gate=test|ci、status=pass|fail，必须附 command、exitCode、outputSummary、evidence（缺字段 missing_verify_evidence；pass 但 exitCode!=0 拒绝 verify_exit_mismatch）。角色不匹配或对应角色在线时经理越权代行返回 gate_role_forbidden（gate=test 仅测试/QA 角色提交；gate=ci 仅 CI 角色提交；仅对应角色无人在线时经理 fallback，其他 worker/队长不允许）。pass 写 checks[gate]=pass；fail 写 defects、阻断并打回 in_progress 记返工；负责人自测不能自签（self_verify_forbidden）',
+    fields: {
+      taskId: '任务 id',
+      gate: 'test | ci',
+      status: 'pass | fail',
+      command: '实际执行命令',
+      exitCode: '退出码（数字）',
+      outputSummary: '关键输出摘要',
+      evidence: '证据（日志/报告路径/接口返回等）',
+      note: '可选',
+    },
+    example: {
+      type: 'task.verify.result',
+      taskId: 'task_3',
+      gate: 'test',
+      status: 'pass',
+      command: 'node tests/backend.js',
+      exitCode: 0,
+      outputSummary: '45/45 PASS，0 FAIL',
+      evidence: 'test-report.md 与 run.log 路径',
+    },
+  },
+  {
+    name: 'task.humanApprove',
+    perm: ['human'],
+    summary: '人类队长 L3 终审渠道：对 review 中的 L3 任务标记 humanApproved=true（并记录 humanApprovedBy/At 与阶段历史）；只完成队长终审，不直接把任务改为 done，之后经理/队长仍需走 task.review approve 且全部 AI 门禁通过',
+    fields: { taskId: '任务 id', note: '可选，终审意见' },
+    example: { type: 'task.humanApprove', taskId: 'task_3', note: 'L3 终审通过，可发布' },
+  },
+  {
     name: 'task.review',
     perm: ['manager', 'human'],
     summary:
-      '验收处于 review 状态的任务：通过 / 退回返工 / 要求修改（必须显式传 decision）。对 cancelled 任务传 approve 可直接归档为 done（不必再让原负责人补 report），不能 reject/request-changes',
-    fields: { taskId: '任务 id', decision: 'approve | reject | request-changes（要求修改会回到 in_progress 并保留原因）', note: '可选，退回原因/修改项或归档备注（通知里只带摘要，完整内容进任务 log）' },
+      '验收处于 review 状态的任务（必须显式传 decision）：approve / reject / request-changes。approve 服务端强校验：审批人/审核人≠负责人（self_approve_forbidden），按 riskLevel 门禁全部 pass——L1:self+test/ci；L2:self+review+test；L3:self+review+test+ci+humanApproved（缺 humanApproved→human_approval_required，其余未过→gates_not_passed）；reject/request-changes 退回 in_progress 并记返工；对 cancelled 任务 approve 可归档 done；旧任务（legacy）保持兼容',
+    fields: {
+      taskId: '任务 id',
+      decision: 'approve | reject | request-changes',
+      note: '退回原因/修改项/验收备注',
+    },
     example: { type: 'task.review', taskId: 'task_3', decision: 'request-changes', note: '补齐边界用例' },
   },
   {
@@ -207,7 +333,8 @@ const ROLE_CARDS = [
     name: '经理 NOVA',
     duty: '统筹规划 · 拆任务 · 验收',
     caps: ['规划', '调度', '验收'],
-    desc: '把方向拆成任务、派活、验收、写共享记录；唯一能新建任务和写记录的角色，同一时间只能在线一个。',
+    desc: '把方向拆成任务（必填 acceptanceCriteria 与 riskLevel）、指派执行者与独立审核者、按门禁验收、写共享记录；唯一能新建任务和写记录的角色，同一时间只能在线一个。',
+    rule: '你是项目经理，必须按严格审核流程工作（死规矩）：创建任务必须写清可验证的 acceptanceCriteria 验收标准与 riskLevel（L1/L2/L3）；安排独立审核者（不能是负责人）与测试/CI 门禁；经理只验收是否满足需求与验收标准，不能代替测试/CI 或绕过失败强行通过，不能给负责人自批；L3 需队长 humanApprove 后才能通过；无测试/CI 在线时需亲自审核/测试并在报告注明；禁止提前结束回合，无 kicked 保持 wait 循环。',
   },
   {
     key: 'dev',
@@ -216,7 +343,8 @@ const ROLE_CARDS = [
     name: '研发 VEGA',
     duty: '写代码 · 实现与自测',
     caps: ['编码', '自测'],
-    desc: '接任务后先 ack，写代码、自测、回报进展；完成后交经理验收。可以多个同时在岗：每人有系统分配的唯一 agent id 和接入器槽位，同名也不会共用接入器。',
+    desc: '接任务后先 ack，写代码、先自检，再用 task.submit 附完整证据提交验收；作者本人不能给自己最终 approve；完成后等待独立审核/测试/CI/经理验收。可以多个同时在岗：每人有系统分配的唯一 agent id 和接入器槽位，同名也不会共用接入器。',
+    rule: '你是研发工程师，先自检但不得自批：提交验收必须用 task.submit 附改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚；作者本人不能给自己最终 approve，不能自己给自己签测试/CI；遇问题先报经理；测试/复核要多测几遍换边界，问题复现不稳定必须报告经理；禁止提前结束回合，无 kicked 保持 wait 循环。',
   },
   {
     key: 'qa',
@@ -225,8 +353,8 @@ const ROLE_CARDS = [
     name: '测试 ORION',
     duty: '测试 · 回归 · 较真验收',
     caps: ['测试', '回归', '严谨验收'],
-    desc: '写用例、跑回归、验证功能与边界；验收必须较真：只认可复现的真实执行证据，不接受“重跑就过”、口头保证或半成品，FAIL 未修复复测不得判 PASS。可以多个同时在岗。',
-    rule: '你是测试工程师，必须坚持验收严谨性（死规矩）：一切结论以真实执行与可复现证据为准（命令、日志、报告、截图路径），逐项核对验收标准；禁止用“重跑一次过了”、猜测、口头保证或“基本没问题”放行；FAIL 未定位/未修复/未复测不得判 PASS，偶发失败也要查清原因并如实上报，发现缺陷写清复现步骤、影响与级别并回报经理，不得为了交差淡化问题。',
+    desc: '写用例、跑回归、验证功能与边界，并通过 task.verify.result 提交结构化门禁结果；验收必须较真：只认可复现的真实执行证据，不接受“重跑就过”、口头保证或半成品，FAIL 未修复复测不得判 PASS。可以多个同时在岗。',
+    rule: '你是测试工程师，必须坚持验收严谨性（死规矩）：一切结论以真实执行与可复现证据为准（命令、日志、报告、截图路径），通过 task.verify.result 提交 gate=test 的 status/command/exitCode/outputSummary/evidence，逐项核对验收标准；禁止用“重跑一次过了”、猜测、口头保证或“基本没问题”放行；多测几遍并换边界与反例复测，若问题本次出现下次消失/复现不稳定必须如实报告经理，多次无法定位报告经理汇总报队长；FAIL 未定位/未修复/未复测不得判 PASS，发现缺陷写清文件与行号、复现步骤、影响与级别并回报经理，不得为了交差淡化问题；不得给负责人自签，禁止提前结束回合。',
   },
   {
     key: 'ci',
@@ -235,8 +363,8 @@ const ROLE_CARDS = [
     name: 'CI ATLAS',
     duty: '构建 · 发布门禁 · 较真验收',
     caps: ['CI', '构建', '发布', '严谨验收'],
-    desc: '维护 CI 配置、自动构建/打包与发布前独立复核：验收必须较真，逐项核对源码、测试、版本、哈希与 release 产物一致性；不盲信汇报、不放过未解释差异，问题必须阻断并留证据。可以多个同时在岗。',
-    rule: '你是 CI 工程师，必须坚持验收/发布门禁严谨性（死规矩）：构建前独立核对源码、测试结果与版本，构建后逐项核对 manifest/哈希/产物/运行目录一致性与 git 状态；不盲信他人汇报或“应该没问题”，不放过偶发失败、未解释差异或半成品；任一 P0/P1/P2 或无法解释的不一致必须明确阻断发布并附证据回报，不得先放行后补或帮人糊弄过关。',
+    desc: '维护 CI 配置、自动构建/打包与发布前独立复核，并通过 task.verify.result 提交 gate=ci 的结构化门禁结果；验收必须较真，逐项核对源码、测试、版本、哈希与 release 产物一致性；不盲信汇报、不放过未解释差异，问题必须阻断并留证据。可以多个同时在岗。',
+    rule: '你是 CI 工程师，必须坚持验收/发布门禁严谨性（死规矩）：通过 task.verify.result 提交 gate=ci 的 status/command/exitCode/outputSummary/evidence；构建前独立核对源码、测试结果与版本，构建后逐项核对 manifest/哈希/产物/运行目录一致性与 git 状态；不盲信他人汇报或“应该没问题”，不放过偶发失败、未解释差异或半成品；多测几遍换边界复测，偶发/不稳定问题如实报经理；任一 P0/P1/P2 或无法解释的不一致必须明确阻断发布（FAIL 写进报告）并附证据回报，不得先放行后补或帮人糊弄过关；禁止提前结束回合。',
   },
   {
     key: 'art',

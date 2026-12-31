@@ -7,6 +7,9 @@ const skillsStore = require('./skills');
 
 const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
+const RISK_LEVELS = ['L1', 'L2', 'L3'];
+const CHECK_NAMES = ['self', 'review', 'test', 'ci'];
+const CHECK_STATUSES = ['pending', 'in_progress', 'pass', 'fail'];
 /** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
 const LISTEN_STALE_MS = 60000;
 // 长期项目保留足够历史（保存时也完整保留），WebSocket 增量只推新消息，不再全量广播
@@ -317,6 +320,20 @@ function renameAgent(agent, name) {
       for (const l of t.log || []) {
         if (l.by && l.by.id === agent.id) l.by.name = finalName;
       }
+      if (t.reviewer && t.reviewer.id === agent.id) t.reviewer.name = finalName;
+      if (t.checks) {
+        for (const k of CHECK_NAMES) {
+          const c = t.checks[k];
+          if (c && c.by && c.by.id === agent.id) c.by.name = finalName;
+          if (c && c.reviewerId === agent.id) c.reviewerName = finalName;
+        }
+      }
+      for (const s of t.stageHistory || []) {
+        if (s && s.actor && s.actor.id === agent.id) s.actor.name = finalName;
+      }
+      for (const d of t.defects || []) {
+        if (d && d.by && d.by.id === agent.id) d.by.name = finalName;
+      }
     }
     for (const n of state.notes) {
       if (n.author && n.author.id === agent.id) n.author.name = finalName;
@@ -377,7 +394,7 @@ function setStatus(agent, status, detail) {
 /* ------------------------------------------------------------------ 方向 */
 
 function setDirective(text, by) {
-  const clean = cleanText(text, 800);
+  const clean = cleanText(text, 8000);
   state.directive = { text: clean, by: { id: by.id, name: by.name, role: by.role }, at: now() };
   pushMessage({ from: by, kind: 'directive', text: clean });
   return state.directive;
@@ -415,26 +432,296 @@ function getTask(taskId) {
   return state.tasks.find((t) => t.id === taskId) || null;
 }
 
-function createTask({ title, desc, assigneeId, priority, creator }) {
+/* ---------------------------------------------- 严格审核流程辅助（字段/门禁/证据） */
+
+let stageSeq = 0;
+
+function actorInfo(x) {
+  return { id: x.id, name: x.name, role: x.role };
+}
+
+function normalizeAcceptanceCriteria(raw) {
+  let arr = [];
+  if (Array.isArray(raw)) arr = raw;
+  else if (typeof raw === 'string') arr = raw.split(/\r?\n|[;；]+/);
+  else if (raw !== undefined && raw !== null && raw !== '') arr = [raw];
+  return arr
+    .map((s) => String(s ?? '').trim())
+    .filter(Boolean)
+    .slice(0, 30)
+    .map((s) => s.slice(0, 500));
+}
+
+function normalizeRiskLevel(raw) {
+  const s = String(raw ?? '').trim().toUpperCase();
+  if (!s) return 'L2';
+  if (!RISK_LEVELS.includes(s)) fail('bad_risk_level', 'riskLevel 只能是 L1 / L2 / L3（默认 L2）');
+  return s;
+}
+
+function normalizeRiskLevelSafe(raw) {
+  const s = String(raw ?? '').trim().toUpperCase();
+  return RISK_LEVELS.includes(s) ? s : 'L2';
+}
+
+function emptyCheck() {
+  return { status: 'pending' };
+}
+
+function defaultChecks() {
+  return { self: emptyCheck(), review: emptyCheck(), test: emptyCheck(), ci: emptyCheck() };
+}
+
+function normalizeCheckObj(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return emptyCheck();
+  const out = { ...raw };
+  out.status = CHECK_STATUSES.includes(String(out.status || '')) ? String(out.status) : 'pending';
+  return out;
+}
+
+function normalizeChecksSafe(raw) {
+  const src = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const out = {};
+  for (const name of CHECK_NAMES) out[name] = normalizeCheckObj(src[name]);
+  return out;
+}
+
+function pushStage(task, entry) {
+  if (!Array.isArray(task.stageHistory)) task.stageHistory = [];
+  const round = entry.round !== undefined ? Number(entry.round) || 0 : Number(task.reviewRound) || 0;
+  const item = {
+    id: `stage_${++stageSeq}`,
+    stage: entry.stage || 'plan',
+    action: entry.action || '',
+    actor: entry.actor ? actorInfo(entry.actor) : { id: 'system', name: '系统', role: 'system' },
+    at: entry.at || now(),
+    round,
+    note: entry.note ? String(entry.note).slice(0, 300) : '',
+  };
+  if (entry.result !== undefined && entry.result !== null) item.result = String(entry.result);
+  if (entry.gate) item.gate = String(entry.gate);
+  task.stageHistory.push(item);
+  if (task.stageHistory.length > 200) task.stageHistory.splice(0, task.stageHistory.length - 200);
+  task.updatedAt = now();
+  return item;
+}
+
+function normalizeEvidenceValue(v, max = 2000) {
+  if (v === undefined || v === null || v === '') return '';
+  if (Array.isArray(v)) {
+    return v
+      .map((x) => (typeof x === 'string' ? x : (() => { try { return JSON.stringify(x); } catch { return String(x); } })()))
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, max);
+  }
+  if (typeof v === 'string') return v.trim().slice(0, max);
+  try {
+    return JSON.stringify(v).slice(0, max);
+  } catch {
+    return String(v).slice(0, max);
+  }
+}
+
+function splitLooseList(raw) {
+  if (Array.isArray(raw)) return raw.map((s) => String(s ?? '').trim()).filter(Boolean);
+  if (typeof raw === 'string') return raw.split(/\r?\n|[,，;；]+/).map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
+/** 归一并校验 task.submit / task.report(review) 的证据，返回 { evidence, missing } */
+function extractSubmitEvidence(payload = {}) {
+  const outer = payload && typeof payload === 'object' ? payload : {};
+  const src = outer.evidence && typeof outer.evidence === 'object' && !Array.isArray(outer.evidence) ? outer.evidence : outer;
+  const changedFiles = splitLooseList(src.changedFiles ?? src.files ?? src.modifiedFiles ?? outer.changedFiles);
+  const commit = String(src.commit ?? src.commitHash ?? outer.commit ?? '').trim();
+  const sc = src.selfCheck && typeof src.selfCheck === 'object' && !Array.isArray(src.selfCheck) ? src.selfCheck : {};
+  const command = String(sc.command ?? src.selfCheckCommand ?? outer.selfCheckCommand ?? src.command ?? '').trim();
+  const exitRaw = sc.exitCode !== undefined ? sc.exitCode : src.selfCheckExitCode !== undefined ? src.selfCheckExitCode : outer.selfCheckExitCode !== undefined ? outer.selfCheckExitCode : src.exitCode;
+  const exitCode = exitRaw === undefined || exitRaw === null || exitRaw === '' ? NaN : Number(exitRaw);
+  const outputSummary = String(
+    sc.outputSummary ?? sc.output ?? src.selfCheckOutput ?? outer.selfCheckOutput ?? src.selfCheckOutputSummary ?? src.outputSummary ?? ''
+  ).trim();
+  const testResults = normalizeEvidenceValue(src.testResults ?? src.testResult ?? src.tests ?? outer.testResults);
+  const uiEvidence = normalizeEvidenceValue(src.uiEvidence ?? src.screenshots ?? src.uiScreenshots ?? outer.uiEvidence);
+  const apiEvidence = normalizeEvidenceValue(src.apiEvidence ?? src.apiResponses ?? src.apiResponse ?? outer.apiEvidence);
+  const riskRollback = String(src.riskRollback ?? src.risk ?? src.rollback ?? src.riskAndRollback ?? outer.riskRollback ?? '').trim();
+
+  const missing = [];
+  if (!changedFiles.length) missing.push('changedFiles');
+  if (!commit) missing.push('commit');
+  if (!command) missing.push('selfCheck.command');
+  if (!Number.isFinite(exitCode)) missing.push('selfCheck.exitCode');
+  if (!outputSummary) missing.push('selfCheck.outputSummary');
+  if (!testResults) missing.push('testResults');
+  if (!uiEvidence && !apiEvidence) missing.push('uiEvidence/apiEvidence');
+  if (!riskRollback) missing.push('riskRollback');
+
+  const evidence = {
+    changedFiles,
+    commit,
+    selfCheck: { command, exitCode: Number.isFinite(exitCode) ? exitCode : null, outputSummary: outputSummary.slice(0, 2000) },
+    testResults,
+    uiEvidence,
+    apiEvidence,
+    riskRollback: riskRollback.slice(0, 2000),
+  };
+  return { evidence, missing };
+}
+
+function normalizeIssues(raw) {
+  const arr = Array.isArray(raw) ? raw : raw !== undefined && raw !== null && raw !== '' ? [raw] : [];
+  return arr
+    .map((x) => {
+      if (typeof x === 'string') return { file: '', line: 0, issue: x.trim().slice(0, 1000) };
+      if (!x || typeof x !== 'object') return null;
+      const lineNum = x.line !== undefined && x.line !== null && x.line !== '' ? Number(x.line) : 0;
+      const out = {
+        file: String(x.file ?? x.path ?? x.filename ?? '').trim().slice(0, 300),
+        line: Number.isFinite(lineNum) ? Math.trunc(lineNum) : 0,
+        issue: String(x.issue ?? x.problem ?? x.message ?? x.desc ?? x.description ?? '').trim().slice(0, 1000),
+      };
+      if (x.severity) out.severity = String(x.severity).slice(0, 20);
+      return out;
+    })
+    .filter(Boolean);
+}
+
+function defectItemCount(defects) {
+  return (Array.isArray(defects) ? defects : []).reduce((n, d) => n + (Array.isArray(d && d.items) ? d.items.length : 0), 0);
+}
+
+/** 检查任务是否满足当前 riskLevel 的全部门禁；返回未满足项名称数组 */
+function gateMissing(task) {
+  const risk = task.riskLevel || 'L2';
+  const c = normalizeChecksSafe(task.checks);
+  const missing = [];
+  if (c.self.status !== 'pass') missing.push('self');
+  if (risk === 'L1') {
+    if (c.test.status !== 'pass' && c.ci.status !== 'pass') missing.push('test/ci');
+  } else {
+    if (c.review.status !== 'pass') missing.push('review');
+    if (c.test.status !== 'pass') missing.push('test');
+    if (risk === 'L3') {
+      if (c.ci.status !== 'pass') missing.push('ci');
+      if (!task.humanApproved) missing.push('humanApproved');
+    }
+  }
+  return missing;
+}
+
+function isTesterAgent(a) {
+  const s = `${a.name || ''} ${a.duty || ''} ${(a.caps || []).join(' ')}`;
+  return /测试|回归|test|qa|orion/i.test(s);
+}
+
+function isCiAgent(a) {
+  const s = `${a.name || ''} ${a.duty || ''} ${(a.caps || []).join(' ')}`;
+  return /(^|[^A-Za-z])ci([^A-Za-z]|$)|构建|发布|atlas/i.test(s);
+}
+
+function gateMatcher(gate) {
+  return gate === 'test' ? isTesterAgent : isCiAgent;
+}
+
+/** 是否有对应门禁角色（测试/QA 或 CI）的 worker 在线 */
+function gateSpecialistOnline(gate) {
+  const match = gateMatcher(gate);
+  return state.agents.some((a) => a.role === 'worker' && a.online && !a.archived && match(a));
+}
+
+/** task.verify.result 角色权限：仅对应门禁角色 worker 可提交；对应角色无人在线时经理可代行；其他 worker/human 不允许 */
+function gateRoleAllowed(gate, by) {
+  if (!by || by.role === 'human') return false;
+  const match = gateMatcher(gate);
+  if (by.role === 'worker') {
+    const a = state.agents.find((x) => x.id === by.id && !x.archived);
+    return !!(a && match(a));
+  }
+  if (by.role === 'manager') return !gateSpecialistOnline(gate);
+  return false;
+}
+
+/** 提交验收时若对应测试/CI 不在线，向经理和队长发警告并记录 system 提示；返回警告文本或 null */
+function warnMissingVerifiers(task) {
+  const onlineWorkers = state.agents.filter((a) => a.role === 'worker' && a.online && !a.archived);
+  const hasTest = onlineWorkers.some(isTesterAgent);
+  const hasCi = onlineWorkers.some(isCiAgent);
+  let missingLabel = '';
+  if (task.riskLevel === 'L1') {
+    if (!hasTest && !hasCi) missingLabel = '测试/CI';
+  } else if (!hasTest && !hasCi) {
+    missingLabel = '测试/CI';
+  } else if (!hasTest) {
+    missingLabel = '测试';
+  } else if (task.riskLevel === 'L3' && !hasCi) {
+    missingLabel = 'CI';
+  }
+  if (!missingLabel) return null;
+  const text = `警告：任务「${task.title}」已提交验收，但当前没有${missingLabel} 人员在线，需经理亲自审核/测试`;
+  system(text);
+  const mgr = state.agents.find((a) => a.role === 'manager' && a.online && !a.archived);
+  const to = mgr ? [mgr.id, 'human'] : ['human'];
+  pushMessage({
+    from: { id: 'system', name: '系统', role: 'system' },
+    kind: 'task',
+    text,
+    taskId: task.id,
+    to,
+  });
+  task.verifierWarning = { at: now(), missing: missingLabel, text };
+  return text;
+}
+
+function createTask({ title, desc, assigneeId, priority, creator, acceptanceCriteria, riskLevel }) {
   const cleanTitle = cleanText(title, 120);
+  const criteria = normalizeAcceptanceCriteria(acceptanceCriteria);
+  if (!criteria.length) {
+    fail('missing_acceptance_criteria', '创建任务必须填写 acceptanceCriteria（验收标准，可传字符串或字符串数组，不能为空）');
+  }
+  const risk = normalizeRiskLevel(riskLevel);
   // 先校验指派人，避免任务已入列表后 assignTask 抛错留下孤儿任务
   if (assigneeId && !state.agents.some((a) => a.id === assigneeId && a.role === 'worker')) {
     fail('no_agent', '找不到该员工（assigneeId 应是 agent id，见 state.agents）');
   }
+  const created = now();
   const task = {
     id: nextId('task'),
     title: cleanTitle,
     desc: desc ? cleanText(desc, 2000) : '',
+    acceptanceCriteria: criteria,
+    riskLevel: risk,
+    checks: defaultChecks(),
+    reviewer: null,
+    reviewRound: 0,
+    evidence: null,
+    evidenceHistory: [],
+    defects: [],
+    gateHistory: [],
+    humanApproved: false,
+    humanApprovedBy: null,
+    humanApprovedAt: null,
+    strict: true,
+    legacy: false,
+    stageHistory: [],
     assigneeId: null,
     assigneeName: null,
     priority: PRIORITIES.includes(priority) ? priority : 'normal',
     status: 'backlog',
     createdBy: { id: creator.id, name: creator.name, role: creator.role },
-    createdAt: now(),
-    updatedAt: now(),
+    createdAt: created,
+    updatedAt: created,
     log: [],
   };
   state.tasks.push(task);
+  pushStage(task, {
+    stage: 'plan',
+    action: 'created',
+    actor: creator,
+    at: created,
+    round: 0,
+    note: `规划任务（${risk}）：目标 ${cleanTitle}；验收标准 ${criteria.length} 条`,
+  });
   taskLog(task, creator, '创建任务');
   if (assigneeId) assignTask(task.id, assigneeId, creator);
   return task;
@@ -460,6 +747,16 @@ function assignTask(taskId, assigneeId, by) {
   agent.taskId = task.id;
   setStatus(agent, 'working', `待确认：${task.title}`);
   taskLog(task, by, `指派给 ${agent.name}`);
+  if (task.strict) {
+    pushStage(task, {
+      stage: 'plan',
+      action: 'assigned',
+      actor: by,
+      round: task.reviewRound || 0,
+      note: `指派执行者：${agent.name}`,
+      result: 'assigned',
+    });
+  }
   return task;
 }
 
@@ -471,22 +768,34 @@ function ackTask(taskId, agent) {
   task.status = 'in_progress';
   setStatus(agent, 'working', task.title);
   taskLog(task, agent, '已确认，开始执行');
+  if (task.strict) {
+    const round = (Number(task.reviewRound) || 0) + 1;
+    pushStage(task, {
+      stage: 'execute',
+      action: 'started',
+      actor: agent,
+      round,
+      note: `开始执行（第 ${round} 轮）`,
+      result: 'in_progress',
+    });
+  }
   return task;
 }
 
-function reportTask(taskId, agent, { status, note }) {
+function reportTask(taskId, agent, { status, note, evidence, payload } = {}) {
   const task = getTask(taskId);
   if (!task) fail('no_task', '找不到该任务');
   if (task.assigneeId !== agent.id) fail('not_assignee', '只能回报自己的任务');
   const next = status || 'in_progress';
   if (!['in_progress', 'blocked', 'review'].includes(next)) fail('bad_transition', '只能回报 in_progress / blocked / review');
   if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
+  if (next === 'review') {
+    // 保留 task.report 兼容，但提交验收必须走与 task.submit 相同的证据校验，不能绕过
+    return submitTask(taskId, agent, payload || { evidence, note });
+  }
   task.status = next;
   const text = note ? cleanText(note, 2000) : '';
-  if (next === 'review') {
-    agent.taskId = null;
-    setStatus(agent, 'idle', null);
-  } else if (next === 'blocked') {
+  if (next === 'blocked') {
     setStatus(agent, 'blocked', text || task.title);
   } else {
     setStatus(agent, 'working', task.title);
@@ -499,6 +808,349 @@ function reportTask(taskId, agent, { status, note }) {
     noteLen: text.length,
     notePreview: previewText(text, 120),
   };
+  return task;
+}
+
+/**
+ * 执行者提交验收（task.submit）：必须附结构化证据，成功后进入 review。
+ * 同时把自检记为 checks.self=pass，其余门禁重置为 pending，reviewRound 递增。
+ */
+function submitTask(taskId, agent, payload = {}) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (task.assigneeId !== agent.id) fail('not_assignee', '只能提交自己的任务');
+  if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
+  if (task.status !== 'in_progress') fail('bad_transition', `当前状态 ${task.status} 不能提交验收（需先 ack 并处于 in_progress）`);
+  const { evidence, missing } = extractSubmitEvidence(payload);
+  if (missing.length) {
+    fail(
+      'missing_evidence',
+      `提交验收缺少必要证据：${missing.join('、')}。必须包含改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明，缺证据不能提交验收`
+    );
+  }
+  if (evidence.selfCheck.exitCode !== 0) {
+    fail('self_check_failed', `自检命令退出码为 ${evidence.selfCheck.exitCode}，必须为 0 才能提交验收`);
+  }
+  const ts = now();
+  const round = (Number(task.reviewRound) || 0) + 1;
+  const info = actorInfo(agent);
+  const note = payload && payload.note ? String(payload.note).slice(0, 2000) : '';
+  task.reviewRound = round;
+  task.checks = {
+    self: {
+      status: 'pass',
+      by: info,
+      at: ts,
+      round,
+      command: evidence.selfCheck.command,
+      exitCode: evidence.selfCheck.exitCode,
+      outputSummary: evidence.selfCheck.outputSummary,
+    },
+    review: { status: 'pending' },
+    test: { status: 'pending' },
+    ci: { status: 'pending' },
+  };
+  task.reviewer = null;
+  task.humanApproved = false;
+  task.humanApprovedBy = null;
+  task.humanApprovedAt = null;
+  task.evidence = evidence;
+  if (!Array.isArray(task.evidenceHistory)) task.evidenceHistory = [];
+  task.evidenceHistory.push({ ...evidence, round, at: ts, by: info });
+  if (task.evidenceHistory.length > 20) task.evidenceHistory.splice(0, task.evidenceHistory.length - 20);
+  task.lastSubmit = { at: ts, by: info, round, noteLen: note.length, notePreview: previewText(note, 120) };
+  if (!task.firstSubmitAt) task.firstSubmitAt = ts;
+  task.status = 'review';
+  agent.taskId = null;
+  setStatus(agent, 'idle', null);
+  if (round > 1) {
+    pushStage(task, {
+      stage: 'execute',
+      action: 'reworked',
+      actor: agent,
+      at: ts,
+      round,
+      note: `第 ${round} 轮返工修复完成`,
+      result: 'in_progress',
+    });
+  }
+  pushStage(task, {
+    stage: 'review',
+    action: 'submitted',
+    actor: agent,
+    at: ts,
+    round,
+    note: previewText(note || `${evidence.selfCheck.command} → ${evidence.selfCheck.outputSummary}`, 200),
+    result: 'submitted',
+  });
+  taskLog(task, agent, `提交验收（第 ${round} 轮，证据齐全）${note ? '：' + previewText(note, 120) : ''}`);
+  task.lastReport = {
+    at: ts,
+    by: info,
+    status: 'review',
+    noteLen: note.length,
+    notePreview: previewText(note, 120),
+  };
+  const warning = warnMissingVerifiers(task);
+  task.lastVerifierWarning = warning;
+  return task;
+}
+
+/** 经理/人类指定独立审核者（task.review.start）：不能是任务负责人，记录轮次 */
+function startReview(taskId, by, reviewerId) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (task.status !== 'review') fail('bad_transition', `只有待验收（review）的任务可以指定审核者，当前 ${task.status}`);
+  const rid = String(reviewerId || '').trim();
+  if (!rid) fail('no_reviewer', '必须指定 reviewerId（独立审核者成员 id）');
+  let reviewer = state.agents.find((a) => a.id === rid && !a.archived) || null;
+  if (!reviewer) {
+    const byRef = resolveAgentByRef(rid);
+    if (byRef && !byRef.archived) reviewer = byRef;
+  }
+  if (!reviewer) fail('no_reviewer', `找不到审核者：${rid}`);
+  if (reviewer.id === task.assigneeId) fail('reviewer_is_assignee', '独立审核者不能是任务负责人本人');
+  const round = Number(task.reviewRound) || 1;
+  const ts = now();
+  task.checks = normalizeChecksSafe(task.checks);
+  task.reviewer = { id: reviewer.id, name: reviewer.name, role: reviewer.role };
+  task.checks.review = {
+    status: 'in_progress',
+    reviewerId: reviewer.id,
+    reviewerName: reviewer.name,
+    round,
+    assignedBy: actorInfo(by),
+    assignedAt: ts,
+  };
+  task.reviewRound = round;
+  pushStage(task, {
+    stage: 'review',
+    action: 'review_started',
+    actor: by,
+    at: ts,
+    round,
+    note: `指定独立审核者：${reviewer.name}`,
+    result: 'in_progress',
+  });
+  taskLog(task, by, `指定独立审核者 ${reviewer.name}（第 ${round} 轮）`);
+  return task;
+}
+
+/** 独立审核者提交结构化审核结果（task.review.result） */
+function reviewResult(taskId, by, payload = {}) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (task.status !== 'review') fail('bad_transition', `只有待验收（review）的任务可以提交审核结果，当前 ${task.status}`);
+  if (!task.reviewer || !task.reviewer.id) fail('no_reviewer', '尚未指定独立审核者（先由经理/人类发送 task.review.start）');
+  if (task.reviewer.id !== by.id) fail('not_reviewer', `只有被指定的独立审核者（${task.reviewer.name}）可以提交审核结果`);
+  const decision = normalizeReviewDecision(payload.decision ?? payload.approve ?? payload.result);
+  if (!['approve', 'reject', 'request-changes'].includes(decision)) {
+    fail('bad_decision', 'decision 只能是 approve、reject 或 request-changes');
+  }
+  const approve = decision === 'approve';
+  const note = payload.note ? String(payload.note).slice(0, 2000) : '';
+  const evidence = normalizeEvidenceValue(payload.evidence ?? payload.evidenceSummary ?? payload.proof);
+  if (!evidence) fail('missing_review_evidence', '审核结果必须附证据（evidence：文件/行号、命令输出、检查结论等）');
+  const rawIssues = payload.issues ?? payload.problems ?? payload.defects;
+  const issues = normalizeIssues(rawIssues);
+  if (!approve) {
+    if (!issues.length) fail('missing_review_issues', '审核不通过必须提供结构化问题列表 issues（每项含 file、line、issue）');
+    const bad = issues.some((it) => !it.file || !Number.isFinite(it.line) || it.line <= 0 || !it.issue);
+    if (bad) fail('invalid_review_issues', 'issues 每项必须写清文件和行号：{file, line(>0), issue}');
+  }
+  const ts = now();
+  const round = Number(task.reviewRound) || 1;
+  task.checks = normalizeChecksSafe(task.checks);
+  const info = actorInfo(by);
+  if (approve) {
+    task.checks.review = {
+      status: 'pass',
+      by: info,
+      reviewerId: by.id,
+      reviewerName: by.name,
+      round,
+      at: ts,
+      note,
+      evidence: evidence.slice(0, 2000),
+      issues: [],
+    };
+    task.lastReviewResult = { decision, noteLen: note.length, notePreview: previewText(note, 120), by: info, at: ts, round };
+    pushStage(task, {
+      stage: 'review',
+      action: 'review_passed',
+      actor: by,
+      at: ts,
+      round,
+      note: previewText(note || `独立审核通过（${by.name}）`, 200),
+      result: 'approve',
+    });
+    taskLog(task, by, `独立审核通过（第 ${round} 轮）${note ? '：' + previewText(note, 120) : ''}`);
+    return task;
+  }
+  task.checks.review = {
+    status: 'fail',
+    by: info,
+    reviewerId: by.id,
+    reviewerName: by.name,
+    round,
+    at: ts,
+    note,
+    evidence: evidence.slice(0, 2000),
+    issues,
+  };
+  if (!Array.isArray(task.defects)) task.defects = [];
+  const defect = {
+    id: `def_${task.id}_${task.defects.length + 1}`,
+    round,
+    source: 'review',
+    by: info,
+    at: ts,
+    summary: note || (decision === 'request-changes' ? '审核要求修改' : '审核不通过'),
+    items: issues,
+  };
+  task.defects.push(defect);
+  task.lastReviewResult = { decision, noteLen: note.length, notePreview: previewText(note, 120), issueCount: issues.length, by: info, at: ts, round };
+  pushStage(task, {
+    stage: 'rework',
+    action: 'review_rejected',
+    actor: by,
+    at: ts,
+    round,
+    note: previewText(`${decision === 'request-changes' ? '要求修改' : '审核不通过'}（${issues.length} 个问题）${note ? '：' + note : ''}`, 240),
+    result: decision,
+  });
+  task.status = 'in_progress';
+  const agent = state.agents.find((a) => a.id === task.assigneeId);
+  if (agent) {
+    agent.taskId = task.id;
+    setStatus(agent, 'working', `${decision === 'request-changes' ? '需修改' : '需返工'}：${task.title}`);
+  }
+  taskLog(task, by, `${decision === 'request-changes' ? '要求修改' : '审核不通过'}（第 ${round} 轮，${issues.length} 个问题）${note ? '：' + previewText(note, 120) : ''}`);
+  return task;
+}
+
+/** 测试/CI 提交门禁结果（task.verify.result） */
+function verifyResult(taskId, by, payload = {}) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
+  if (task.status !== 'review') fail('bad_transition', `只有待验收（review）的任务可以提交测试/CI 校验结果，当前 ${task.status}`);
+  const gate = String(payload.gate || '').trim().toLowerCase();
+  if (!['test', 'ci'].includes(gate)) fail('bad_gate', 'gate 只能是 test 或 ci');
+  const status = String(payload.status || '').trim().toLowerCase();
+  if (!['pass', 'fail'].includes(status)) fail('bad_verify_status', 'status 只能是 pass 或 fail');
+  if (by.id === task.assigneeId) fail('self_verify_forbidden', '任务负责人不能给自己提交测试/CI 校验结果');
+  if (!gateRoleAllowed(gate, by)) {
+    const label = gate === 'test' ? '测试/QA' : 'CI';
+    const online = gateSpecialistOnline(gate);
+    fail(
+      'gate_role_forbidden',
+      `gate=${gate} 只能由${label}角色提交${by && by.role === 'manager' && online ? `（当前有在线的${label}人员，经理不能代行）` : ''}；仅当没有${label}角色在线时允许经理代行，其他 worker/队长不能提交该门禁结果`
+    );
+  }
+  const command = String(payload.command ?? payload.cmd ?? '').trim();
+  const exitRaw = payload.exitCode !== undefined ? payload.exitCode : payload.exit_code;
+  const exitCode = exitRaw === undefined || exitRaw === null || exitRaw === '' ? NaN : Number(exitRaw);
+  const outputSummary = String(payload.outputSummary ?? payload.output ?? payload.summary ?? '').trim();
+  const evidence = normalizeEvidenceValue(payload.evidence ?? payload.artifacts ?? payload.report);
+  const missing = [];
+  if (!command) missing.push('command');
+  if (!Number.isFinite(exitCode)) missing.push('exitCode');
+  if (!outputSummary) missing.push('outputSummary');
+  if (!evidence) missing.push('evidence');
+  if (missing.length) fail('missing_verify_evidence', `测试/CI 校验证据不完整，缺少：${missing.join('、')}（必须附 command、exitCode、outputSummary、evidence）`);
+  if (status === 'pass' && exitCode !== 0) {
+    fail('verify_exit_mismatch', `status=pass 但 exitCode=${exitCode}，退出码与结论不一致`);
+  }
+  const ts = now();
+  const round = Number(task.reviewRound) || 1;
+  const info = actorInfo(by);
+  task.checks = normalizeChecksSafe(task.checks);
+  if (!Array.isArray(task.gateHistory)) task.gateHistory = [];
+  const record = {
+    gate,
+    status,
+    by: info,
+    at: ts,
+    round,
+    command: command.slice(0, 500),
+    exitCode,
+    outputSummary: outputSummary.slice(0, 2000),
+    evidence: evidence.slice(0, 2000),
+  };
+  task.gateHistory.push(record);
+  if (task.gateHistory.length > 50) task.gateHistory.splice(0, task.gateHistory.length - 50);
+  task.checks[gate] = { ...record };
+  pushStage(task, {
+    stage: 'review',
+    action: 'verify',
+    gate,
+    actor: by,
+    at: ts,
+    round,
+    note: previewText(`${gate.toUpperCase()} ${status}：${outputSummary}`, 200),
+    result: status,
+  });
+  if (status === 'pass') {
+    task.lastVerify = { gate, status, by: info, at: ts, round };
+    taskLog(task, by, `${gate.toUpperCase()} 校验通过（第 ${round} 轮）：${previewText(outputSummary, 120)}`);
+    return task;
+  }
+  if (!Array.isArray(task.defects)) task.defects = [];
+  const defect = {
+    id: `def_${task.id}_${task.defects.length + 1}`,
+    round,
+    source: gate,
+    by: info,
+    at: ts,
+    summary: outputSummary.slice(0, 500) || `${gate} 校验失败`,
+    items: [],
+  };
+  task.defects.push(defect);
+  task.lastVerify = { gate, status, by: info, at: ts, round };
+  pushStage(task, {
+    stage: 'rework',
+    action: 'verify_failed',
+    gate,
+    actor: by,
+    at: ts,
+    round,
+    note: previewText(`${gate.toUpperCase()} 校验失败：${outputSummary}`, 240),
+    result: 'fail',
+  });
+  task.status = 'in_progress';
+  const agent = state.agents.find((a) => a.id === task.assigneeId);
+  if (agent) {
+    agent.taskId = task.id;
+    setStatus(agent, 'working', `需返工：${task.title}`);
+  }
+  taskLog(task, by, `${gate.toUpperCase()} 校验失败（第 ${round} 轮）：${previewText(outputSummary, 120)}`);
+  return task;
+}
+
+/** 人类队长 L3 终审（task.humanApprove）：只标记 humanApproved，不直接改 done */
+function humanApproveTask(taskId, by, note) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (by.role !== 'human') fail('forbidden', '只有人类队长可以执行 L3 终审（task.humanApprove）');
+  if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
+  if (task.status !== 'review') fail('bad_transition', `只有待验收（review）的任务可以进行终审，当前 ${task.status}`);
+  const ts = now();
+  const cleanNote = note ? String(note).slice(0, 2000) : '';
+  task.humanApproved = true;
+  task.humanApprovedBy = actorInfo(by);
+  task.humanApprovedAt = ts;
+  task.humanApproval = { approved: true, by: actorInfo(by), at: ts, note: cleanNote };
+  pushStage(task, {
+    stage: 'review',
+    action: 'human_approved',
+    actor: by,
+    at: ts,
+    round: Number(task.reviewRound) || 1,
+    note: previewText(cleanNote || '队长 L3 终审通过', 200),
+    result: 'approve',
+  });
+  taskLog(task, by, `队长 L3 终审通过${cleanNote ? '：' + previewText(cleanNote, 120) : ''}`);
   return task;
 }
 
@@ -550,13 +1202,65 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
   }
   if (task.status !== 'review') fail('bad_transition', '只有待验收的任务可以验收（已终止任务可 approve 归档）');
   const agent = state.agents.find((a) => a.id === task.assigneeId);
+  const strictTask = !(task.legacy === true || task.strict !== true);
   if (approve) {
-    task.status = 'done';
-    task.doneAt = now();
-    if (agent) agent.doneCount += 1;
-    taskLog(task, by, cleanNote ? `验收通过：${cleanNote}` : '验收通过');
+    if (strictTask) {
+      if (by.id === task.assigneeId) {
+        fail('self_approve_forbidden', '作者本人不能批准自己的任务：审批人/审核人不能等于任务负责人');
+      }
+      if (task.riskLevel === 'L3' && !task.humanApproved && by.role === 'human') {
+        // 队长走 L3 终审渠道：直接 approve 视为同时完成队长终审
+        const ts = now();
+        task.humanApproved = true;
+        task.humanApprovedBy = actorInfo(by);
+        task.humanApprovedAt = ts;
+        task.humanApproval = { approved: true, by: actorInfo(by), at: ts, note: cleanNote };
+        pushStage(task, {
+          stage: 'review',
+          action: 'human_approved',
+          actor: by,
+          at: ts,
+          round: Number(task.reviewRound) || 1,
+          note: previewText(cleanNote || '队长 L3 终审通过', 200),
+          result: 'approve',
+        });
+      }
+      const missing = gateMissing(task);
+      const aiMissing = missing.filter((name) => name !== 'humanApproved');
+      if (aiMissing.length) {
+        fail(
+          'gates_not_passed',
+          `门禁未通过，不能验收通过（${task.riskLevel || 'L2'}）：缺少/未通过 ${aiMissing.join('、')}；必须按分级完成 self/review/test/ci 门禁`
+        );
+      }
+      if (task.riskLevel === 'L3' && !task.humanApproved) {
+        fail('human_approval_required', 'L3 任务缺少人类队长终审（humanApproved=true）：需队长发送 task.humanApprove 或由队长终审通过后才能验收');
+      }
+      const ts = now();
+      task.checks = normalizeChecksSafe(task.checks);
+      task.managerApproved = { by: actorInfo(by), at: ts, note: cleanNote, round: Number(task.reviewRound) || 1 };
+      task.status = 'done';
+      task.doneAt = ts;
+      if (agent) agent.doneCount += 1;
+      pushStage(task, {
+        stage: 'done',
+        action: 'approved',
+        actor: by,
+        at: ts,
+        round: Number(task.reviewRound) || 1,
+        note: previewText(cleanNote || '验收通过', 200),
+        result: 'done',
+      });
+      taskLog(task, by, cleanNote ? `验收通过：${cleanNote}` : '验收通过');
+    } else {
+      task.status = 'done';
+      task.doneAt = now();
+      if (agent) agent.doneCount += 1;
+      taskLog(task, by, cleanNote ? `验收通过：${cleanNote}` : '验收通过');
+    }
   } else if (decision === 'request-changes') {
     task.status = 'in_progress';
+    if (strictTask) recordManagerRework(task, by, decision, cleanNote);
     if (agent) {
       agent.taskId = task.id;
       setStatus(agent, 'working', `需修改：${task.title}`);
@@ -564,6 +1268,7 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
     taskLog(task, by, cleanNote ? `要求修改：${cleanNote}` : '要求修改');
   } else {
     task.status = 'in_progress';
+    if (strictTask) recordManagerRework(task, by, decision, cleanNote);
     if (agent) {
       agent.taskId = task.id;
       setStatus(agent, 'working', task.title);
@@ -572,6 +1277,35 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
   }
   task.lastReview = reviewRecord;
   return task;
+}
+
+/** 经理退回新任务时记录返工阶段与缺陷摘要（不计入结构化审核问题数） */
+function recordManagerRework(task, by, decision, cleanNote) {
+  const round = Number(task.reviewRound) || 1;
+  const ts = now();
+  if (!Array.isArray(task.defects)) task.defects = [];
+  task.defects.push({
+    id: `def_${task.id}_${task.defects.length + 1}`,
+    round,
+    source: 'manager',
+    by: actorInfo(by),
+    at: ts,
+    summary: cleanNote || (decision === 'request-changes' ? '要求修改' : '退回返工'),
+    items: [],
+  });
+  pushStage(task, {
+    stage: 'rework',
+    action: 'manager_rejected',
+    actor: by,
+    at: ts,
+    round,
+    note: previewText(`${decision === 'request-changes' ? '要求修改' : '退回返工'}${cleanNote ? '：' + cleanNote : ''}`, 240),
+    result: decision,
+  });
+  task.reviewer = null;
+  task.humanApproved = false;
+  task.humanApprovedBy = null;
+  task.humanApprovedAt = null;
 }
 
 /** 重开已终止的任务：有原负责人就回到 assigned（等它重新 ack），否则回到 backlog 待派 */
@@ -589,6 +1323,13 @@ function reopenTask(taskId, by, note) {
     task.status = 'backlog';
     task.assigneeId = null;
     task.assigneeName = null;
+  }
+  if (task.strict) {
+    task.reviewer = null;
+    task.humanApproved = false;
+    task.humanApprovedBy = null;
+    task.humanApprovedAt = null;
+    pushStage(task, { stage: 'plan', action: 'reopened', actor: by, note: note ? `重开任务：${note}` : '重开任务', result: task.status });
   }
   taskLog(task, by, note ? `重开任务：${note}` : '重开任务');
   return task;
@@ -753,6 +1494,32 @@ function loadState(saved) {
   state.messages = (saved.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
   state.tasks = (saved.tasks || []).map((t) => {
     const task = { ...t, log: Array.isArray(t.log) ? t.log : [] };
+    const isLegacy = !(t.strict === true || t.legacy === false);
+    task.legacy = isLegacy;
+    if (!isLegacy) task.strict = true;
+    task.acceptanceCriteria = normalizeAcceptanceCriteria(t.acceptanceCriteria);
+    task.riskLevel = normalizeRiskLevelSafe(t.riskLevel);
+    task.checks = normalizeChecksSafe(t.checks);
+    task.reviewer = t.reviewer && typeof t.reviewer === 'object' ? { id: t.reviewer.id, name: t.reviewer.name, role: t.reviewer.role || 'worker' } : null;
+    task.reviewRound = Number.isFinite(Number(t.reviewRound)) ? Number(t.reviewRound) : 0;
+    task.evidence = t.evidence || null;
+    task.evidenceHistory = Array.isArray(t.evidenceHistory) ? t.evidenceHistory : [];
+    task.defects = Array.isArray(t.defects) ? t.defects : [];
+    task.gateHistory = Array.isArray(t.gateHistory) ? t.gateHistory : [];
+    task.humanApproved = !!t.humanApproved;
+    task.stageHistory = Array.isArray(t.stageHistory) ? t.stageHistory : [];
+    if (!task.stageHistory.length) {
+      // 旧任务补一条规划历史，便于前端执行图/详情兼容展示
+      task.stageHistory.push({
+        id: `stage_legacy_${task.id}`,
+        stage: 'plan',
+        action: 'created',
+        actor: task.createdBy || { id: 'state', name: '系统', role: 'system' },
+        at: task.createdAt || now(),
+        round: 0,
+        note: task.legacy ? '旧任务（兼容模式）' : '历史任务',
+      });
+    }
     // 兼容旧保存数据：已完成任务没有 doneAt 时回退到 updatedAt / createdAt
     if (task.status === 'done' && !task.doneAt) task.doneAt = task.updatedAt || task.createdAt || now();
     return task;
@@ -828,6 +1595,15 @@ function buildAnalytics() {
     dayMap.set(date, item);
   }
 
+  let firstPassCount = 0;
+  let firstPassSamples = 0;
+  let reworkCount = 0;
+  let reviewIssueCount = 0;
+  let gateTotal = 0;
+  let gateFailed = 0;
+  let reviewSamples = 0;
+  let reviewMsSum = 0;
+
   for (const t of state.tasks) {
     if (Object.prototype.hasOwnProperty.call(statusCounts, t.status)) statusCounts[t.status] += 1;
     const created = Number(t.createdAt);
@@ -840,6 +1616,25 @@ function buildAnalytics() {
       const d = dayMap.get(localDateKey(doneTs));
       if (d) d.done += 1;
     }
+    const defects = Array.isArray(t.defects) ? t.defects : [];
+    reworkCount += defects.length;
+    reviewIssueCount += defectItemCount(defects);
+    const gateHist = Array.isArray(t.gateHistory) ? t.gateHistory : [];
+    gateTotal += gateHist.length;
+    gateFailed += gateHist.filter((g) => g && g.status === 'fail').length;
+    const isLegacyTask = t.legacy === true || t.strict !== true;
+    if (t.status === 'done' && !isLegacyTask) {
+      // 一次通过率与审核耗时只统计严格审核流程（strict）下已验收的任务，旧任务（legacy）不计入样本
+      firstPassSamples += 1;
+      if (defects.length === 0 && (Number(t.reviewRound) || 0) <= 1) firstPassCount += 1;
+      const stage = Array.isArray(t.stageHistory) ? t.stageHistory : [];
+      const submitStage = stage.find((s) => s && s.stage === 'review' && s.action === 'submitted');
+      const firstSubmit = Number(t.firstSubmitAt || (t.evidenceHistory && t.evidenceHistory[0] && t.evidenceHistory[0].at) || (submitStage && submitStage.at) || 0);
+      if (Number.isFinite(firstSubmit) && firstSubmit > 0 && Number.isFinite(doneTs) && doneTs >= firstSubmit) {
+        reviewSamples += 1;
+        reviewMsSum += doneTs - firstSubmit;
+      }
+    }
   }
 
   const totalTasks = state.tasks.length;
@@ -848,6 +1643,9 @@ function buildAnalytics() {
   const activeTasks = statusCounts.assigned + statusCounts.in_progress + statusCounts.blocked + statusCounts.review;
   const effective = totalTasks - cancelledTasks;
   const completionRate = effective > 0 ? Math.round((doneTasks / effective) * 100) : 0;
+  const firstPassRate = firstPassSamples > 0 ? Math.round((firstPassCount / firstPassSamples) * 100) : null;
+  const gateFailRate = gateTotal > 0 ? Math.round((gateFailed / gateTotal) * 100) : null;
+  const avgReviewMs = reviewSamples > 0 ? Math.round(reviewMsSum / reviewSamples) : null;
 
   const activeByAgent = new Map();
   for (const t of state.tasks) {
@@ -887,6 +1685,17 @@ function buildAnalytics() {
     activeTasks,
     cancelledTasks,
     completionRate,
+    firstPassRate,
+    firstPassCount,
+    firstPassSamples,
+    reworkCount,
+    reviewIssueCount,
+    gateFailRate,
+    gatePassCount: gateTotal - gateFailed,
+    gateFailCount: gateFailed,
+    gateTotal,
+    avgReviewMs,
+    reviewSamples,
     statusCounts,
     daily,
     agents,
@@ -895,6 +1704,46 @@ function buildAnalytics() {
 }
 
 /* ------------------------------------------------------------------ 对外快照 */
+
+function compactCheck(c) {
+  if (!c || typeof c !== 'object') return { status: 'pending' };
+  const out = { status: CHECK_STATUSES.includes(String(c.status || '')) ? String(c.status) : 'pending' };
+  if (c.by) out.by = c.by;
+  if (c.at) out.at = c.at;
+  if (c.round !== undefined) out.round = c.round;
+  if (c.reviewerId) out.reviewerId = c.reviewerId;
+  if (c.reviewerName) out.reviewerName = c.reviewerName;
+  if (c.command) out.command = String(c.command).slice(0, 300);
+  if (c.exitCode !== undefined) out.exitCode = c.exitCode;
+  if (c.outputSummary) out.outputSummary = previewText(c.outputSummary, 160);
+  if (typeof c.note === 'string' && c.note) out.notePreview = previewText(c.note, 120);
+  if (Array.isArray(c.issues)) out.issueCount = c.issues.length;
+  return out;
+}
+
+function compactChecks(checks) {
+  const src = normalizeChecksSafe(checks);
+  const out = {};
+  for (const name of CHECK_NAMES) out[name] = compactCheck(src[name]);
+  return out;
+}
+
+function evidenceSummaryOf(ev) {
+  if (!ev || typeof ev !== 'object') return null;
+  return {
+    changedFiles: Array.isArray(ev.changedFiles) ? ev.changedFiles.slice(0, 20) : [],
+    commit: String(ev.commit || ''),
+    selfCheck: {
+      command: String(ev.selfCheck?.command || '').slice(0, 300),
+      exitCode: ev.selfCheck?.exitCode,
+      outputSummary: previewText(ev.selfCheck?.outputSummary || '', 160),
+    },
+    testResults: previewText(ev.testResults || '', 160),
+    hasUiEvidence: !!ev.uiEvidence,
+    hasApiEvidence: !!ev.apiEvidence,
+    riskRollback: previewText(ev.riskRollback || '', 120),
+  };
+}
 
 /** 任务摘要（给 AI 客户端的事件/状态用）：绝不回显完整 desc/log，只给 descLen/descPreview；完整内容按任务 id 查 */
 function taskSummary(task, opts = {}) {
@@ -921,6 +1770,18 @@ function taskSummary(task, opts = {}) {
     desc: descPreview,
     descLen: desc.length,
     descPreview,
+    acceptanceCriteria: Array.isArray(task.acceptanceCriteria) ? task.acceptanceCriteria : [],
+    riskLevel: task.riskLevel || 'L2',
+    legacy: task.legacy === true || task.strict !== true,
+    checks: compactChecks(task.checks),
+    reviewer: task.reviewer || null,
+    reviewRound: Number(task.reviewRound) || 0,
+    humanApproved: !!task.humanApproved,
+    defectsCount: Array.isArray(task.defects) ? task.defects.length : 0,
+    reworkCount: Array.isArray(task.defects) ? task.defects.length : 0,
+    reviewIssueCount: defectItemCount(task.defects),
+    evidenceSummary: evidenceSummaryOf(task.evidence),
+    stageHistory: Array.isArray(task.stageHistory) ? task.stageHistory : [],
     assigneeId: task.assigneeId || null,
     assigneeName: task.assigneeName || null,
     priority: task.priority,
@@ -930,6 +1791,7 @@ function taskSummary(task, opts = {}) {
     updatedAt: task.updatedAt,
     logCount: Array.isArray(task.log) ? task.log.length : 0,
   };
+  if (task.verifierWarning) out.verifierWarning = task.verifierWarning;
   if (task.doneAt) out.doneAt = task.doneAt;
   if (task.lastReview) {
     out.lastReview = {
@@ -946,8 +1808,21 @@ function taskSummary(task, opts = {}) {
 /** 完整任务视图（Web 与按任务查询用）：保留全部原字段，并补充摘要元数据（向后兼容） */
 function fullTaskView(task) {
   const desc = String(task.desc || '');
+  const checks = normalizeChecksSafe(task.checks);
   return {
     ...task,
+    acceptanceCriteria: Array.isArray(task.acceptanceCriteria) ? task.acceptanceCriteria : [],
+    riskLevel: task.riskLevel || 'L2',
+    legacy: task.legacy === true || task.strict !== true,
+    checks,
+    reviewer: task.reviewer || null,
+    reviewRound: Number(task.reviewRound) || 0,
+    evidence: task.evidence || null,
+    evidenceHistory: Array.isArray(task.evidenceHistory) ? task.evidenceHistory : [],
+    defects: Array.isArray(task.defects) ? task.defects : [],
+    gateHistory: Array.isArray(task.gateHistory) ? task.gateHistory : [],
+    humanApproved: !!task.humanApproved,
+    stageHistory: Array.isArray(task.stageHistory) ? task.stageHistory : [],
     descLen: desc.length,
     descPreview: previewText(desc, 120),
   };
@@ -1067,9 +1942,16 @@ module.exports = {
   assignTask,
   ackTask,
   reportTask,
+  submitTask,
+  startReview,
+  reviewResult,
+  verifyResult,
+  humanApproveTask,
   reviewTask,
   reopenTask,
   cancelTask,
+  gateMissing,
+  normalizeReviewDecision,
   resolveTargets,
   resolveMentions,
   isHumanRef,
@@ -1092,6 +1974,8 @@ module.exports = {
   publicState,
   PRIORITIES,
   TASK_STATUS,
+  RISK_LEVELS,
+  CHECK_NAMES,
   LISTEN_STALE_MS,
   MAX_MESSAGES,
   MESSAGE_WINDOW,
