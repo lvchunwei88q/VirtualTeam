@@ -1,13 +1,13 @@
 {
   "app": "VirtualTeam",
-  "version": "0.25.0.0",
-  "releaseId": "bd57dfcf692d18a8a65815bbbaa1f510ac53aa12997be41af526de48035d25e3",
-  "builtAt": "2026-12-31T10:40:07.927Z",
+  "version": "0.26.0.0",
+  "releaseId": "755b05d3fbf0c3bd73c751d8c45ad070d608611d038519dcd1793d0df15ac0c9",
+  "builtAt": "2026-12-31T15:05:11.496Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {
-      "sha256": "900e912b21bf1aabbd4f2c8641ce45cb8911851d0b7b5aa8101a39d37ae0e682",
-      "size": 172079
+      "sha256": "7ac6a7b9af095c3b5954744c809b9eedcd257902d5529cbe9e9828f534d5d3da",
+      "size": 184143
     },
     "public/brand.png": {
       "sha256": "451164ebeb8e1b1ceb697d21ce0f74431321d27f9e8a134865b00742ef718e4d",
@@ -17,17 +17,41 @@
       "sha256": "60278097c770d47bca3176e9d9bd84d803e23c579db81f8d84b191e83b024b3c",
       "size": 5253
     },
+    "public/fonts/inter-latin-wght-normal.woff2": {
+      "sha256": "f052ee44c3728dfd23aba8a4567150bc314d23903026fbb6ad089422c2df56af",
+      "size": 48444
+    },
+    "public/fonts/jetbrains-mono-latin-400-normal.woff2": {
+      "sha256": "14425ba9c695763c1547f48a206b7aa60350a33ae23de09f0407877f3fcd89eb",
+      "size": 21168
+    },
+    "public/fonts/jetbrains-mono-latin-600-normal.woff2": {
+      "sha256": "400c6bfda18d5d14acad1c15d6dcb9f8e13c015e7286317e0b9a482539bef147",
+      "size": 21860
+    },
+    "public/fonts/OFL-Inter.txt": {
+      "sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a",
+      "size": 4380
+    },
+    "public/fonts/OFL-JetBrainsMono.txt": {
+      "sha256": "a76abf002c49097d146e86740a3105a5d00450b1592e820a1109a8c5680cd697",
+      "size": 4399
+    },
+    "public/fonts/README.md": {
+      "sha256": "7ab8fea1144eb7a4821a849e210d31ab1648358fcb36981f4a8742db9ccca1ee",
+      "size": 1820
+    },
     "public/index.html": {
-      "sha256": "ebbe1e89e244b579dbebc0ed8fa1cdb3da1e26631294ae4b768c3589f3333645",
-      "size": 15123
+      "sha256": "98428ccd0106dae0dbe8e8e1d4842c9c3ce82ab36417b3172683701be2dc887c",
+      "size": 20762
     },
     "public/styles.css": {
-      "sha256": "df329f30b315b064f1bdd113c5314504bb7ef730e890ca78845c641a34c159d3",
-      "size": 126578
+      "sha256": "692eed37b47587f33097be014c62766328671bedcff13456e833304e2aa92d05",
+      "size": 151031
     },
     "server.cjs": {
-      "sha256": "a8edf9a16d578feedb615c32cc0a29f5b117c07f8abf500b5ad407a67758fcc6",
-      "size": 384063
+      "sha256": "63165a146a1f6dbb5f223e8aebdeb43e4c8084c348948650537bab11230b4629",
+      "size": 387193
     },
     "vt.js": {
       "sha256": "a13680b67a8d5ac2b4f4dc3f94a363dcc0fc4e1ccef899bb84d94a211616d340",

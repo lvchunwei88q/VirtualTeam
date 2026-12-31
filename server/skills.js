@@ -78,6 +78,25 @@ const DEFAULT_SKILLS = [
       '',
     ].join('\n'),
   },
+  {
+    name: '多AI协作使用Git工作树',
+    target: 'all',
+    fileName: '多AI协作使用Git工作树.md',
+    content: [
+      '# 多 AI 协作使用 Git 工作树',
+      '',
+      '多个 AI 同时修改同一个项目或同一个文件时，禁止直接在主工作区并发编辑，必须使用 Git 工作树（git worktree）隔离：',
+      '',
+      '- 动手前先确认主工作区状态与当前基线 commit；每个 AI 从同一基线创建自己的临时分支与独立 worktree（建议放在 `.vt-agent/worktrees/<任务id>-<名字>` 或项目外临时目录，绝不提交进 Git）；',
+      '- 在各自 worktree 内修改、自检、测试并 commit（提交信息写清任务 id）；主工作区保持干净，不直接覆盖别人的文件；',
+      '- 同一文件同一时间由一位 AI 负责落盘；需要多人接力时，等上一位完成提交/合并后，下一位先同步最新主线再改；',
+      '- 改动完成后按任务流程交付并合并回主项目：先同步主项目最新提交，再合并/cherry-pick 自己的提交；有冲突由合并者解决并复测，不能强行覆盖；',
+      '- 合并完成后立即清理：`git worktree remove <路径>` 并删除已合并的临时分支，确认无残留 worktree、临时目录或未提交改动，并经经理/审核确认；',
+      '- 不提交 `.vt-agent/`，不擅自 force push 或改写已推送历史；合并与清理结果要在回报里写清 worktree 路径、分支、commit 哈希与清理结果。',
+      '',
+      '适用范围：多个 AI 并行修改同一项目/同一文件时强制使用；单 AI 独占文件的小修可沿用普通流程，但推荐并行代码任务统一使用 worktree。',
+    ].join('\n'),
+  },
 ];
 
 // 内存镜像：meta 仅保存元数据；content 始终从磁盘 <id>.md 读取（确保以文件系统为唯一真源）
@@ -339,7 +358,7 @@ function init() {
   if (metas.length > MAX_SKILLS) metas.length = MAX_SKILLS;
   const counter = Math.max(Number(saved.counters && saved.counters.skill) || 0, metas.reduce((m, x) => Math.max(m, idNum(x.id)), 0));
   current = { counter, metas };
-  // 已有实例补齐缺失的默认技能（含新增「严格审核不糊弄」；按名称不重复、不覆盖用户改动）
+  // 已有实例补齐缺失的默认技能（含「严格审核不糊弄」「多AI协作使用Git工作树」；按名称不重复、不覆盖用户改动）
   seedMissingDefaults();
   // 清理掉缺失/被截断条目时，同步回写索引
   try {

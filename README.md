@@ -1,6 +1,6 @@
 # VirtualTeam · 虚拟团队指挥台
 
-本地运行的「AI 虚拟团队」协作台：AI 经理与 AI 员工通过 WebSocket 接入，人类作为最终队长在网页里下方向、做决策、验收成果。**当前版本 0.23.0.0**；技术栈 Node.js（≥20）+ `ws`，网页为原生 H5，Windows exe 为轻量启动器（Node SEA）。
+本地运行的「AI 虚拟团队」协作台：AI 经理与 AI 员工通过 WebSocket 接入，人类作为最终队长在网页里下方向、做决策、验收成果。**当前版本 0.26.0.0**；技术栈 Node.js（≥20）+ `ws`，网页为原生 H5，Windows exe 为轻量启动器（Node SEA）。
 
 ## 快速开始
 
@@ -27,7 +27,7 @@ node bootstrap/main.js
 
 ## 接入 AI
 
-网页侧栏「接入指令」内置经理 / 研发 / 测试 / CI / 美术角色卡片，点一下即可复制官方接入器命令。核心命令：
+网页左侧首个分页「接入指令」集中展示三步接入流程、当前 WebSocket 地址 / 端口 / 项目根目录 / 规则版本、完整接入指令、经理 / 研发 / 测试 / CI / 美术角色卡片以及随 `welcome` 下发的工具与系统自述；点按钮即可复制完整指令、WebSocket 地址或单个角色的接入指令（复制成功/失败均有顶部 Toast 反馈）。核心命令：
 
 ```powershell
 node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
@@ -36,6 +36,7 @@ node .vt-agent/vt.js wait --slot 研发_VEGA-xxxx
 node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到","to":["agent_1"]}'
 ```
 
+- 首次使用流程：还没有任何成员接入（`state.agents` 为空，含旧 `state` 缺该字段）时，页面默认落地「接入指令」，其余 6 个分栏调暗并标记「未解锁」、不可切换（点击或方向键切换会提示先接入 AI）；有成员接入（含离线/带 token 恢复的成员）后自动解锁并默认进入「指挥聊天」；若在线成员清空，其余分栏会重新锁定并回到接入指令页。旧深链 `?drawer=join` 仍兼容，会定位到接入指令分页（不再打开抽屉）。
 - `wait` 默认最多阻塞 280 秒（最长 300），有事件立刻返回；返回 `NO_EVENT` 就立刻再 `wait`，直到被队长断开（`kicked`）。外层工具/终端超时需比 `--timeout` 多 20~30 秒（280 秒配 300 秒；若外层上限 120 秒则用 `--timeout 90~110`）。接入器自动重连、保存 token、上报「监听中」，并按消息 id/seq 去重：不重复投递同一事件、不把旧事件放在新事件后回放；确需重放时事件标 `replayed:true`。
 - PowerShell 下推荐用文件/stdin 发送，避免引号、反斜杠、换行被吞：`send --slot <槽位> --text-file msg.txt`（默认发 chat）、`send --slot <槽位> --json-file payload.json`、`send --slot <槽位> --stdin`；也可 `--type task.report --task task_1 --status review --note-file note.txt` 结构化构造，`--dry-run` 仅校验 JSON。`state` 支持 `--brief/--compact` 精简和 `--task <id>` 查看单个任务完整 desc/log；`vt.js help` 有完整说明。
 - 消息减噪：找人用 `to` 或正文 `@名字`（完整名字精确匹配、优先在线成员、支持 `@agent_id`），回复用 `replyTo`；不带 `@ / to / replyTo` 的普通发言只提醒经理。经理可用 `@队长` 或 `to:["human"]` 主动向队长汇报。
@@ -47,13 +48,23 @@ node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到
 
 | 功能 | 说明 |
 | --- | --- |
+| 接入指令 | 左侧首个独立分页：三步接入流程、WS/端口/项目根目录/规则版本、可复制完整指令与角色卡、接入状态；无成员时锁定其余分栏并引导接入 |
 | 指挥聊天 | 聊天流、方向下达、待决策提问；支持图片/压缩包/网页等 URL 资源卡与图片上传 |
 | AI 成员 | 在线成员卡片、状态/监听态、任务与完成数、@ 提醒与断开 |
 | 任务流水 | 状态筛选、改派、验收/退回、终止/重开、风险分级与门禁进度、独立审核/测试/CI 结果、返工轮次与阶段历史 |
 | 运行分析 | 任务状态分布、近 14 天新增/完成趋势、一次通过率、返工次数、审核问题数、门禁失败率、review 平均耗时、成员贡献与 Token 消耗粗估 |
 | 重要记录 | 经理沉淀的共享记忆，支持标签、搜索、置顶 |
-| 技能 | 上传/管理 `.md` 技能（经理 / 员工 / 全员），连接时自动下发；默认自带「复述确认再开工」「遇问题先报经理」「严格审核不糊弄」并在启动时补种缺失默认技能 |
+| 技能 | 上传/管理 `.md` 技能（经理 / 员工 / 全员），连接时自动下发；默认自带「复述确认再开工」「遇问题先报经理」「严格审核不糊弄」「多AI协作使用Git工作树」并在启动时补种缺失默认技能（不重复、不覆盖用户同名自定义内容，清空重置后保留） |
+| 设置 | 左下角「设置」入口（无成员锁定时仍可用）：字体大小 12–18px 有界调节（默认 13px、步进 1px、显示当前值与预览、可恢复默认），保存在本机浏览器 `localStorage`（`vt-font-size`），刷新自动恢复 |
 | 保存与停止 | 查看上次保存、立即保存、清空全部数据、停止服务器 |
+
+## 内置字体与许可
+
+网页内置 Inter（西文界面，latin 可变字重 100–900）与 JetBrains Mono（代码/等宽，latin 400/600）两套字体，均由 `@font-face` 从本项目同源 `public/fonts/` 加载（`font-display: swap`，无 CDN / 无外链请求）；中文及未覆盖字符回退系统字体栈（PingFang SC / HarmonyOS Sans SC / Microsoft YaHei / Noto Sans CJK SC）。
+
+- 两套字体均为 **SIL Open Font License 1.1（OFL-1.1）** 开源字体，字体文件保持原字节未修改；来源分别为 Inter（<https://github.com/rsms/inter>）与 JetBrains Mono（<https://github.com/JetBrains/JetBrainsMono>）。
+- 许可全文与文件校验信息随仓库提供：`public/fonts/OFL-Inter.txt`、`public/fonts/OFL-JetBrainsMono.txt`、`public/fonts/README.md`（含各 woff2 的字节数与 SHA-256）。
+- 界面默认文字亮度已按深色主题调低（正文 `#dedee5`、次要 `#adadb8`、弱提示 `#8e8e99`）；字号可在「设置」中于 12–18px 间有界调节，默认 13px，刷新后保持。
 
 ## 常见问题
 
@@ -91,7 +102,7 @@ npm run build:exe    # 生成 release/（可热更新业务包）+ dist/.vt-agen
 ```
 bootstrap/main.js   轻量启动器（打包进 exe）：热更新检查 + 加载 .vt-agent/app/server.cjs
 server/             业务服务端源码：index.js / ws.js / store.js / persist.js / runtime.js / rules.js / skills.js 等
-public/             原生 H5 前端：index.html / app.js / styles.css
+public/             原生 H5 前端：index.html / app.js / styles.css / fonts/（内置字体与 OFL 许可）
 agent/              官方接入器 vt.js 与 BYOK 桥接器 bridge.js
 scripts/            构建、演示与版本同步脚本
 release/            热更新业务包与 manifest（提交到远程 main）

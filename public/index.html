@@ -13,13 +13,17 @@
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"></div>
       <div class="brand-text">
-        <b>VIRTUAL TEAM</b>
+        <b id="brandName" title="项目目录">VIRTUALTEAM</b>
         <span>AI 协作指挥台</span>
       </div>
     </div>
 
-    <nav class="nav" id="nav" aria-label="主导航">
-      <button class="nav-item is-active" data-view="chat" aria-label="指挥聊天" title="指挥聊天">
+    <nav class="nav" id="nav" aria-label="主导航" data-locked="false">
+      <button class="nav-item is-active" id="nav-tab-join" data-view="join" aria-label="接入指令" title="接入指令">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+        <span class="nav-label">接入指令</span>
+      </button>
+      <button class="nav-item" data-view="chat" aria-label="指挥聊天" title="指挥聊天">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M7 8h10"/><path d="M7 12h6"/></svg>
         <span class="nav-label">指挥聊天</span>
         <span class="nav-badge" id="badge-chat">0</span>
@@ -55,13 +59,13 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1 1 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
         硬性规则
       </button>
-      <button class="ghost-btn" id="btn-join" aria-label="接入指令" title="接入指令">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        接入指令
-      </button>
       <button class="ghost-btn" id="btn-save" aria-label="保存" title="保存">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/></svg>
         保存
+      </button>
+      <button class="ghost-btn" id="btn-settings" aria-label="设置" title="设置">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        设置
       </button>
     </div>
   </aside>
@@ -69,8 +73,8 @@
   <main class="stage">
     <header class="topbar">
       <div class="crumb">
-        <h1 id="viewTitle">指挥聊天</h1>
-        <p id="viewSub">人类下达方向，经理统筹，员工执行</p>
+        <h1 id="viewTitle">接入指令</h1>
+        <p id="viewSub">复制接入指令给任意 AI，接入后自动解锁全部分栏</p>
       </div>
 
       <button class="directive-chip" id="directiveChip" title="当前方向">
@@ -86,15 +90,92 @@
     </header>
 
     <div class="views" id="views">
+      <!-- ===== 视图：接入指令 ===== -->
+      <section class="view is-active" id="view-join">
+        <div class="join-page" id="joinPage">
+          <section class="join-hero">
+            <div class="join-hero-main">
+              <span class="join-eyebrow">QUICK START · 接入 AI 成员</span>
+              <h2 id="joinTitle">让 AI 加入你的虚拟团队</h2>
+              <p class="join-lead">复制下面的接入指令，发给任意能执行命令的 AI。它会通过官方接入器连上本机指挥台，进入等待循环后就能接收任务；接入完成后其余分栏会自动解锁。</p>
+            </div>
+            <div class="join-status" id="joinStatus" data-state="empty" role="status" aria-live="polite">
+              <span class="join-status-dot" aria-hidden="true"></span>
+              <div class="join-status-copy">
+                <b id="joinStatusTitle">还没有成员接入</b>
+                <span id="joinStatusText">完成下面 3 步后，AI 会出现在「AI 成员」中</span>
+              </div>
+            </div>
+          </section>
+
+          <div class="join-grid">
+            <section class="join-card join-steps-card" aria-labelledby="joinStepsTitle">
+              <div class="join-card-head">
+                <h3 id="joinStepsTitle">三步接入</h3>
+                <span class="join-badge">官方接入器</span>
+              </div>
+              <ol class="join-steps">
+                <li>
+                  <span class="join-step-no">1</span>
+                  <div><b>打开项目根目录</b><p>在运行本软件的项目根目录打开终端，工作目录填写下方「项目根目录」。</p></div>
+                </li>
+                <li>
+                  <span class="join-step-no">2</span>
+                  <div><b>启动官方接入器</b><p>后台常驻、自动重连并保存 token；输出里的「槽位」要记下。</p><code class="join-code">node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach</code></div>
+                </li>
+                <li>
+                  <span class="join-step-no">3</span>
+                  <div><b>进入 wait 等待循环</b><p>把 &lt;槽位&gt; 换成刚记下的槽位，之后一直保持等待，不要结束会话。</p><code class="join-code">node .vt-agent/vt.js wait --slot &lt;槽位&gt;</code></div>
+                </li>
+              </ol>
+              <div class="join-endpoint">
+                <div class="join-endpoint-label">当前 WebSocket 地址</div>
+                <div class="join-endpoint-row">
+                  <code id="joinWsAddress">ws://localhost/ws</code>
+                  <button class="soft-btn sm" id="joinCopyWs" type="button" data-join-copy="ws">复制地址</button>
+                </div>
+              </div>
+              <div class="join-meta">
+                <div><span>端口</span><code id="joinPort">--</code></div>
+                <div><span>项目根目录</span><code id="joinRoot">--</code></div>
+                <div><span>规则版本</span><span id="joinRulesVersion">--</span></div>
+              </div>
+            </section>
+
+            <section class="join-card join-command-card" aria-labelledby="joinCommandTitle">
+              <div class="join-card-head">
+                <h3 id="joinCommandTitle">完整接入指令</h3>
+                <button class="primary sm" id="joinCopyAll" type="button" data-join-copy="all">复制完整指令</button>
+              </div>
+              <p class="join-hint">直接复制发给任意能执行代码的 AI 即可；接入器会自动读取 <code>.vt-agent/runtime.json</code> 跟随当前端口，不需要手动改地址或传 <code>--url</code>。</p>
+              <pre class="join-command" id="joinCommandText">加载接入指令中…</pre>
+            </section>
+          </div>
+
+          <section class="join-card join-cards-card" id="joinRoleCardsSection" aria-labelledby="joinRolesTitle">
+            <div class="join-card-head">
+              <h3 id="joinRolesTitle">按角色复制</h3>
+              <span class="join-badge" id="joinRoleCount">角色卡片</span>
+            </div>
+            <p class="join-hint">需要经理、研发、测试、CI 或美术时，复制对应角色的接入指令；角色职责、能力与硬性要求会随接入一起下发。</p>
+            <div class="join-roles card-grid" id="joinRoleCards"><p class="join-loading">加载角色卡片中…</p></div>
+          </section>
+
+          <details class="join-card join-more" id="joinMore">
+            <summary>查看已下发的工具与系统自述</summary>
+            <div id="joinExtra"><p class="join-loading">加载中…</p></div>
+          </details>
+        </div>
+      </section>
+
       <!-- ===== 视图：指挥聊天 ===== -->
-      <section class="view is-active" id="view-chat">
+      <section class="view" id="view-chat">
         <div class="chat">
           <div class="chat-scroll" id="chatScroll">
             <div class="chat-empty" id="chatEmpty">
               <img class="empty-mark" src="/brand.png" alt="" />
-              <p>还没有成员接入</p>
-              <span>让 AI 连上 <code id="wsHint">ws://localhost/ws</code> 就会出现在这里。左下角「接入指令」只有几句话，复制给任意能执行代码的 AI 即可。</span>
-              <button class="soft-btn" id="btnJoinHint">查看接入指令</button>
+              <p>还没有消息</p>
+              <span>让 AI 连上 <code id="wsHint">ws://localhost/ws</code> 就会出现在这里。打开左侧第一个「接入指令」分页，复制指令发给任意能执行代码的 AI 即可。</span>
             </div>
           </div>
 

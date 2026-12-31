@@ -50,6 +50,7 @@ const el = {
 };
 
 const VIEW_META = {
+  join: { title: '接入指令', sub: '复制接入指令给任意 AI，接入后自动解锁全部分栏' },
   chat: { title: '指挥聊天', sub: '人类下达方向，经理统筹，员工执行' },
   roster: { title: 'AI 成员', sub: '仅显示在线成员，下线即隐藏' },
   tasks: { title: '任务流水', sub: '经理派活与验收；队长只做改派、终止与裁决' },
@@ -94,7 +95,16 @@ const app = {
   connected: false,
   me: null,
   data: null,
-  view: 'chat',
+  view: 'join',
+  joinLocked: false,
+  bootResolved: false,
+  joinCaps: null,
+  joinCapsLoading: false,
+  joinCapsFailed: false,
+  joinSig: '',
+  workspaceRoot: '',
+  brandName: '',
+  fontSize: 13,
   mode: 'chat', // chat | directive
   taskFilter: 'all',
   taskTab: 'flow', // flow（任务执行图，默认） | list（任务列表）
@@ -209,16 +219,30 @@ function roleTag(from) {
 }
 
 function toast(text, tone = 'ok') {
+  if (!el.toasts) return null;
+  const active = $$('.toast:not(.is-leaving)', el.toasts);
+  while (active.length >= 3) {
+    const old = active.shift();
+    old.remove();
+  }
   const node = document.createElement('div');
   node.className = 'toast';
   node.dataset.tone = tone;
   node.textContent = text;
   el.toasts.appendChild(node);
   setTimeout(() => {
-    node.style.transition = 'opacity .25s ease';
-    node.style.opacity = '0';
-    setTimeout(() => node.remove(), 260);
+    node.classList.add('is-leaving');
+    setTimeout(() => node.remove(), 220);
   }, 3200);
+  return node;
+}
+
+function normalizeStateData(raw) {
+  const data = raw && typeof raw === 'object' ? raw : {};
+  for (const key of ['agents', 'tasks', 'messages', 'notes', 'skills']) {
+    if (!Array.isArray(data[key])) data[key] = [];
+  }
+  return data;
 }
 
 function send(payload) {
@@ -272,7 +296,8 @@ function handleServerMessage(msg) {
     case 'welcome':
       app.me = msg.you;
       app.rulesCache = msg.rules;
-      app.data = msg.state;
+      if (msg.workspace && msg.workspace.root) app.workspaceRoot = String(msg.workspace.root);
+      app.data = normalizeStateData(msg.state);
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
       app.skillsCache = null;
       resetChatView();
@@ -281,7 +306,7 @@ function handleServerMessage(msg) {
       break;
     case 'state':
       if (msg.reset) resetChatView();
-      app.data = msg.state;
+      app.data = normalizeStateData(msg.state);
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
       app.skillsCache = null;
       renderAll();
@@ -385,7 +410,70 @@ function setupNavTabs() {
       panel.setAttribute('data-slot', 'tabs-content');
     }
   });
-  el.nav.addEventListener('keydown', (ev) => handleRovingKeydown(ev, el.nav, '.nav-item'));
+  el.nav.addEventListener('keydown', (ev) => {
+    if (app.joinLocked && ev.target instanceof Element && ev.target.closest('.nav-item')) {
+      const view = ev.target.closest('.nav-item').dataset.view;
+      if (view === 'join' && ['ArrowDown', 'ArrowRight', 'End'].includes(ev.key)) {
+        ev.preventDefault();
+        showJoinLockedHint('chat');
+        return;
+      }
+    }
+    handleRovingKeydown(ev, el.nav, '.nav-item');
+  });
+}
+
+function applyNavLock() {
+  if (!el.nav) return;
+  const locked = !!app.joinLocked;
+  el.nav.dataset.locked = locked ? 'true' : 'false';
+  document.body.classList.toggle('join-locked', locked);
+  $$('.nav-item', el.nav).forEach((btn) => {
+    const block = locked && btn.dataset.view !== 'join';
+    btn.classList.toggle('is-locked', block);
+    if (block) {
+      btn.setAttribute('aria-disabled', 'true');
+      btn.setAttribute('data-locked', 'true');
+      btn.tabIndex = -1;
+    } else {
+      btn.removeAttribute('aria-disabled');
+      btn.removeAttribute('data-locked');
+    }
+  });
+}
+
+function showJoinLockedHint(targetView) {
+  const label = VIEW_META[targetView]?.title || '其他分栏';
+  if (app.view !== 'join') setView('join');
+  else applyNavLock();
+  if (location.hash !== '#join') history.replaceState(null, '', '#join');
+  toast(`还没有 AI 成员接入：请先复制「接入指令」接入 AI，完成后即可使用「${label}」等分栏`, 'warn');
+  const joinBtn = $('.nav-item[data-view="join"]', el.nav);
+  if (joinBtn) joinBtn.focus({ preventScroll: true });
+}
+
+/** 根据 state.agents 同步接入页锁定与首次默认页：无任何成员（含离线/已恢复）时锁定其他分栏并强制接入页 */
+function syncJoinLock() {
+  const data = app.data;
+  if (!data) return;
+  const agents = Array.isArray(data.agents) ? data.agents : [];
+  const locked = agents.length === 0;
+  app.joinLocked = locked;
+  if (locked && app.view !== 'join') {
+    const prev = app.view;
+    app.view = 'join';
+    setView('join');
+    toast(`还没有 AI 成员接入：请先复制「接入指令」接入 AI，完成后即可使用「${VIEW_META[prev]?.title || '其他分栏'}」等分栏`, 'warn');
+  } else if (!locked && !app.bootResolved && !app.explicitHash && app.view === 'join') {
+    setView('chat');
+  } else if (app.view === 'join') {
+    applyNavLock();
+    const joinBtn = $('.nav-item[data-view="join"]', el.nav);
+    if (joinBtn) joinBtn.tabIndex = 0;
+  } else {
+    applyNavLock();
+  }
+  app.bootResolved = true;
 }
 
 /** 分段筛选/切换组：保留既有 aria-pressed，补 roving tabindex 与方向键选择 */
@@ -416,7 +504,7 @@ function initDialogTriggers() {
     el.drawer.setAttribute('data-state', el.drawer.classList.contains('is-open') ? 'open' : 'closed');
     el.drawer.setAttribute('aria-describedby', 'drawerBody');
   }
-  [['#btn-rules'], ['#btn-join'], ['#btn-save'], ['#btnJoinHint']].forEach(([sel]) => {
+  [['#btn-rules'], ['#btn-save'], ['#btn-settings']].forEach(([sel]) => {
     const node = $(sel);
     if (!node) return;
     node.setAttribute('aria-haspopup', 'dialog');
@@ -440,7 +528,11 @@ function initDialogTriggers() {
 }
 
 function setView(view) {
-  if (!VIEW_META[view]) view = 'chat';
+  if (!VIEW_META[view]) view = app.joinLocked ? 'join' : 'chat';
+  if (app.joinLocked && view !== 'join') {
+    showJoinLockedHint(view);
+    return false;
+  }
   if (app.view && app.view !== view) saveViewScroll(app.view);
   app.view = view;
   $$('.nav-item', el.nav).forEach((btn) => {
@@ -458,6 +550,7 @@ function setView(view) {
     node.setAttribute('aria-hidden', active ? 'false' : 'true');
     node.setAttribute('data-state', active ? 'active' : 'inactive');
   });
+  applyNavLock();
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
   if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
@@ -465,6 +558,11 @@ function setView(view) {
   if (view === 'chat') autoGrow();
   if (view === 'analytics') renderAnalytics(app.data);
   if (view === 'skills') refreshSkills();
+  if (view === 'join') {
+    renderJoinPage(app.data);
+    loadJoinData();
+  }
+  return true;
 }
 
 /* --------------------------------------------------------- 增量状态合并 */
@@ -483,15 +581,18 @@ function applyStatePatch(msg) {
   app.stateRev = msg.rev;
   const c = msg.changes || {};
   if (Object.prototype.hasOwnProperty.call(c, 'directive')) app.data.directive = c.directive;
-  if (c.agents) app.data.agents = c.agents;
-  if (c.tasks) app.data.tasks = c.tasks;
+  if (Array.isArray(c.agents)) app.data.agents = c.agents;
+  if (Array.isArray(c.tasks)) app.data.tasks = c.tasks;
   if (Object.prototype.hasOwnProperty.call(c, 'analytics')) app.data.analytics = c.analytics;
-  if (c.notes) app.data.notes = c.notes;
+  if (Array.isArray(c.notes)) app.data.notes = c.notes;
   if (Object.prototype.hasOwnProperty.call(c, 'skills')) {
     app.data.skills = Array.isArray(c.skills) ? c.skills : [];
     app.skillsCache = null;
   }
-  if (msg.server) app.data.server = msg.server;
+  if (msg.server) {
+    app.data.server = msg.server;
+    if (msg.server.projectRoot) app.workspaceRoot = String(msg.server.projectRoot);
+  }
   if (msg.totalMessages !== undefined) app.data.totalMessages = msg.totalMessages;
   if (Array.isArray(c.messages) && c.messages.length) {
     if (!Array.isArray(app.data.messages)) app.data.messages = [];
@@ -510,10 +611,36 @@ function applyStatePatch(msg) {
 
 /* --------------------------------------------------------- 全局渲染 */
 
+function brandFromProjectRoot(root) {
+  const raw = String(root ?? '').trim();
+  if (!raw) return 'VIRTUALTEAM';
+  const norm = raw.replace(/[\\/]+$/, '');
+  if (/^[A-Za-z]:$/.test(norm)) return 'VIRTUALTEAM';
+  const parts = norm.split(/[\\/]+/).filter(Boolean);
+  const base = (parts[parts.length - 1] || '').trim();
+  if (!base || base === '.' || base === '..' || /^[A-Za-z]:$/.test(base)) return 'VIRTUALTEAM';
+  return base.toUpperCase();
+}
+
+function renderBrand(data) {
+  const node = $('#brandName');
+  const root = (data && data.server && data.server.projectRoot) || app.workspaceRoot || '';
+  const text = brandFromProjectRoot(root);
+  if (node) {
+    if (node.textContent !== text) node.textContent = text;
+    node.title = root ? `项目目录：${root}` : '项目目录';
+  }
+  const title = `${text} · 虚拟团队指挥台`;
+  if (document.title !== title) document.title = title;
+}
+
 function renderAll() {
   const data = app.data;
   if (!data) return;
+  syncJoinLock();
+  renderBrand(data);
   renderDirective(data.directive);
+  renderJoinPage(data);
   renderRoster(data);
   renderTasks(data);
   renderAnalytics(data);
@@ -1442,7 +1569,7 @@ function renderRoster(data) {
     <div class="stat"><b>${blocked}</b><span>受阻</span></div>`;
 
   if (!agents.length) {
-    el.rosterList.innerHTML = `<div class="empty-box">当前没有在线成员。AI 接入后才会出现在这里；接入方式见左下角「接入指令」。</div>`;
+    el.rosterList.innerHTML = `<div class="empty-box">当前没有在线成员。AI 接入后才会出现在这里；打开左侧第一个「接入指令」分页复制指令即可接入。</div>`;
     return;
   }
 
@@ -3117,21 +3244,15 @@ async function openRules() {
   }
 }
 
-async function openJoin() {
-  openDrawer('join', '接入指令');
-  el.drawerBody.innerHTML = '<p style="color:var(--text-faint)">加载中…</p>';
+function joinWsUrl() {
+  return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+}
 
-  let caps = null;
-  try {
-    const res = await fetch('/api/tools');
-    if (res.ok) caps = await res.json();
-  } catch {
-    /* ignore */
-  }
-
-  const wsUrl = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+function joinInstructionPayload() {
+  const caps = app.joinCaps;
+  const wsUrl = joinWsUrl();
   const root = (caps && caps.workspace && caps.workspace.root) || '（由 welcome.workspace.root 下发）';
-
+  const port = location.port || (location.protocol === 'https:' ? '443' : '80');
   const vtStart = (c) =>
     `node .vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --detach`;
 
@@ -3157,23 +3278,6 @@ async function openJoin() {
 
 名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。${c.rule ? `\n\n角色硬性要求：${c.rule}` : ''}`;
 
-  const cards = (caps && caps.cards) || [];
-  const cardsHtml = cards.length
-    ? `<h4>角色卡片 <span class="caps-count">${cards.length} 张</span></h4>
-       <p class="drawer-note">每个 AI 需要什么身份，就把对应那张卡复制给它：官方接入器 .vt-agent/vt.js 负责连接与 wait 长轮询，AI 必须一直 wait 不能自己结束回合。</p>
-       <div class="card-grid">${cards
-         .map(
-           (c) => `<button class="role-card" type="button" data-card="${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
-             <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${esc(c.role)}</span></div>
-             <b>${esc(c.name)}</b>
-             <span class="rc-duty">${esc(c.duty)}</span>
-             <span class="rc-desc">${esc(c.desc)}</span>
-             <span class="rc-copy">复制接入指令</span>
-           </button>`
-         )
-         .join('')}</div>`
-    : '';
-
   const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
@@ -3196,57 +3300,267 @@ async function openJoin() {
 
 名字只是显示用，可以自己取（如 小王、小吕、小张）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名自动加 -2 后缀），接入器也各用各的槽位。`;
 
-  const toolList = caps
-    ? `<h4>内置能力 <span class="caps-count">${caps.tools.length} 项</span></h4>
-       <p class="drawer-note">这些由服务端随 welcome 自动下发给 AI，AI 也能随时发 <code>{"type":"tools.list"}</code> 重新查询——不需要复制给人。</p>
-       <div class="tool-list">${caps.tools
-         .map(
-           (t) => `<div class="tool">
-             <div class="tool-top"><code>${esc(t.name)}</code><span class="tool-perm">${esc(t.perm.join(' / '))}</span></div>
-             <div class="tool-desc">${esc(t.summary)}</div>
-           </div>`
-         )
-         .join('')}</div>`
-    : '';
+  return { caps, wsUrl, port, root, text, cards: (caps && caps.cards) || [], cardText };
+}
 
-  el.drawerBody.innerHTML = `
-    ${cardsHtml}
-    <h4>通用接入指令</h4>
-    <p class="drawer-note">不想用卡片时用这段：启动官方接入器 + 进入 wait 等待循环。规则、能力、项目根目录都内置在服务端，第一次 wait 就拿到。</p>
-    <button type="button" class="soft-btn" id="joinCopy" data-tone="accent" style="margin-bottom:10px">复制全文</button>
-    <pre>${esc(text)}</pre>
-    <h4>本次运行</h4>
-    <div class="kv-list">
-      <div><span>WebSocket</span><code>${esc(wsUrl)}</code></div>
-      <div><span>项目根目录</span><code>${esc(root)}</code></div>
-    </div>
-    ${toolList}
-    <h4>系统自述（welcome.about）</h4>
-    <pre>${esc(caps ? caps.about : '')}</pre>`;
+function joinRoleCardsHtml(p) {
+  if (app.joinCapsLoading && !app.joinCaps) return '<p class="join-loading">加载角色卡片中…</p>';
+  if (!p.cards.length) {
+    return `<p class="join-loading">${app.joinCapsFailed ? '角色卡片暂不可用，可直接复制上方「完整接入指令」' : '暂无角色卡片，可直接复制上方「完整接入指令」'}</p>`;
+  }
+  return p.cards
+    .map(
+      (c) => `<button class="role-card join-role-card" type="button" data-join-copy="card:${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
+        <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${esc(c.role)}</span></div>
+        <b>${esc(c.name)}</b>
+        <span class="rc-duty">${esc(c.duty)}</span>
+        <span class="rc-desc">${esc(c.desc)}</span>
+        <span class="rc-copy">复制接入指令</span>
+      </button>`
+    )
+    .join('');
+}
 
-  $$('[data-card]', el.drawerBody).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const card = cards.find((c) => c.key === btn.dataset.card);
-      if (!card) return;
-      try {
-        await navigator.clipboard.writeText(cardText(card));
-        toast(`已复制「${card.name}」的接入指令，发给一个 AI 即可`, 'ok');
-        btn.classList.add('is-copied');
-        setTimeout(() => btn.classList.remove('is-copied'), 1200);
-      } catch {
-        toast('复制失败，请手动选中复制', 'warn');
-      }
-    });
-  });
+function joinExtraHtml(p) {
+  if (!p.caps) return `<p class="join-loading">${app.joinCapsFailed ? '工具与系统自述暂不可用' : '加载中…'}</p>`;
+  const tools = Array.isArray(p.caps.tools) ? p.caps.tools : [];
+  const toolList = `<h4>内置能力 <span class="caps-count">${tools.length} 项</span></h4>
+    <p class="drawer-note">这些由服务端随 welcome 自动下发给 AI，AI 也能随时发 <code>{"type":"tools.list"}</code> 重新查询——不需要复制给人。</p>
+    <div class="tool-list">${tools
+      .map(
+        (t) => `<div class="tool">
+          <div class="tool-top"><code>${esc(t.name)}</code><span class="tool-perm">${esc((t.perm || []).join(' / '))}</span></div>
+          <div class="tool-desc">${esc(t.summary)}</div>
+        </div>`
+      )
+      .join('')}</div>`;
+  return `${toolList}<h4>系统自述（welcome.about）</h4><pre>${esc(p.caps.about || '')}</pre>`;
+}
 
-  $('#joinCopy').addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast('接入指令已复制', 'ok');
-    } catch {
-      toast('复制失败，请手动选中复制', 'warn');
+function renderJoinPage(data) {
+  const page = $('#joinPage');
+  if (!page) return;
+  const d = data && typeof data === 'object' ? data : {};
+  const agents = Array.isArray(d.agents) ? d.agents : [];
+  const total = agents.length;
+  const online = agents.filter((a) => a && a.online).length;
+  const status = $('#joinStatus');
+  if (status) {
+    status.dataset.state = total === 0 ? 'empty' : online > 0 ? 'online' : 'offline';
+    const title = $('#joinStatusTitle');
+    const text = $('#joinStatusText');
+    if (title) title.textContent = total === 0 ? '还没有成员接入' : `已接入 ${total} 位成员`;
+    if (text) {
+      text.textContent =
+        total === 0
+          ? '完成下面 3 步后，AI 会出现在「AI 成员」中'
+          : online > 0
+            ? `当前 ${online} 位在线，其余分栏已自动解锁`
+            : '当前 0 位在线；成员重连后会自动恢复，其余分栏已解锁';
     }
-  });
+  }
+
+  const p = joinInstructionPayload();
+  const wsNode = $('#joinWsAddress');
+  if (wsNode) wsNode.textContent = p.wsUrl;
+  const portNode = $('#joinPort');
+  if (portNode) portNode.textContent = String(p.port);
+  const rootNode = $('#joinRoot');
+  if (rootNode) rootNode.textContent = p.root;
+  const rulesNode = $('#joinRulesVersion');
+  if (rulesNode) {
+    const rv = (d.server && d.server.rulesVersion) || (app.rulesCache && typeof app.rulesCache === 'object' && app.rulesCache.version) || '—';
+    rulesNode.textContent = rv;
+  }
+  const cmdNode = $('#joinCommandText');
+  if (cmdNode && cmdNode.textContent !== p.text) cmdNode.textContent = p.text;
+
+  const sig = JSON.stringify([!!app.joinCaps, app.joinCapsLoading, app.joinCapsFailed, p.cards.map((c) => [c.key, c.name, c.duty])]);
+  if (sig !== app.joinSig) {
+    app.joinSig = sig;
+    const rolesNode = $('#joinRoleCards');
+    if (rolesNode) rolesNode.innerHTML = joinRoleCardsHtml(p);
+    const countNode = $('#joinRoleCount');
+    if (countNode) countNode.textContent = p.cards.length ? `角色卡片 · ${p.cards.length} 张` : '角色卡片';
+    const extraNode = $('#joinExtra');
+    if (extraNode) extraNode.innerHTML = joinExtraHtml(p);
+  }
+}
+
+async function loadJoinData(force = false) {
+  if (app.joinCapsLoading) return;
+  if (app.joinCaps && !force) return;
+  app.joinCapsLoading = true;
+  app.joinCapsFailed = false;
+  app.joinSig = '';
+  renderJoinPage(app.data);
+  try {
+    const res = await fetch('/api/tools');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    app.joinCaps = await res.json();
+  } catch {
+    app.joinCapsFailed = true;
+  }
+  app.joinCapsLoading = false;
+  renderJoinPage(app.data);
+}
+
+async function copyText(text) {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to execCommand */
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
+async function onJoinCopyClick(btn) {
+  const kind = btn && btn.dataset ? btn.dataset.joinCopy : '';
+  if (!kind) return;
+  const p = joinInstructionPayload();
+  let text = '';
+  let okMsg = '';
+  if (kind === 'all') {
+    text = p.text;
+    okMsg = '接入指令已复制，发给一个 AI 即可';
+  } else if (kind === 'ws') {
+    text = p.wsUrl;
+    okMsg = 'WebSocket 地址已复制';
+  } else if (kind.startsWith('card:')) {
+    const card = p.cards.find((c) => c.key === kind.slice(5));
+    if (!card) {
+      toast('角色卡片尚未加载，请稍后再试', 'warn');
+      return;
+    }
+    text = p.cardText(card);
+    okMsg = `已复制「${card.name}」的接入指令，发给一个 AI 即可`;
+  } else {
+    return;
+  }
+  const ok = await copyText(text);
+  if (ok) {
+    toast(okMsg, 'ok');
+    if (kind.startsWith('card:')) {
+      btn.classList.add('is-copied');
+      setTimeout(() => btn.classList.remove('is-copied'), 1200);
+    }
+  } else {
+    toast('复制失败，请手动选中复制', 'warn');
+  }
+}
+
+const FONT_SIZE_MIN = 12;
+const FONT_SIZE_MAX = 18;
+const FONT_SIZE_DEFAULT = 13;
+const FONT_SIZE_KEY = 'vt-font-size';
+
+function normalizeFontSize(raw) {
+  if (raw === null || raw === undefined) return FONT_SIZE_DEFAULT;
+  if (typeof raw === 'string' && raw.trim() === '') return FONT_SIZE_DEFAULT;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return FONT_SIZE_DEFAULT;
+  return Math.min(FONT_SIZE_MAX, Math.max(FONT_SIZE_MIN, Math.round(n)));
+}
+
+function readStoredFontSize() {
+  try {
+    return normalizeFontSize(localStorage.getItem(FONT_SIZE_KEY));
+  } catch {
+    return FONT_SIZE_DEFAULT;
+  }
+}
+
+function updateSettingsUi() {
+  const n = normalizeFontSize(app.fontSize);
+  const value = $('#fontSizeValue');
+  if (value) value.textContent = `${n}px`;
+  const range = $('#fontSizeRange');
+  if (range) {
+    if (Number(range.value) !== n) range.value = String(n);
+    range.setAttribute('aria-valuetext', `${n}px`);
+  }
+  const dec = $('#fontSizeDec');
+  if (dec) dec.disabled = n <= FONT_SIZE_MIN;
+  const inc = $('#fontSizeInc');
+  if (inc) inc.disabled = n >= FONT_SIZE_MAX;
+  const preview = $('#fontSizePreview');
+  if (preview) preview.style.fontSize = `${n}px`;
+}
+
+function applyFontSize(raw, opts = {}) {
+  const n = normalizeFontSize(raw);
+  app.fontSize = n;
+  const root = document.documentElement;
+  root.style.setProperty('--base-font-size', `${n}px`);
+  root.dataset.fontSize = String(n);
+  if (opts.persist !== false) {
+    try {
+      localStorage.setItem(FONT_SIZE_KEY, String(n));
+    } catch {
+      /* localStorage unavailable: keep in-memory setting */
+    }
+  }
+  updateSettingsUi();
+  return n;
+}
+
+function openSettingsDrawer() {
+  openDrawer('settings', '设置');
+  const n = normalizeFontSize(app.fontSize);
+  el.drawerBody.innerHTML = `
+    <div class="settings-panel" id="settingsPanel">
+      <section class="setting-block" aria-labelledby="settingFontTitle">
+        <div class="setting-head">
+          <div>
+            <h4 id="settingFontTitle">字体大小</h4>
+            <p class="setting-desc">调整界面正文、聊天消息与弹窗的基础字号。范围 ${FONT_SIZE_MIN}–${FONT_SIZE_MAX}px，默认 ${FONT_SIZE_DEFAULT}px，步进 1px。</p>
+          </div>
+          <span class="setting-value" id="fontSizeValue" aria-live="polite">${n}px</span>
+        </div>
+        <div class="setting-control-row">
+          <button type="button" class="soft-btn setting-step" id="fontSizeDec" aria-label="减小字体">−</button>
+          <input type="range" class="setting-range" id="fontSizeRange" min="${FONT_SIZE_MIN}" max="${FONT_SIZE_MAX}" step="1" value="${n}" aria-label="字体大小（${FONT_SIZE_MIN} 到 ${FONT_SIZE_MAX} 像素）" />
+          <button type="button" class="soft-btn setting-step" id="fontSizeInc" aria-label="增大字体">＋</button>
+        </div>
+        <div class="setting-preview" id="fontSizePreview">预览：人类下达方向，经理统筹，员工执行。</div>
+        <div class="setting-actions">
+          <button type="button" class="soft-btn" id="fontSizeReset">恢复默认 ${FONT_SIZE_DEFAULT}px</button>
+        </div>
+      </section>
+      <p class="drawer-note">设置保存在本机浏览器（localStorage），刷新后自动恢复；不会影响团队状态与任务数据。</p>
+    </div>`;
+
+  const range = $('#fontSizeRange');
+  if (range) range.addEventListener('input', () => applyFontSize(range.value));
+  const dec = $('#fontSizeDec');
+  if (dec) dec.addEventListener('click', () => applyFontSize(app.fontSize - 1));
+  const inc = $('#fontSizeInc');
+  if (inc) inc.addEventListener('click', () => applyFontSize(app.fontSize + 1));
+  const reset = $('#fontSizeReset');
+  if (reset) {
+    reset.addEventListener('click', () => {
+      applyFontSize(FONT_SIZE_DEFAULT);
+      toast(`字体大小已恢复默认 ${FONT_SIZE_DEFAULT}px`, 'ok');
+    });
+  }
+  updateSettingsUi();
 }
 
 async function openSaveDrawer() {
@@ -4240,7 +4554,12 @@ function initSkillsUi() {
 }
 
 function bindUi() {
-  $$('.nav-item', el.nav).forEach((btn) => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  $$('.nav-item', el.nav).forEach((btn) =>
+    btn.addEventListener('click', () => {
+      if (btn.dataset.view === 'join') app.explicitHash = true;
+      setView(btn.dataset.view);
+    })
+  );
   setupNavTabs();
   setupSegmented(el.taskFilter, '[data-f]');
   if (el.taskTabs) {
@@ -4288,9 +4607,15 @@ function bindUi() {
       el.chatInput.focus();
     };
   }
-  el.chatVoice.addEventListener('click', toggleVoice);
+  if (el.chatVoice) el.chatVoice.addEventListener('click', toggleVoice);
   if (el.replyCancel) el.replyCancel.addEventListener('click', clearReply);
-  $('#btnJoinHint').addEventListener('click', openJoin);
+  const joinView = $('#view-join');
+  if (joinView) {
+    joinView.addEventListener('click', (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest('[data-join-copy]') : null;
+      if (btn) onJoinCopyClick(btn);
+    });
+  }
   el.chatInput.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
@@ -4308,8 +4633,8 @@ function bindUi() {
   updateComposerState();
 
   $('#btn-rules').addEventListener('click', openRules);
-  $('#btn-join').addEventListener('click', openJoin);
   $('#btn-save').addEventListener('click', openSaveDrawer);
+  $('#btn-settings').addEventListener('click', openSettingsDrawer);
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
 
@@ -4361,10 +4686,17 @@ async function loadVersion() {
 
 /* --------------------------------------------------------- 启动 */
 
+applyFontSize(readStoredFontSize(), { persist: false });
 bindUi();
-setView(location.hash.slice(1) || 'chat');
+app.explicitHash = !!location.hash && !!VIEW_META[location.hash.slice(1)];
+setView(location.hash.slice(1) || 'join');
+loadJoinData();
 autoGrow();
-window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
+window.addEventListener('hashchange', () => {
+  const hashView = location.hash.slice(1);
+  if (hashView === 'join') app.explicitHash = true;
+  setView(hashView);
+});
 {
   const hint = $('#wsHint');
   if (hint) hint.textContent = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
@@ -4372,10 +4704,12 @@ window.addEventListener('hashchange', () => setView(location.hash.slice(1)));
 loadVersion();
 connect();
 
-// 深链：?drawer=rules|join|save 直接打开对应抽屉
+// 深链：?drawer=rules|join|save；旧 ?drawer=join 兼容定位到接入指令分页，不再打开抽屉
 {
   const d = new URLSearchParams(location.search).get('drawer');
   if (d === 'rules') openRules();
-  else if (d === 'join') openJoin();
-  else if (d === 'save') openSaveDrawer();
+  else if (d === 'join') {
+    app.explicitHash = true;
+    setView('join');
+  } else if (d === 'save') openSaveDrawer();
 }
