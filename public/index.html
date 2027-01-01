@@ -115,7 +115,7 @@
                   </span>
                   <div class="join-first-heading">
                     <h2 id="joinFirstTitle">连接本地 AI，开始指挥你的团队</h2>
-                    <p class="join-first-sub">三步接入，AI 上线后自动进入指挥聊天。</p>
+                    <p class="join-first-sub">三步接入，AI 上线后即可开始指挥。</p>
                   </div>
                 </div>
                 <div class="join-first-alert" id="joinFirstAlert" role="status" aria-live="polite" data-state="pending" hidden>
@@ -131,7 +131,7 @@
                   <button class="primary join-primary" id="joinFirstCopy" type="button" data-join-copy="all">复制接入指令</button>
                   <button class="soft-btn join-secondary" id="joinFirstHelp" type="button" data-help-open>查看接入说明</button>
                 </div>
-                <p class="join-first-tip">接入成功后会自动进入指挥聊天。</p>
+                <p class="join-first-tip">接入成功后停留在本页，可点击「进入指挥聊天」继续；刷新后默认进入指挥聊天。</p>
               </div>
             </section>
 
@@ -161,6 +161,11 @@
                   </div>
                 </div>
               </section>
+
+              <div class="join-enter-bar" id="joinEnterBar" hidden>
+                <span class="join-enter-text">AI 已接入，全部分栏已解锁。</span>
+                <button class="primary" id="joinEnterChat" type="button" data-enter-chat>进入指挥聊天</button>
+              </div>
 
               <div class="join-send-guide" id="joinSendGuide">
                 <b>怎么发消息（照抄就行）</b>

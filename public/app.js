@@ -101,6 +101,7 @@ const app = {
   bootResolved: false,
   firstRun: false,
   firstRunArmed: false,
+  pendingDeepJoin: false,
   joinCaps: null,
   joinCapsLoading: false,
   joinCapsFailed: false,
@@ -430,7 +431,7 @@ function rovingTarget(ev, items) {
 
 function handleRovingKeydown(ev, container, selector) {
   const items = $$(selector, container).filter(
-    (node) => !node.disabled && node.getAttribute('aria-disabled') !== 'true'
+    (node) => !node.disabled && !node.hidden && node.getAttribute('aria-disabled') !== 'true'
   );
   const target = rovingTarget(ev, items);
   if (!target) return;
@@ -566,6 +567,24 @@ function applyNavLock() {
       btn.removeAttribute('data-locked');
     }
   });
+  // 解锁后一级导航不再保留「接入指令」：接入说明统一收进 AI 成员 → 接入新 AI 分页
+  const joinBtn = $('.nav-item[data-view="join"]', el.nav);
+  if (joinBtn) {
+    joinBtn.hidden = !locked;
+    if (!locked) {
+      joinBtn.classList.remove('is-active');
+      joinBtn.setAttribute('aria-selected', 'false');
+      joinBtn.setAttribute('data-state', 'inactive');
+      joinBtn.tabIndex = -1;
+      joinBtn.removeAttribute('aria-current');
+    } else if (app.view === 'join') {
+      joinBtn.classList.add('is-active');
+      joinBtn.setAttribute('aria-selected', 'true');
+      joinBtn.setAttribute('data-state', 'active');
+      joinBtn.setAttribute('aria-current', 'page');
+      joinBtn.tabIndex = 0;
+    }
+  }
 }
 
 function showJoinLockedHint(targetView) {
@@ -589,32 +608,57 @@ function syncJoinLock() {
   app.firstRun = first;
   if (first) app.firstRunArmed = true;
 
-  if (locked && app.view !== 'join') {
-    const prev = app.view;
-    app.view = 'join';
-    setView('join');
-    toast(`还没有 AI 成员接入：请先复制「接入指令」接入 AI，完成后即可使用「${VIEW_META[prev]?.title || '其他分栏'}」等分栏`, 'warn');
-  } else if (!locked && app.firstRunArmed && !app.explicitHash && app.view === 'join') {
-    // 首次态接入成功：自动解锁并进入指挥聊天
-    app.firstRunArmed = false;
-    if (isDrawerOpen('help')) closeDrawer();
-    toast('AI 已接入，已解锁全部分栏，已进入指挥聊天', 'ok');
+  if (locked) {
+    app.pendingDeepJoin = false;
+    if (app.view !== 'join') {
+      const prev = app.view;
+      app.view = 'join';
+      setView('join');
+      toast(`还没有 AI 成员接入：请先复制「接入指令」接入 AI，完成后即可使用「${VIEW_META[prev]?.title || '其他分栏'}」等分栏`, 'warn');
+    } else {
+      applyNavLock();
+      const joinBtn = $('.nav-item[data-view="join"]', el.nav);
+      if (joinBtn) joinBtn.tabIndex = 0;
+      placeJoinPage();
+    }
     app.bootResolved = true;
-    setView('chat');
     return;
-  } else if (!locked && !app.bootResolved && !app.explicitHash && app.view === 'join') {
-    setView('chat');
-  } else if (!locked) {
-    app.firstRunArmed = false;
-    applyNavLock();
-    placeJoinPage();
-  } else if (app.view === 'join') {
-    applyNavLock();
-    const joinBtn = $('.nav-item[data-view="join"]', el.nav);
-    if (joinBtn) joinBtn.tabIndex = 0;
-    placeJoinPage();
   }
+
+  // 已解锁：常规态一级导航不显示接入指令；旧 ?drawer=join 深链定位到「AI 成员 → 接入新 AI」
+  if (app.pendingDeepJoin) {
+    app.pendingDeepJoin = false;
+    app.firstRunArmed = false;
+    app.bootResolved = true;
+    if (isDrawerOpen('help')) closeDrawer();
+    setView('roster', { tab: 'join' });
+    return;
+  }
+  if (app.view === 'join') {
+    if (!app.bootResolved && !app.explicitHash) {
+      // 刷新/首次打开（默认 #join，非显式深链）且已有成员：默认进入指挥聊天
+      app.firstRunArmed = false;
+      app.bootResolved = true;
+      setView('chat');
+      return;
+    }
+    // 接入时用户正停留在接入页：保持该页并展示已接入状态 +「进入指挥聊天」按钮
+    const wasArmed = app.firstRunArmed;
+    app.firstRunArmed = false;
+    app.bootResolved = true;
+    applyNavLock();
+    placeJoinPage();
+    renderJoinPage(data);
+    if (wasArmed) {
+      if (isDrawerOpen('help')) closeDrawer();
+      toast('AI 已接入，全部分栏已解锁；点击「进入指挥聊天」继续', 'ok');
+    }
+    return;
+  }
+  app.firstRunArmed = false;
   app.bootResolved = true;
+  applyNavLock();
+  placeJoinPage();
 }
 
 /** 分段筛选/切换组：保留既有 aria-pressed，补 roving tabindex 与方向键选择 */
@@ -1084,7 +1128,98 @@ function buildAttachmentNode(item) {
   main.appendChild(meta);
   a.appendChild(icon);
   a.appendChild(main);
-  return a;
+  if (item.type !== 'file') return a;
+
+  // 文本附件：下载卡外提供「预览」按钮，仅同源 /api/files 白名单地址可预览
+  const row = document.createElement('div');
+  row.className = 'att-file-row';
+  row.appendChild(a);
+  if (isPreviewableTextUrl(item.href)) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'soft-btn sm att-preview-btn';
+    btn.dataset.attPreview = item.href;
+    btn.dataset.attName = item.name || '文本文件';
+    btn.textContent = '预览';
+    btn.title = '预览文本';
+    btn.setAttribute('aria-label', `预览文本：${item.name || '文本文件'}`);
+    row.appendChild(btn);
+  }
+  return row;
+}
+
+function isPreviewableTextUrl(href) {
+  try {
+    const url = new URL(String(href || ''), location.origin);
+    return url.origin === location.origin && ATT_FILE_PATH_RE.test(url.pathname);
+  } catch {
+    return false;
+  }
+}
+
+let textPreviewSeq = 0;
+const TEXT_PREVIEW_LIMIT = 500000;
+
+/** 安全预览文本附件：只 fetch 同源文本接口，用 textContent 写入等宽 pre，绝不使用 innerHTML */
+async function openTextPreview(href, rawName) {
+  if (!isPreviewableTextUrl(href)) {
+    toast('仅支持预览本站上传的文本附件', 'warn');
+    return;
+  }
+  const url = new URL(href, location.origin);
+  const name = String(rawName || '文本文件');
+  const seq = ++textPreviewSeq;
+  const body = document.createElement('div');
+  body.className = 'text-preview';
+  const meta = document.createElement('div');
+  meta.className = 'text-preview-meta';
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'text-preview-name';
+  nameSpan.textContent = name;
+  const dl = document.createElement('a');
+  dl.className = 'text-preview-download';
+  dl.href = url.href;
+  dl.download = name;
+  dl.textContent = '下载原文件';
+  dl.target = '_blank';
+  dl.rel = 'noopener noreferrer';
+  meta.appendChild(nameSpan);
+  meta.appendChild(dl);
+  const pre = document.createElement('pre');
+  pre.className = 'text-preview-pre';
+  pre.id = 'textPreviewContent';
+  pre.tabIndex = 0;
+  pre.setAttribute('aria-label', `文本预览内容：${name}`);
+  pre.dataset.state = 'loading';
+  pre.textContent = '正在加载文本…';
+  body.appendChild(meta);
+  body.appendChild(pre);
+  openModal({
+    title: `文本预览 · ${name}`,
+    body,
+    submitText: '关闭',
+    hideCancel: true,
+    onSubmit: () => true,
+  });
+  try {
+    const res = await fetch(url.href, { method: 'GET', headers: { Accept: 'text/plain' }, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const ct = String(res.headers.get('content-type') || '').toLowerCase();
+    if (!ct.includes('text/plain')) throw new Error('返回内容不是纯文本');
+    const text = await res.text();
+    if (seq !== textPreviewSeq || el.modal.hidden) return;
+    const clipped = text.length > TEXT_PREVIEW_LIMIT;
+    pre.textContent = clipped
+      ? `${text.slice(0, TEXT_PREVIEW_LIMIT)}\n\n…（内容较长，仅预览前 ${TEXT_PREVIEW_LIMIT} 字符；完整内容请下载查看）`
+      : text;
+    pre.dataset.state = 'ready';
+    pre.dataset.clipped = clipped ? 'true' : 'false';
+    pre.scrollTop = 0;
+  } catch (err) {
+    if (seq !== textPreviewSeq || el.modal.hidden) return;
+    pre.dataset.state = 'error';
+    pre.textContent = `预览加载失败：${err && err.message ? err.message : '请求失败'}。请使用下载链接查看原文件。`;
+  }
 }
 
 function buildAttachments(text) {
@@ -2988,7 +3123,7 @@ function syncBackgroundInert() {
   });
 }
 
-function openModal({ title, fields = [], submitText = '确认', onSubmit, footnote, danger = false, body = null, dialogSlot = '' }) {
+function openModal({ title, fields = [], submitText = '确认', onSubmit, footnote, danger = false, body = null, dialogSlot = '', hideCancel = false }) {
   if (el.modal.hidden) modalOpener = document.activeElement;
   const form = document.createElement('form');
   form.innerHTML = `<h3 id="modalTitle">${esc(title)}</h3>`;
@@ -3051,7 +3186,7 @@ function openModal({ title, fields = [], submitText = '确认', onSubmit, footno
 
   const foot = document.createElement('div');
   foot.className = 'modal-foot';
-  foot.innerHTML = `<button type="button" class="soft-btn" data-close>取消</button>
+  foot.innerHTML = `${hideCancel ? '' : '<button type="button" class="soft-btn" data-close>取消</button>'}
     <button type="submit" class="primary sm${danger ? ' danger' : ''}">${esc(submitText)}</button>`;
   form.appendChild(foot);
 
@@ -3072,7 +3207,7 @@ function openModal({ title, fields = [], submitText = '确认', onSubmit, footno
   const first = form.querySelector('input, textarea, select, button');
   if (first) setTimeout(() => first.focus(), 40);
 
-  foot.querySelector('[data-close]').addEventListener('click', closeModal);
+  foot.querySelector('[data-close]')?.addEventListener('click', closeModal);
   form.addEventListener('submit', (ev) => {
     ev.preventDefault();
     const values = {};
@@ -3678,6 +3813,8 @@ function renderJoinPage(data) {
   const regularNode = $('#joinRegular');
   if (firstNode) firstNode.hidden = !first;
   if (regularNode) regularNode.hidden = first;
+  const enterBar = $('#joinEnterBar');
+  if (enterBar) enterBar.hidden = first || !!app.joinLocked;
 
   // 首次态连接异常提示（连接中 / 已断开 / 说明同步失败）
   const firstAlert = $('#joinFirstAlert');
@@ -5254,9 +5391,24 @@ function bindUi() {
         return;
       }
       const copyBtn = ev.target.closest('[data-join-copy]');
-      if (copyBtn) onJoinCopyClick(copyBtn);
+      if (copyBtn) {
+        onJoinCopyClick(copyBtn);
+        return;
+      }
+      const enterChatBtn = ev.target.closest('[data-enter-chat]');
+      if (enterChatBtn) {
+        setView('chat');
+        return;
+      }
     });
   }
+  // 文本附件「预览」按钮（委托到 document，兼容聊天重绘与历史加载）
+  document.addEventListener('click', (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest('[data-att-preview]') : null;
+    if (!btn) return;
+    ev.preventDefault();
+    openTextPreview(btn.dataset.attPreview, btn.dataset.attName || '');
+  });
   // 角色卡触屏/指针按下时的简短介绍浮层（hover/focus-within 由 CSS 处理）
   document.addEventListener('pointerdown', (ev) => {
     const card = ev.target instanceof Element ? ev.target.closest('.join-role-card') : null;
@@ -5362,8 +5514,15 @@ loadJoinData();
 autoGrow();
 window.addEventListener('hashchange', () => {
   const parsed = parseLocationHash();
-  if (parsed.view === 'join') app.explicitHash = true;
-  setView(parsed.view || (app.joinLocked ? 'join' : 'join'), {
+  if (parsed.view === 'join') {
+    // 解锁常规态旧 #join 路由直接定位到「AI 成员 → 接入新 AI」分页；锁定时仍展示接入页
+    if (!app.joinLocked) {
+      setView('roster', { tab: 'join' });
+      return;
+    }
+    app.explicitHash = true;
+  }
+  setView(parsed.view || (app.joinLocked ? 'join' : 'chat'), {
     tab: parsed.view === 'roster' ? (parsed.tab || 'members') : undefined,
   });
 });
@@ -5379,7 +5538,9 @@ connect();
   const d = new URLSearchParams(location.search).get('drawer');
   if (d === 'rules') openRules();
   else if (d === 'join') {
+    // 旧 ?drawer=join 深链：锁定时展示接入页；解锁后在 welcome 到达时定位到「AI 成员 → 接入新 AI」
     app.explicitHash = true;
+    app.pendingDeepJoin = true;
     setView('join');
   } else if (d === 'save') openSaveDrawer();
 }
