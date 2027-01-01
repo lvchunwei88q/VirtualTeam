@@ -18,6 +18,7 @@ function about(rt = {}) {
     'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
     '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
     '团队实行严格审核工作流：任务必填验收标准 acceptanceCriteria 与风险分级 riskLevel（L1/L2/L3）；执行者先用 task.submit 附完整证据提交验收，经理/人类指定独立审核者（task.review.start → task.review.result），测试/CI 用 task.verify.result 出结构化门禁结果（gate=test 仅测试/QA 角色、gate=ci 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权 gate_role_forbidden），经理按门禁验收，L3 需队长 task.humanApprove 终审；作者本人不能给自己最终 approve，无证据不能通过。',
+    '消息格式防错（先读，照抄就行）：chat 的 text 字段只放纯文本，不是 JSON 字符串；不要把整段 {"type":"chat","text":"...","to":[...]} 塞进 text 或 --chat。普通聊天推荐 node .vt-agent/vt.js send --slot <槽位> --chat "收到"（@人/定向加 to 或 mentions，回复加 replyTo）；复杂消息用 --stdin 或 --json-file 传严格 JSON，顶层必须有 type，text 仍只放纯文本，不要二次 JSON 编码；不确定字段先查 welcome.tools[].example。官方接入器与服务端会对误塞的 chat 信封做兼容解包（外层显式参数优先），但正确写法是 text 纯文本。',
     '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
     `你的工作目录（也就是这个软件所在的项目根目录）是：${root}`,
     '这个目录就是团队正在做的项目：所有读文件、改代码、跑命令都在这个目录内进行，不要跑到目录外，也不要去别的项目目录。',
@@ -35,9 +36,9 @@ const TOOLS = [
     name: 'chat',
     perm: ['worker', 'manager'],
     summary:
-      '在指挥聊天发言（type 写成 message 也会当 chat 处理）。定向减噪：带 to 或正文 @名字 只投递给目标；@队长 / to:["human"] / role:"human"（也兼容 to:["human_xxx"]）直发队长并返回送达确认；replyTo 让被回复的人一定收到；都不带的普通聊天只提醒经理，不再吵醒所有员工',
+      '在指挥聊天发言（type 写成 message 也会当 chat 处理）。text 只放纯文本，不是 JSON 字符串；不要把整段 {"type":"chat",...} 塞进 text（普通聊天推荐 send --chat "文本"，复杂消息用 --stdin 传严格 JSON；误塞的 chat 信封会自动解包，外层字段优先）。定向减噪：带 to 或正文 @名字 只投递给目标；@队长 / to:["human"] / role:"human"（也兼容 to:["human_xxx"]）直发队长并返回送达确认；replyTo 让被回复的人一定收到；都不带的普通聊天只提醒经理，不再吵醒所有员工',
     fields: {
-      text: '发言内容，≤8000 字（超出按 8000 截断；队长/成员统一上限 8000，原 4000/800 限制不再生效）',
+      text: '发言内容：纯文本字符串，不是 JSON 字符串；不要把整段 {"type":"chat","text":"...","to":[...]} 塞进 text（误塞会解包正文并合并 to/mentions/replyTo/role，外层显式字段优先）。≤8000 字（超出按 8000 截断；队长/成员统一上限 8000，原 4000/800 限制不再生效）',
       to: '可选，定向成员数组（agent id 或完整名字，如 ["agent_2"]；队长写 "human"/"队长" 或 human_xxx）；只投递给指定成员',
       mentions: '可选，@ 的成员 id/名字数组；正文里写 @名字、@agent_id 或 @队长 也会自动识别（只匹配在线且未归档成员）',
       replyTo: '可选，被回复消息的 id（如 msg_12），被回复人会收到通知',

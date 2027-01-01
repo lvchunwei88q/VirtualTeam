@@ -421,6 +421,60 @@ function normalizeAliases(msg) {
 
 /* ------------------------------------------------------------------ 指令 */
 
+/**
+ * 聊天消息格式防呆：外部 AI 可能把整段 chat JSON 信封误塞进 text（--chat 或二次编码），
+ * 这里与 agent/vt.js 做同样的轻量归一化：
+ * - 仅当外层 type 为 chat/message、text 是严格 JSON 对象字符串且匹配 {type:'chat'|'message', text:string} 时解包；
+ * - 嵌套的 to/mentions/replyTo/role 只在外层缺失时合并（外层已有优先）；
+ * - 普通文本、非信封 JSON（如 {"a":1}）、代码块、解析失败内容原样保留；
+ * - 归一化发生在原有权限/长度/目标/回复校验之前，不绕过任何校验。
+ */
+function parseChatEnvelopeText(value) {
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (!s || s[0] !== '{') return null;
+  let obj;
+  try {
+    obj = JSON.parse(s);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const type = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : '';
+  if (type !== 'chat' && type !== 'message') return null;
+  if (typeof obj.text !== 'string') return null;
+  return obj;
+}
+
+function chatFieldPresent(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'string') return v.trim() !== '';
+  return true;
+}
+
+function chatFieldUsable(v) {
+  if (!chatFieldPresent(v)) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  return true;
+}
+
+function normalizeChatEnvelope(msg) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') return msg;
+  const type = msg.type.trim().toLowerCase();
+  if (type !== 'chat' && type !== 'message') return msg;
+  let env = parseChatEnvelopeText(msg.text);
+  let depth = 0;
+  while (env && depth < 4) {
+    msg.text = env.text;
+    for (const key of ['to', 'mentions', 'replyTo', 'role']) {
+      if (!chatFieldPresent(msg[key]) && chatFieldUsable(env[key])) msg[key] = env[key];
+    }
+    depth += 1;
+    env = parseChatEnvelopeText(msg.text);
+  }
+  return msg;
+}
+
 function handleChat(client, msg) {
   const text = store.cleanText(msg.text, 8000);
   let to = msg.to;
@@ -958,6 +1012,7 @@ function attach(server) {
       }
       if (!msg || typeof msg.type !== 'string') return error(client, 'bad_message', '缺少 type 字段');
       normalizeAliases(msg);
+      normalizeChatEnvelope(msg);
 
       const curSeq = msg.clientSeq;
       client._curSeq = curSeq;

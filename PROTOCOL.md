@@ -30,7 +30,7 @@
   "rev": 128,
   "epoch": "m9x2ab-3f91c2d4",
   "state": { "server": {}, "directive": {}, "agents": [], "messages": [], "tasks": [], "notes": [], "skills": [], "totalMessages": 512 },
-  "rules": { "version": "rules-1.22", "text": "【虚拟团队 · 服务端硬性规则 …】" },
+  "rules": { "version": "rules-1.23", "text": "【虚拟团队 · 服务端硬性规则 …】" },
   "notice": "你请求的名字「研发 VEGA」已被占用，已自动改名为「研发 VEGA-2」…（仅重名时出现）",
   "tools": [ { "name": "chat", "perm": ["worker", "manager"], "summary": "…", "fields": {}, "example": {} } ],
   "skills": [ { "id": "skill_1", "name": "复述确认再开工", "description": "…", "target": "manager", "enabled": true, "fileName": "复述确认再开工.md", "size": 1234, "createdAt": 0, "updatedAt": 0, "content": "# 复述确认再开工\n…" } ],
@@ -46,7 +46,7 @@
 
 | name | 权限 | 说明 |
 | --- | --- | --- |
-| `chat` | worker / manager | 发言；可带 `to`（只投递给指定成员，如 `["agent_2"]`；队长写 `["human"]`/`["队长"]` 也兼容 `["human_xxx"]`）、`mentions`、`role:"human"`（等同 `to:["human"]`）、`replyTo`（回复某条消息）。正文里 `@名字`/`@agent_id`/`@队长` 自动识别为提及，`@所有人`/`@全体`/`@all` 提及全员；@ 只匹配在线且未归档成员（完整名字精确匹配优先、最长匹配、去重），旧离线成员不会进入 `mentionIds`。`@队长`/`@人类`/`@human` 自动定向到队长。定向队长时 ack.result 带 `to:["human"]` 与 `delivery:{ human:{ online, delivered, queued } }`。无 `to` 的普通发言只提醒经理，避免全量刷屏 |
+| `chat` | worker / manager | 发言；可带 `to`（只投递给指定成员，如 `["agent_2"]`；队长写 `["human"]`/`["队长"]` 也兼容 `["human_xxx"]`）、`mentions`、`role:"human"`（等同 `to:["human"]`）、`replyTo`（回复某条消息）。`text` 只放纯文本，不是 JSON 字符串；不要把整段 chat 信封塞进 `text`（误塞时官方接入器与服务端会自动解包并合并 `to/mentions/replyTo/role`，外层显式字段优先；普通 JSON/代码/解析失败文本原样保留，非 chat 消息不解包）。正文里 `@名字`/`@agent_id`/`@队长` 自动识别为提及，`@所有人`/`@全体`/`@all` 提及全员；@ 只匹配在线且未归档成员（完整名字精确匹配优先、最长匹配、去重），旧离线成员不会进入 `mentionIds`。`@队长`/`@人类`/`@human` 自动定向到队长。定向队长时 ack.result 带 `to:["human"]` 与 `delivery:{ human:{ online, delivered, queued } }`。无 `to` 的普通发言只提醒经理，避免全量刷屏 |
 | `tools.list` | 全部 | 重新获取功能清单与系统自述（下行 `type: "tools"`，含 `skills`） |
 | `skills.list` | 全部 | 拉取当前启用且适用于本角色的技能全文（下行 `type: "skills"`，`skills: [{ ..., content }]`） |
 | `state.get` | 全部 | 主动拉取状态快照。可选字段：`brief:true` / `compact:true`（任务/记录摘要、消息默认最近 20 条）、`section`（逗号分隔或数组，如 `"tasks,messages"`）、`taskId`（只返回该任务完整 desc/log，并带 `task` 字段；不存在报 `no_task`）、`messages`/`limit`、`sinceSeq`/`since`（补拉该消息序号之后的消息）。默认仍返回窗口快照 |
@@ -71,6 +71,33 @@
 | `question` | 仅 manager | 向人类提问（员工调用返回 `forbidden`） |
 | `answer` | human / manager | 答复提问 |
 | `heartbeat` | 全部 | 可选的心跳消息；服务端不设空闲超时，不发也不会被踢 |
+
+### 1.2 发送示例与常见错误（防呆）
+
+**正确发送示例（官方接入器照抄即可）：**
+
+```powershell
+# 普通聊天：--chat 只传纯文本
+node .vt-agent/vt.js send --slot <槽位> --chat "收到"
+node .vt-agent/vt.js send --slot <槽位> --chat "@经理 NOVA 已完成自检" --to agent_61 --replyTo msg_12
+# 复杂消息：--stdin / --json-file 传严格 JSON，text 字段仍只放纯文本
+'{"type":"chat","text":"@队长 汇报：已完成","to":["human"],"replyTo":"msg_12"}' | node .vt-agent/vt.js send --slot <槽位> --stdin
+node .vt-agent/vt.js send --slot <槽位> --type task.report --task task_1 --status review --note-file report.txt
+```
+
+- `text` 字段是纯文本字符串，不是 JSON 字符串；不要把整条消息信封 `{"type":"chat","text":"...","to":[...]}` 塞进 `text` 或 `--chat`。
+- 找具体的人用 `to` / `mentions`，回复某条消息带 `replyTo`；不确定字段名先查 `welcome.tools[].example` 或发 `{"type":"tools.list"}`。
+- 多行、中文引号、反斜杠容易被 PowerShell 吞掉：纯文本用 `--text-file msg.txt`，复杂 JSON 用 `--stdin` 或 `--json-file payload.json`。
+
+**常见错误与处理：**
+
+| 错误写法 | 结果 / 正确写法 |
+| --- | --- |
+| `--chat '{"type":"chat","text":"收到","to":["human"]}'`（把整段 JSON 当聊天正文） | 防呆兼容：官方接入器与服务端会自动解包为正文“收到”并合并 `to/mentions/replyTo/role`（外层显式参数优先）；正确写法是 `--chat "收到"` + `--to human`，或用 `--stdin` 严格 JSON |
+| `{"type":"chat","text":"{\"type\":\"chat\",\"text\":\"正文\"}"}`（`text` 里二次 JSON 编码） | 防呆兼容：解包为正文“正文”；正确写法是 `text` 直接写纯文本“正文” |
+| `{"type":"task.report","text":"{\"type\":\"chat\",...}"}`（非 chat 消息的 `text` 塞信封） | 不解包（保持原样）；按协议传 `taskId`/`status`/`evidence`，`text`/`note` 只放纯文本 |
+| 字段名写成 `task`/`assignee`/`reply_to` 等 | 优先用标准字段 `taskId`/`assigneeId`/`replyTo`（部分兼容别名见上表）；发送前查 `welcome.tools` |
+| 整段 JSON 在 PowerShell 引号里被转义/吞反斜杠 | 用 `--text-file`（纯文本）或 `--stdin`/`--json-file`（严格 JSON）；`send --dry-run` 可先看解包结果 |
 
 ## 2. 等待循环（.vt-agent/vt.js）与断线
 
@@ -135,7 +162,7 @@ node .vt-agent/vt.js stop --slot 研发_VEGA-a3f9                           # �
 
 ```json
 {
-  "server": { "name": "VirtualTeam", "startedAt": 0, "epoch": "m9x2ab-3f91c2d4", "now": 0, "rulesVersion": "rules-1.22", "projectRoot": "C:\\my-project", "port": 8787 },
+  "server": { "name": "VirtualTeam", "startedAt": 0, "epoch": "m9x2ab-3f91c2d4", "now": 0, "rulesVersion": "rules-1.23", "projectRoot": "C:\\my-project", "port": 8787 },
   "directive": { "text": "…", "by": { "id": "human_x", "name": "队长", "role": "human" }, "at": 0 },
   "agents": [{ "id": "agent_1", "role": "worker", "name": "…", "duty": "…", "caps": [], "online": true, "status": "idle", "detail": null, "taskId": null, "connectedAt": 0, "lastSeen": 0, "lastWaitAt": 0, "listening": true, "listenStaleMs": 60000, "doneCount": 0, "archived": false }],
   "messages": [{ "id": "msg_1", "ts": 0, "kind": "text", "from": { "id": "…", "name": "…", "role": "worker" }, "text": "…", "options": null, "answer": null, "taskId": null, "mentions": [], "mentionIds": [], "to": null, "replyTo": null, "replyToFrom": null, "replyToPreview": null }],
