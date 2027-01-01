@@ -1010,6 +1010,13 @@ function safeDecodeURIComponent(raw) {
   }
 }
 
+/** 气泡正文展示用：剥离显式附件行（附件仍由完整 bodyText 解析成卡片，避免正文重复显示 [img]/[file] 行） */
+function stripAttachmentLines(text) {
+  const raw = String(text ?? '');
+  const kept = raw.split(/\r?\n/).filter((line) => !/^\s*\[(img|file)\]\s+\S+.*$/i.test(line));
+  return kept.join('\n').replace(/^\n+|\n+$/g, '');
+}
+
 function extractAttachments(text) {
   const out = [];
   if (!text) return out;
@@ -1535,22 +1542,24 @@ function messageNode(msg, cont = false) {
   }
 
   const bodyText = String(msg.text || '');
+  const displayText = stripAttachmentLines(bodyText);
   const textNode = document.createElement('div');
   textNode.className = 'bubble-text';
   textNode.id = `msg-body-${safeId}`;
-  renderMessageText(textNode, bodyText, isHuman);
+  renderMessageText(textNode, displayText, isHuman);
+  if (!displayText.trim()) textNode.hidden = true;
   bubble.appendChild(textNode);
 
   // 超长/多段/长路径消息默认折叠 4 行，点击展开全文；保留完整文本于 DOM（不丢信息）
-  if (isLongChatText(bodyText)) {
-    const lineCount = bodyText.split('\n').length;
+  if (displayText.trim() && isLongChatText(displayText)) {
+    const lineCount = displayText.split('\n').length;
     bubble.classList.add('is-long', 'is-clamped');
     wrap.classList.add('is-long');
     const fold = document.createElement('div');
     fold.className = 'msg-fold';
     const hint = document.createElement('span');
     hint.className = 'msg-fold-hint';
-    hint.textContent = `长消息 · ${chatCount(bodyText.length)} 字 · ${chatCount(lineCount)} 行`;
+    hint.textContent = `长消息 · ${chatCount(displayText.length)} 字 · ${chatCount(lineCount)} 行`;
     const toggle = document.createElement('button');
     toggle.className = 'msg-expand';
     toggle.type = 'button';
@@ -1558,13 +1567,13 @@ function messageNode(msg, cont = false) {
     toggle.title = '展开全文';
     toggle.setAttribute('aria-expanded', 'false');
     toggle.setAttribute('aria-controls', textNode.id);
-    toggle.setAttribute('aria-label', `展开全文，共 ${bodyText.length} 字`);
+    toggle.setAttribute('aria-label', `展开全文，共 ${displayText.length} 字`);
     toggle.addEventListener('click', () => {
       const clamped = bubble.classList.toggle('is-clamped');
       const expanded = !clamped;
       wrap.classList.toggle('is-expanded', expanded);
       toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      toggle.setAttribute('aria-label', expanded ? '收起全文' : `展开全文，共 ${bodyText.length} 字`);
+      toggle.setAttribute('aria-label', expanded ? '收起全文' : `展开全文，共 ${displayText.length} 字`);
       toggle.textContent = clamped ? '展开全文' : '收起';
       toggle.title = clamped ? '展开全文' : '收起';
     });
