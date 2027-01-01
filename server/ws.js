@@ -109,6 +109,7 @@ function snapshotForDiff(pub) {
     skillsJson: JSON.stringify(pub.skills),
     analyticsJson: analyticsFingerprint(pub.analytics),
     totalMessages: pub.totalMessages,
+    hasEverConnectedAgent: pub.hasEverConnectedAgent === true,
   };
 }
 
@@ -139,6 +140,7 @@ function durableFingerprint(pub) {
     notes: pub.notes,
     skills: pub.skills,
     totalMessages: pub.totalMessages,
+    hasEverConnectedAgent: pub.hasEverConnectedAgent === true,
     lastMessageId: msgs.length ? msgs[msgs.length - 1].id : null,
   });
 }
@@ -179,6 +181,7 @@ function flushBroadcast() {
     return;
   }
   const changes = {};
+  if (diff.hasEverConnectedAgent !== lastSnapshot.hasEverConnectedAgent) changes.hasEverConnectedAgent = pub.hasEverConnectedAgent === true;
   if (diff.directiveJson !== lastSnapshot.directiveJson) changes.directive = pub.directive;
   if (diff.agentsJson !== lastSnapshot.agentsJson) changes.agents = pub.agents;
   if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
