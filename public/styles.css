@@ -5875,6 +5875,127 @@ body.is-first-run #nav-tab-join .nav-badge { display: none; }
 .help-doc-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 3px; box-shadow: var(--ring-shadow); }
 .help-doc-note { font-size: max(10.5px, calc(var(--base-font-size, 13px) - 2px)); line-height: 1.55; color: var(--text-faint); }
 
+/* ---------- T58-6b 紧凑帮助弹层（#modalCard:has(.help-pop)，复用 #modal 的 Esc/遮罩/焦点陷阱；≤5 条短句 + README） ---------- */
+.modal-card:has(.help-pop) {
+  width: min(480px, calc(100vw - 32px));
+  max-width: min(480px, calc(100vw - 32px));
+  max-height: min(82vh, 560px);
+  padding: 20px;
+  overflow-y: auto;
+  border-radius: 18px;
+  border: 1px solid rgba(190, 164, 255, 0.28);
+  background: linear-gradient(160deg, rgba(36, 27, 62, 0.96) 0%, rgba(15, 13, 26, 0.98) 62%, rgba(12, 11, 20, 0.99) 100%) padding-box,
+    linear-gradient(140deg, rgba(228, 210, 255, 0.5), rgba(160, 102, 255, 0.22) 45%, rgba(255, 255, 255, 0.08)) border-box;
+  box-shadow: 0 24px 70px -24px rgba(0, 0, 0, 0.82);
+}
+.modal-card:has(.help-pop) form { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.modal-card:has(.help-pop) h3#modalTitle {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(var(--base-font-size, 13px) + 4px);
+  font-weight: 650;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+.modal-card:has(.help-pop) h3#modalTitle::before {
+  content: "";
+  flex: none;
+  width: 4px;
+  height: 17px;
+  border-radius: 3px;
+  background: var(--primary);
+  box-shadow: 0 0 10px rgba(160, 102, 255, 0.55);
+}
+.modal-card:has(.help-pop) .modal-body { min-width: 0; overflow: visible; }
+.help-pop { display: flex; flex-direction: column; gap: 10px; min-width: 0; color: var(--text-dim); }
+.help-pop .help-topic {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid rgba(190, 164, 255, 0.2);
+  border-radius: 13px;
+  background: linear-gradient(158deg, rgba(160, 102, 255, 0.13) 0%, rgba(255, 255, 255, 0.025) 100%);
+}
+.help-pop .help-topic h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: calc(var(--base-font-size, 13px) + 0.5px);
+  font-weight: 620;
+  line-height: 1.45;
+  color: var(--foreground);
+}
+.help-pop .help-topic h4::before {
+  content: "";
+  flex: none;
+  width: 3px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--primary);
+  box-shadow: 0 0 8px rgba(160, 102, 255, 0.5);
+}
+.help-pop-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  color: #e2dbef;
+  font-size: calc(var(--base-font-size, 13px) - 0.5px);
+  line-height: 1.65;
+}
+.help-pop-list li { position: relative; min-width: 0; padding-left: 16px; overflow-wrap: anywhere; }
+.help-pop-list li::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: calc(0.825em - 3px);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(160, 102, 255, 0.14);
+}
+.help-pop .help-doc-foot {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.help-pop .help-doc-link { font-size: max(11.5px, calc(var(--base-font-size, 13px) - 1px)); }
+.modal-card:has(.help-pop) .modal-foot { margin-top: 0; display: flex; justify-content: flex-end; gap: 8px; }
+.modal-card:has(.help-pop) .modal-foot .primary {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: calc(var(--base-font-size, 13px) - 0.5px);
+  font-weight: 600;
+}
+.modal-card:has(.help-pop) .modal-foot .primary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--ring-shadow); }
+@media (max-width: 640px) {
+  .modal-card:has(.help-pop) {
+    width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px);
+    max-height: calc(100vh - 24px);
+    padding: 16px 14px;
+    border-radius: 16px;
+  }
+  .help-pop .help-topic { padding: 11px 12px; }
+  .modal-card:has(.help-pop) form { gap: 10px; }
+}
+@media (max-width: 400px) {
+  .help-pop .help-doc-foot { flex-direction: column; align-items: flex-start; }
+  .modal-card:has(.help-pop) .modal-foot .primary { flex: 1 1 auto; }
+}
+
 /* ---------- T58-7 聊天空态新视觉 / 拖拽上传覆盖层 ---------- */
 .chat { position: relative; }
 .chat-empty {
@@ -6046,6 +6167,29 @@ body.is-first-run #nav-tab-join .nav-badge { display: none; }
 .upload-item-state[data-tone="busy"] { color: #dccaff; }
 .upload-item-state[data-tone="ok"] { color: #a9efcd; }
 .upload-item-state[data-tone="err"] { color: #ffb3bb; }
+.upload-retry {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 42px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid rgba(190, 164, 255, 0.36);
+  border-radius: 7px;
+  background: rgba(160, 102, 255, 0.17);
+  color: #eadfff;
+  font-size: max(11px, calc(var(--base-font-size, 13px) - 1.5px));
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease), color 0.14s var(--ease);
+}
+.upload-retry:hover { border-color: rgba(210, 185, 255, 0.62); background: rgba(160, 102, 255, 0.28); color: #fff; }
+.upload-retry:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--ring-shadow); }
+.upload-retry:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: reduce) { .upload-retry:active { transform: none; } }
 .upload-remove {
   flex: none;
   width: 26px;
