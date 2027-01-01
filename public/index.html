@@ -293,12 +293,13 @@
                 <span class="composer-note" id="composerNote">未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方</span>
                 <div class="send-group">
                   <span class="voice-state" id="voiceState" role="status" hidden><i></i>正在听写</span>
-                  <button class="attach-btn" id="attachBtn" type="button" aria-label="上传图片或文本文件" title="上传图片或文本文件">
+                  <button class="attach-btn" id="attachBtn" type="button" aria-label="上传图片或任意纯文本文件" title="上传图片或任意纯文本文件">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
                     </svg>
                   </button>
-                  <input id="uploadInput" type="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,.txt,.md,.markdown,.json,.js,.mjs,.cjs,.jsx,.ts,.tsx,.py,.html,.htm,.css,.csv,.log,.xml,.yml,.yaml,.toml,.ini,.conf,.c,.cc,.cpp,.h,.hpp,.java,.go,.rs,.sh,.sql,.bat,.ps1,.vue,.svelte,.php,.rb,.kt,.swift,text/*,application/json" hidden>
+                  <!-- 不限制 accept 扩展名：图片与任意扩展名/空 MIME 的纯文本文件均可选，前端内容嗅探 + 服务端校验兜底 -->
+                  <input id="uploadInput" type="file" multiple hidden>
                   <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
@@ -314,12 +315,12 @@
         </div>
       </section>
 
-      <!-- ===== 视图：AI 成员（双分页：AI 成员 / 接入指令） ===== -->
+      <!-- ===== 视图：AI 成员（双分页：成员名册 / 接入新 AI） ===== -->
       <section class="view" id="view-roster">
         <div class="roster-tabs-bar">
-          <div class="roster-tabs" id="rosterTabs" role="tablist" aria-label="AI 成员视图" data-slot="tabs-list">
-            <button type="button" class="roster-tab is-on" id="rosterTabMembers" role="tab" aria-selected="true" aria-controls="rosterPanelMembers" data-roster-tab="members" data-state="active" data-slot="tabs-trigger">AI 成员</button>
-            <button type="button" class="roster-tab" id="rosterTabJoin" role="tab" aria-selected="false" aria-controls="rosterPanelJoin" data-roster-tab="join" data-state="inactive" tabindex="-1" data-slot="tabs-trigger">接入指令</button>
+          <div class="roster-tabs" id="rosterTabs" role="tablist" aria-label="AI 成员分页" data-slot="tabs-list">
+            <button type="button" class="roster-tab is-on" id="rosterTabMembers" role="tab" aria-label="成员名册" title="成员名册" aria-selected="true" aria-controls="rosterPanelMembers" data-roster-tab="members" data-state="active" data-slot="tabs-trigger">成员名册</button>
+            <button type="button" class="roster-tab" id="rosterTabJoin" role="tab" aria-label="接入新 AI" title="接入新 AI" aria-selected="false" aria-controls="rosterPanelJoin" data-roster-tab="join" data-state="inactive" tabindex="-1" data-slot="tabs-trigger">接入新 AI</button>
           </div>
         </div>
         <div class="roster-panel" id="rosterPanelMembers" role="tabpanel" aria-labelledby="rosterTabMembers" data-slot="tabs-content">
