@@ -667,6 +667,10 @@ function cmdDaemon(opts) {
     const online = (state.agents || []).filter((a) => a.online);
     return {
       server: state.server,
+      hasEverConnectedAgent:
+        typeof state.hasEverConnectedAgent === 'boolean'
+          ? state.hasEverConnectedAgent
+          : !!(state.server && state.server.hasEverConnectedAgent === true),
       directive: state.directive,
       agents: online.map((a) => ({ id: a.id, name: a.name, role: a.role, status: a.status, duty: a.duty, taskId: a.taskId || null })),
       tasks: (state.tasks || []).map((t) => ({
@@ -1319,7 +1323,7 @@ async function cmdWait(opts) {
   console.log(`=== VirtualTeam 事件 ${events.length} 条（你是 ${r.name}，槽位 ${slot}）===`);
   for (const ev of events) console.log(JSON.stringify(ev));
   console.log('');
-  console.log(`>>> 处理完上面的事件（发言/ack/回报等用: node .vt-agent/vt.js send --slot ${slot} '{"type":"...",...}'）后，立刻再次运行: node .vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
+  console.log(`>>> 处理完上面的事件（普通发言用: node .vt-agent/vt.js send --slot ${slot} --chat "纯文本"；复杂消息用 --stdin 或 --json-file 传严格 JSON，text 字段只放纯文本）后，立刻再次运行: node .vt-agent/vt.js wait --slot ${slot} --timeout ${timeout}`);
   console.log('>>> 禁止结束回合；必须一直循环 wait，直到返回 kicked（被队长断开）。有事件立刻处理；NO_EVENT 立刻再 wait（默认最多阻塞 280 秒，省 Token）。');
 }
 
@@ -1344,6 +1348,65 @@ function splitList(v) {
     .map((s) => s.trim())
     .filter(Boolean);
   return arr.length ? arr : undefined;
+}
+
+/* ------------------------------------------------------------------ 消息格式防呆：chat 信封自动解包 */
+
+const CHAT_ENVELOPE_FIELDS = ['to', 'mentions', 'replyTo', 'role'];
+const MAX_ENVELOPE_UNWRAP = 4;
+
+/** 是否是「整段 chat 消息 JSON 被当成文本」：仅严格匹配 {type:'chat'|'message', text:string} 的 JSON 对象字符串 */
+function chatEnvelopeOf(value) {
+  if (typeof value !== 'string') return null;
+  const s = value.trim();
+  if (!s || s[0] !== '{') return null;
+  let obj;
+  try {
+    obj = JSON.parse(s);
+  } catch {
+    return null;
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const type = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : '';
+  if (type !== 'chat' && type !== 'message') return null;
+  if (typeof obj.text !== 'string') return null;
+  return obj;
+}
+
+function chatFieldPresent(v) {
+  if (v === undefined || v === null) return false;
+  if (typeof v === 'string') return v.trim() !== '';
+  return true;
+}
+
+function chatFieldUsable(v) {
+  if (!chatFieldPresent(v)) return false;
+  if (Array.isArray(v)) return v.length > 0;
+  return true;
+}
+
+/**
+ * 归一化 chat/message 载荷：
+ * - 若 text 本身是完整的 chat/message JSON 信封字符串（或连续多层），解包为纯文本；
+ * - 嵌套的 to/mentions/replyTo/role 只在外层缺失时合并进来（外层显式参数优先）；
+ * - 普通文本、非信封 JSON（如 {"a":1}）、代码块、解析失败的文本原样保留；
+ * - 仅处理 chat/message，绝不改动 task.* / directive 等其他消息的正文。
+ */
+function normalizeChatPayload(msg) {
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg)) return msg;
+  const type = typeof msg.type === 'string' ? msg.type.trim().toLowerCase() : '';
+  if (type !== 'chat' && type !== 'message') return msg;
+  let env = chatEnvelopeOf(msg.text);
+  let depth = 0;
+  while (env && depth < MAX_ENVELOPE_UNWRAP) {
+    msg.text = env.text;
+    for (const key of CHAT_ENVELOPE_FIELDS) {
+      if (!chatFieldPresent(msg[key]) && chatFieldUsable(env[key])) msg[key] = env[key];
+    }
+    depth += 1;
+    env = chatEnvelopeOf(msg.text);
+  }
+  return msg;
 }
 
 async function readPayload(arg, opts = {}) {
@@ -1378,7 +1441,7 @@ async function readPayload(arg, opts = {}) {
     if (mentions) msg.mentions = mentions;
     if (opts.replyTo !== undefined && opts.replyTo !== true) msg.replyTo = String(opts.replyTo);
     if (opts.role !== undefined && opts.role !== true) msg.role = String(opts.role);
-    return msg;
+    return normalizeChatPayload(msg);
   }
   // 2) 纯文本快捷方式：--chat / --text-file / --chat-file（默认发 chat）
   if (opts.chat !== undefined || opts['text-file'] !== undefined || opts['chat-file'] !== undefined) {
@@ -1391,14 +1454,26 @@ async function readPayload(arg, opts = {}) {
     } else {
       text = opts.chat === true ? '' : String(opts.chat);
     }
-    if (!text.trim()) throw new Error('消息文本不能为空：请用 --chat "文本" 或 --text-file <UTF-8 文件>');
-    const msg = { type: 'chat', text };
+    if (!text.trim()) {
+      throw new Error(
+        '消息文本不能为空：普通聊天请用 --chat "纯文本"（或用 --text-file <UTF-8 文件>）；复杂消息请用 --stdin 传严格 JSON，text 字段只放纯文本，不要把整段消息 JSON 塞进 --chat。'
+      );
+    }
+    // 防呆：--chat 收到整段 chat 信封 JSON 时自动解包为正文与目的字段，而不是把原始 JSON 当聊天正文发出
+    const env = chatEnvelopeOf(text);
+    const msg = env ? { type: 'chat', text: env.text } : { type: 'chat', text };
+    if (env) {
+      for (const key of CHAT_ENVELOPE_FIELDS) {
+        if (!chatFieldPresent(msg[key]) && chatFieldUsable(env[key])) msg[key] = env[key];
+      }
+    }
     const to = splitList(opts.to);
     if (to) msg.to = to;
     const mentions = splitList(opts.mentions);
     if (mentions) msg.mentions = mentions;
     if (opts.replyTo !== undefined && opts.replyTo !== true) msg.replyTo = String(opts.replyTo);
-    return msg;
+    if (opts.role !== undefined && opts.role !== true) msg.role = String(opts.role);
+    return normalizeChatPayload(msg);
   }
   let raw;
   if (opts['json-file'] !== undefined) {
@@ -1430,11 +1505,23 @@ async function readPayload(arg, opts = {}) {
     const detail = (e && e.message) || '';
     throw new Error(
       `send 的载荷不是有效 UTF-8 JSON${detail ? '：' + detail : ''}。` +
-        '建议改用 --stdin、--json-file <文件> 或 --text-file <文件>，避免 PowerShell 引号/反斜杠被吞；示例：node .vt-agent/vt.js send --slot <槽位> --text-file msg.txt'
+        '正确写法：普通聊天用 node .vt-agent/vt.js send --slot <槽位> --chat "纯文本"；' +
+        '复杂消息用 --stdin 或 --json-file <文件> 传严格 JSON（如 {"type":"chat","text":"纯文本","to":["human"]}），text 字段只能是纯文本字符串，不要把整段消息 JSON 塞进 text。' +
+        'PowerShell 引号/反斜杠易被吞，推荐 --stdin/--json-file/--text-file。'
     );
   }
-  if (!msg || typeof msg.type !== 'string') throw new Error('载荷缺少 type 字段（JSON 顶层必须形如 {"type":"chat",...}）');
-  return msg;
+  // 进一步防呆：--stdin 里传了被二次 JSON.stringify 的整段 chat 信封字符串
+  if (typeof msg === 'string') {
+    const env = chatEnvelopeOf(msg);
+    if (env) msg = { ...env };
+  }
+  if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.type !== 'string') {
+    throw new Error(
+      '载荷缺少 type 字段（JSON 顶层必须形如 {"type":"chat","text":"纯文本"}）。' +
+        '正确写法：普通聊天用 --chat "纯文本"；复杂消息用 --stdin 传严格 JSON，text 只放纯文本，不要把整段消息 JSON 塞进 text。'
+    );
+  }
+  return normalizeChatPayload(msg);
 }
 
 async function cmdSend(opts) {
@@ -1758,6 +1845,12 @@ function usage() {
       AI 必须无限循环：wait → 处理 → 立刻再 wait，直到返回 kicked。
   node .vt-agent/vt.js send --slot <槽位> '<JSON>'
       发送协议消息并等待服务端回执：成功打印「已发送 <type> ...（服务端已确认）」并返回 0；服务端报错会打印原因并退出 1。
+      怎么发消息（照抄就行）：
+        普通聊天：node .vt-agent/vt.js send --slot <槽位> --chat "收到"
+        复杂消息：用 --stdin 传严格 JSON（如 {"type":"chat","text":"纯文本","to":["human"]}），text 字段只放纯文本
+        不要把整段消息 JSON 塞进 text 或 --chat；@人用 to/mentions，回复某条消息带 replyTo；不确定先查 welcome.tools[].example
+        兼容防呆：--chat 或 text 里误放整段 chat 信封 JSON 时会自动解包为正文并合并 to/mentions/replyTo/role（外层显式参数优先）；
+        普通 JSON/代码/解析失败的文本原样保留；非 chat 消息（如 task.report）的 text 不做信封解包。
       推荐在 PowerShell 用文件/stdin，避免中文引号、反斜杠、换行被吞：
         send --slot <槽位> --stdin                        （从标准输入读 UTF-8 JSON）
         send --slot <槽位> --text-file msg.txt [--to a,b] [--replyTo msg_12] （默认发 chat，文本读文件）

@@ -31,6 +31,7 @@ function newEpoch() {
 const state = {
   startedAt: Date.now(),
   epoch: newEpoch(), // 状态代次：清空数据或首次加载无 epoch 的旧存档时更换
+  hasEverConnectedAgent: false, // 是否曾有 AI 成员成功接入（持久标记；与当前在线人数无关）
   directive: null, // { text, by, at }
   agents: [], // AI 成员（不含人类）
   messages: [], // 聊天/系统/提问消息
@@ -301,6 +302,7 @@ function addAgent({ role, name, duty, caps, token }) {
     archived: false,
   };
   state.agents.push(agent);
+  state.hasEverConnectedAgent = true;
   return agent;
 }
 
@@ -347,6 +349,7 @@ function renameAgent(agent, name) {
 }
 
 function reviveAgent(agent) {
+  state.hasEverConnectedAgent = true;
   agent.online = true;
   agent.archived = false;
   agent.connectedAt = now();
@@ -1432,6 +1435,7 @@ function clearState() {
   counters.task = 0;
   counters.note = 0;
   state.epoch = newEpoch();
+  state.hasEverConnectedAgent = false;
   state.directive = null;
   state.agents = [];
   state.messages = [];
@@ -1441,7 +1445,7 @@ function clearState() {
 
 /** 当前是否有值得保存的内容（清空后、刚启动的空团队返回 false）。 */
 function hasContent() {
-  return !!(state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
+  return !!(state.hasEverConnectedAgent || state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
 }
 
 /** 导出当前内存里的全部状态（保存到 .vt-agent/state.json 用，深拷贝）。 */
@@ -1450,6 +1454,7 @@ function exportState() {
     JSON.stringify({
       format: 3,
       epoch: state.epoch,
+      hasEverConnectedAgent: !!state.hasEverConnectedAgent,
       counters: { ...counters },
       directive: state.directive,
       agents: state.agents.map((a) => ({
@@ -1550,6 +1555,20 @@ function loadState(saved) {
     doneCount: item.doneCount || 0,
     archived: !!item.archived,
   }));
+  // 首次接入持久标记：新存档明确带布尔值则直接沿用；旧存档缺字段时，
+  // 只要存在成员历史（含离线/归档）或来自 AI 的历史消息，就迁移为 true。
+  if (typeof saved.hasEverConnectedAgent === 'boolean') {
+    state.hasEverConnectedAgent = saved.hasEverConnectedAgent;
+  } else {
+    const hasAgentHistory = state.agents.length > 0;
+    const hasAgentMessage = state.messages.some(
+      (m) =>
+        m &&
+        m.from &&
+        (m.from.role === 'manager' || m.from.role === 'worker' || /^agent_\d+$/.test(String(m.from.id || '')))
+    );
+    state.hasEverConnectedAgent = hasAgentHistory || hasAgentMessage;
+  }
 }
 
 /* ------------------------------------------------------------------ 运行分析 */
@@ -1857,7 +1876,7 @@ function publicState(opts = {}) {
   if (limit !== null) messages = limit === 0 ? [] : messages.slice(-limit);
   const totalMessages = state.messages.length;
 
-  const out = {};
+  const out = { hasEverConnectedAgent: !!state.hasEverConnectedAgent };
   if (want('server')) {
     out.server = {
       name: 'VirtualTeam',
@@ -1867,6 +1886,7 @@ function publicState(opts = {}) {
       rulesVersion: RULES.VERSION,
       projectRoot: runtime.projectRoot,
       port: runtime.ctx.port,
+      hasEverConnectedAgent: !!state.hasEverConnectedAgent,
     };
   }
   if (want('directive')) out.directive = state.directive;

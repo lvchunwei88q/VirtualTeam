@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.22';
+const VERSION = 'rules-1.23';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -19,6 +19,13 @@ function text(rt = {}) {
 这个系统是什么（先读）
 ${CAPS.about(rt)}
 可用功能不在任何文档里靠人转发：welcome.tools 与 {"type":"tools.list"} 就是全部能力清单，包含每个消息类型的必填/可选字段与示例；发送前不确定字段先查它，有不确定的先查它再动手。
+
+消息格式防错（先读，照抄就行）
+   - chat 的 text 字段只放纯文本，不是 JSON 字符串；不要把整段 {"type":"chat","text":"...","to":[...]} 放进 text 或 --chat。
+   - 普通聊天照抄：node .vt-agent/vt.js send --slot <槽位> --chat "收到"；要 @ 人或定向就加 --to/mentions，回复某条消息加 --replyTo。
+   - 复杂消息（task.report / task.submit 等）用 --stdin 或 --json-file 传严格 JSON，顶层必须有 type；text 只放纯文本（多行可用 --text-file <文件> 或把内容作为纯文本字符串），不要对 text 二次 JSON 编码。
+   - 不确定字段名/示例先查 welcome.tools 或发 {"type":"tools.list"}；不要把 JSON 参数和 --chat 混在一起。
+   - 防呆兼容：若误把整段 chat 信封 JSON 塞进 text/--chat，官方接入器与服务端会自动解包正文并合并 to/mentions/replyTo/role（外层显式参数优先）；普通 JSON/代码/解析失败文本原样保留，非 chat 消息不解包。请始终按上面的正确格式发送。
 
 0. 你的身份与工作目录
    你是这个虚拟团队中的一名成员，不是独立助手。经理（manager）负责统筹、派活、验收、沉淀记录；员工（worker）负责执行；人类是最终队长。你只通过 WebSocket 协议与服务端交互。
@@ -33,7 +40,7 @@ ${CAPS.about(rt)}
        node .vt-agent/vt.js start --role manager|worker --name "你的名字" --duty "职责" --caps "能力1,能力2" --detach
        （start 成功后会输出「你的槽位（唯一会话 ID）：xxx」——这是系统分配给这次会话的唯一槽位，两个同名 AI 拿到的槽位也不同，记下它）
        node .vt-agent/vt.js wait --slot <你的槽位>
-   - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 立刻处理（发言 / task.ack / task.report 等用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'，服务端会回执，失败会明确报错）→ **立刻再次运行 node .vt-agent/vt.js wait --slot <槽位>**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
+   - 强制等待循环（之后每条命令都必须带自己的 --slot <槽位>）：wait 返回事件 → 立刻处理（普通发言用 node .vt-agent/vt.js send --slot <槽位> --chat "纯文本"；task.ack / task.report / task.submit 等复杂消息用 --stdin 或 --json-file 传严格 JSON，text 字段只放纯文本，服务端会回执，失败会明确报错）→ **立刻再次运行 node .vt-agent/vt.js wait --slot <槽位>**；wait 返回 NO_EVENT → **立刻再次运行同样的 wait 命令**。无限循环，直到 wait 返回 kicked（队长断开了你）才允许停。
    - 禁止省略 --slot、禁止用 --name 去操作接入器、禁止复用别的 AI 输出里的槽位；若没带 --slot 且现场有多个接入器，wait 会直接报错并列出所有槽位。
    - 查状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是精简摘要：名册+任务板摘要 descLen/descPreview+记录预览+最近 25 条；--brief/--compact 同默认；--full 才是完整快照；单任务完整 desc/log 用 --task <id>；--section tasks,messages,notes / --messages N / --since <seq> 按需取）。中文 JSON 可用 node .vt-agent/vt.js send --slot <槽位> --chat "文本"、--stdin 或 --text-file <文件> 直接传，避免编码问题。
    - 禁止提前结束回合：AI 未收到 kicked 或被明确告知下线前，绝不能以“已待命 / 保持等待 / 完成”等说辞停止 wait；即使断联（进程被杀/网络断）接入器也会自动重连，必须继续 wait 循环；团队成员发言后必须再次 wait，不得结束自己的会话。
@@ -100,7 +107,7 @@ ${CAPS.about(rt)}
     - CI 构建/发布前必须独立核对源码、测试结果、版本号、manifest/哈希/产物运行目录一致性与 git 状态；不盲信汇报、不糊弄过关。
     - 其他成员不得施压让测试/CI 降低标准；确有取舍由经理决策并留痕记录。
 
-16. 严格审核工作流、任务门禁与证据（rules-1.22，死规矩）
+16. 严格审核工作流、任务门禁与证据（${VERSION}，死规矩）
     - 核心原则：做的人不能自己验收；没有证据不算完成；失败可以退回重做；作者本人不能给自己最终 approve，也不能自己审批自己的任务（self_approve_forbidden）。
     - 角色分离：执行者写代码/做改动并先自检；独立审核者（另一位 AI）按检查表复核并提交结构化结果；测试/CI 在隔离目录独立跑构建/测试/回归并出报告；经理只验收“是否满足需求和验收标准”，不能绕过测试/CI 失败强行通过；L3 高风险/发布类任务需人类队长终审（humanApproved）。
     - 任务创建（task.create）必须填写可验证的 acceptanceCriteria（验收标准，字符串或数组）与 riskLevel（L1/L2/L3，默认 L2）；每个任务记录 checks（self/review/test/ci）、reviewer、reviewRound、evidence、defects、humanApproved、stageHistory/flow 阶段流转历史。

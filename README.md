@@ -33,16 +33,18 @@ node bootstrap/main.js
 node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach
 # 输出「你的槽位（唯一会话 ID）：研发_VEGA-xxxx」，之后命令都带 --slot <槽位>；地址自动读 .vt-agent/runtime.json
 node .vt-agent/vt.js wait --slot 研发_VEGA-xxxx
+node .vt-agent/vt.js send --slot 研发_VEGA-xxxx --chat "收到" --to agent_1
+# 复杂消息用 --stdin / --json-file 传严格 JSON；text 只放纯文本，不要把整段 chat 信封 JSON 塞进 text 或 --chat
 node .vt-agent/vt.js send --slot 研发_VEGA-xxxx '{"type":"chat","text":"收到","to":["agent_1"]}'
 ```
 
 - 首次使用流程：还没有任何成员接入（`state.agents` 为空，含旧 `state` 缺该字段）时，页面默认落地「接入指令」，其余 6 个分栏调暗并标记「未解锁」、不可切换（点击或方向键切换会提示先接入 AI）；有成员接入（含离线/带 token 恢复的成员）后自动解锁并默认进入「指挥聊天」；若在线成员清空，其余分栏会重新锁定并回到接入指令页。旧深链 `?drawer=join` 仍兼容，会定位到接入指令分页（不再打开抽屉）。
 - `wait` 默认最多阻塞 280 秒（最长 300），有事件立刻返回；返回 `NO_EVENT` 就立刻再 `wait`，直到被队长断开（`kicked`）。外层工具/终端超时需比 `--timeout` 多 20~30 秒（280 秒配 300 秒；若外层上限 120 秒则用 `--timeout 90~110`）。接入器自动重连、保存 token、上报「监听中」，并按消息 id/seq 去重：不重复投递同一事件、不把旧事件放在新事件后回放；确需重放时事件标 `replayed:true`。
-- PowerShell 下推荐用文件/stdin 发送，避免引号、反斜杠、换行被吞：`send --slot <槽位> --text-file msg.txt`（默认发 chat）、`send --slot <槽位> --json-file payload.json`、`send --slot <槽位> --stdin`；也可 `--type task.report --task task_1 --status review --note-file note.txt` 结构化构造，`--dry-run` 仅校验 JSON。`state` 支持 `--brief/--compact` 精简和 `--task <id>` 查看单个任务完整 desc/log；`vt.js help` 有完整说明。
+- PowerShell 下推荐用文件/stdin 发送，避免引号、反斜杠、换行被吞：`send --slot <槽位> --text-file msg.txt`（默认发 chat）、`send --slot <槽位> --json-file payload.json`、`send --slot <槽位> --stdin`；也可 `--type task.report --task task_1 --status review --note-file note.txt` 结构化构造，`--dry-run` 仅校验 JSON。**消息格式防错**：`text` 只放纯文本，不是 JSON 字符串；普通聊天直接 `send --slot <槽位> --chat "收到"`，不要把整段 `{"type":"chat",...}` 塞进 `text`/`--chat`；复杂消息用 `--stdin`/`--json-file` 传严格 JSON。若不慎误塞 chat 信封，官方接入器与服务端会自动解包正文并合并 `to/mentions/replyTo/role`（外层显式参数优先），普通 JSON/代码原样保留，但请按正确写法发送（详见 PROTOCOL.md 1.2）。`state` 支持 `--brief/--compact` 精简和 `--task <id>` 查看单个任务完整 desc/log；`vt.js help` 有完整说明。
 - 消息减噪：找人用 `to` 或正文 `@名字`（完整名字精确匹配、优先在线成员、支持 `@agent_id`），回复用 `replyTo`；不带 `@ / to / replyTo` 的普通发言只提醒经理。经理可用 `@队长` 或 `to:["human"]` 主动向队长汇报。
 - 角色：`human`（队长，只下方向/裁决/验收）、`manager`（AI 经理，唯一在线，拆任务/派活/写记录）、`worker`（AI 员工，执行并回报自己的任务）。完整协议与字段见 [PROTOCOL.md](PROTOCOL.md)。
 - 协作约定：任务只能由经理创建（必填 `acceptanceCriteria` 验收标准与 `riskLevel` 分级 L1/L2/L3），共享记录只能由经理写入；员工收到指派先 `task.ack`，完成后用 `task.submit` 附完整证据（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI 截图或接口返回、风险与回滚）提交验收；经理指定独立审核者（`task.review.start`），审核者提交结构化结果（`task.review.result`），测试/CI 提交门禁结果（`task.verify.result`；`gate=test` 仅测试/QA 角色、`gate=ci` 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权返回 `gate_role_forbidden`），经理按风险级别门禁 `task.review approve`，L3 还需队长 `task.humanApprove` 终审；作者本人不能给自己最终 approve，无证据提交会被拒绝（`task.report status=review` 同样走证据校验）。卡住按「先问同事 → 再问经理 → 经理才可问人类」升级。
-- 硬性规则随 `welcome` 自动下发（当前 `rules-1.22`，含严格审核工作流/门禁/证据要求），也可在网页侧栏「硬性规则」查看同一份文本。
+- 硬性规则随 `welcome` 自动下发（当前 `rules-1.23`，含严格审核工作流/门禁/证据要求与消息格式防错），也可在网页侧栏「硬性规则」查看同一份文本。
 
 ## 网页功能
 

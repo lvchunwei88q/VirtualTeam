@@ -144,9 +144,9 @@ function readBody(req) {
   });
 }
 
-/* ------------------------------------------------------------ 图片上传与同源读取 */
+/* ------------------------------------------------------------ 附件上传（图片 / 文本）与同源读取 */
 
-// 仅接受真实图片魔数：类型与扩展名由文件头决定，不信任客户端声明的 Content-Type（拒绝 SVG/HTML/可执行/伪装类型）
+// 图片按真实魔数识别；文本严格 UTF-8 校验；不信任客户端声明的 Content-Type / 文件名扩展名
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MiB；写入 .vt-agent/uploads（运行时目录，不入库、不进 release）
 const UPLOAD_DIR = path.join(runtime.vtDir, 'uploads');
 const IMAGE_TYPES = {
@@ -156,9 +156,36 @@ const IMAGE_TYPES = {
   gif: { mime: 'image/gif' },
   webp: { mime: 'image/webp' },
 };
-// 只服务上传接口自己生成的文件名：随机 UUID v4 + 图片白名单扩展名
-const UPLOAD_NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$/;
-const UNSUPPORTED_IMAGE = { ok: false, error: 'unsupported_type', message: '仅支持 PNG / JPEG / GIF / WebP 图片' };
+// 允许落盘的纯文本扩展名（仅小写字母数字）；未知/危险/无扩展名统一落为 .txt
+const TEXT_EXTENSIONS = new Set([
+  'txt', 'md', 'markdown', 'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'json', 'jsonl',
+  'csv', 'tsv', 'log', 'yaml', 'yml', 'ini', 'conf', 'cfg', 'css', 'scss', 'less',
+  'py', 'java', 'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'go', 'rs', 'sh', 'bash', 'bat',
+  'cmd', 'ps1', 'sql', 'toml', 'lock', 'properties', 'graphql', 'gql', 'proto', 'rst',
+  'tex', 'srt', 'vtt', 'env', 'gitignore', 'editorconfig', 'dockerfile',
+]);
+const UPLOAD_EXT_PATTERN = [...Object.keys(IMAGE_TYPES), ...TEXT_EXTENSIONS]
+  .filter((v, i, arr) => arr.indexOf(v) === i)
+  .sort((a, b) => b.length - a.length)
+  .map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  .join('|');
+// 只服务上传接口自己生成的文件名：随机 UUID v4 + 图片/文本白名单扩展名
+const UPLOAD_NAME_RE = new RegExp(
+  `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:${UPLOAD_EXT_PATTERN})$`
+);
+const UNSUPPORTED_UPLOAD = {
+  ok: false,
+  error: 'unsupported_type',
+  message: '仅支持 PNG / JPEG / GIF / WebP 图片或 UTF-8 纯文本文件',
+};
+const TOO_LARGE_UPLOAD = { ok: false, error: 'too_large', message: '文件不能超过 5MB' };
+// C0 控制字节中仅允许 \t(09) \n(0A) \r(0D)；NUL(00)、DEL(7F) 等一律视为二进制
+const TEXT_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+// 伪装成 .txt 的 HTML / SVG：去除开头 BOM、空白与注释后，以 HTML/SVG 标签开头或正文含危险标签即拒绝
+const HTML_LIKE_START_RE =
+  /^(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<script\b|<iframe\b|<object\b|<embed\b|<svg\b|<div\b|<style\b|<link\b|<meta\b|<form\b|<img\b)/i;
+const XML_SVG_RE = /^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/i;
+const ACTIVE_MARKUP_RE = /<(?:svg|html|script|iframe)(?:\s|>|\/)/i;
 
 /** 按文件头魔数识别图片；前缀不足 12 字节且暂未命中返回 'need_more'，非白名单类型返回 null */
 function sniffImage(buf) {
@@ -180,6 +207,69 @@ function sniffImage(buf) {
     return { ext: 'webp', mime: 'image/webp' };
   }
   return buf.length < 12 ? 'need_more' : null;
+}
+
+/** 清洗原始文件名：去路径与控制字符，限制长度；仅用于响应 name / 扩展名推导 */
+function sanitizeFileName(raw) {
+  let s = String(raw ?? '');
+  s = s.replace(/\\/g, '/').split('/').pop() || '';
+  s = s.replace(/[\u0000-\u001F\u007F"]/g, '_').trim();
+  if (!s || s === '.' || s === '..') return '';
+  return s.slice(0, 200);
+}
+
+/** 读取原始文件名：优先 query ?name=（URLSearchParams 已解码），兼容 X-File-Name；缺失回退 upload.txt */
+function resolveUploadName(req, url) {
+  let raw = url && url.searchParams ? url.searchParams.get('name') : null;
+  if (raw === null || raw === undefined || String(raw).trim() === '') {
+    let header = req.headers['x-file-name'];
+    if (Array.isArray(header)) header = header[0];
+    if (header !== undefined && header !== null && String(header).trim() !== '') {
+      raw = String(header);
+      if (/%[0-9a-f]{2}/i.test(raw)) {
+        try { raw = decodeURIComponent(raw); } catch { /* 保留原值 */ }
+      } else if (/[\u0080-\u00ff]/.test(raw)) {
+        // Node 将非 ASCII 请求头按 latin1 解出：尝试按 UTF-8 还原，失败则保留原值
+        try {
+          const utf = Buffer.from(raw, 'latin1').toString('utf8');
+          if (!utf.includes('\uFFFD')) raw = utf;
+        } catch { /* 保留原值 */ }
+      }
+    }
+  }
+  return sanitizeFileName(raw) || 'upload.txt';
+}
+
+/** 从原文件名推导安全文本扩展名：仅保留白名单小写字母数字，未知/无扩展名回退 txt */
+function safeTextExt(name) {
+  const base = String(name || '').toLowerCase();
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 && dot < base.length - 1 ? base.slice(dot + 1) : '';
+  return /^[a-z0-9]+$/.test(ext) && TEXT_EXTENSIONS.has(ext) ? ext : 'txt';
+}
+
+/** 校验文本内容；通过返回 null，否则返回 { status, payload } */
+function validateTextFile(buf) {
+  if (!buf.length) {
+    return { status: 400, payload: { ok: false, error: 'empty_body', message: '文件不能为空' } };
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  }
+  if (!text.length) {
+    return { status: 400, payload: { ok: false, error: 'empty_body', message: '文件不能为空' } };
+  }
+  // 严格拒绝替换字符 U+FFFD（非法字节或原文即含替换符都不收）
+  if (text.includes('\uFFFD')) return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  if (TEXT_CONTROL_RE.test(text)) return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+  if (HTML_LIKE_START_RE.test(trimmed) || XML_SVG_RE.test(trimmed) || ACTIVE_MARKUP_RE.test(text)) {
+    return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  }
+  return null;
 }
 
 function methodNotAllowed(res, allow) {
@@ -225,18 +315,22 @@ function rejectAndDrain(req, res, status, payload) {
 
 /**
  * POST /api/upload：原始二进制请求体（非 multipart、非 JSON），上限 5 MiB。
- * 流式累计字节：识别到图片魔数后才落盘；超限/类型不符/中途断开都会停止写入并删除半成品。
+ * 文件头命中图片魔数则沿用流式图片落盘；否则按 UTF-8 纯文本收齐校验后落盘。
+ * 每次请求独立 UUID + 独占写入（flags: wx），支持前端并发多文件上传，无共享临时状态。
  */
-function handleUpload(req, res) {
+function handleUpload(req, res, url) {
   const declared = Number(req.headers['content-length']);
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
-    rejectAndDrain(req, res, 413, { ok: false, error: 'too_large', message: '图片不能超过 5MB' });
+    rejectAndDrain(req, res, 413, TOO_LARGE_UPLOAD);
     return;
   }
+  const originalName = resolveUploadName(req, url);
 
-  let head = Buffer.alloc(0); // 类型识别前的前缀缓冲（最多 12 字节）
+  let head = Buffer.alloc(0); // 类型识别前的前缀缓冲
   let total = 0;
-  let kind = null;
+  let mode = null; // 'image' | 'text'
+  let kind = null; // 图片类型对象
+  let textChunks = [];
   let target = null; // 已落盘的文件路径（失败/中断时删除）
   let out = null;
   let done = false;
@@ -262,7 +356,7 @@ function handleUpload(req, res) {
     } catch { /* 响应已断开，忽略 */ }
   };
 
-  const startFile = () => {
+  const startImageFile = () => {
     try {
       fs.mkdirSync(UPLOAD_DIR, { recursive: true });
     } catch {
@@ -276,65 +370,130 @@ function handleUpload(req, res) {
   };
 
   const write = (chunk) => {
+    if (!out || out.destroyed) return;
     if (out.write(chunk)) return;
     req.pause();
     out.once('drain', () => req.resume());
+  };
+
+  const switchToText = () => {
+    mode = 'text';
+    textChunks = [head];
+    head = Buffer.alloc(0);
   };
 
   req.on('data', (chunk) => {
     if (done) return;
     total += chunk.length;
     if (total > MAX_UPLOAD_BYTES) {
-      fail(413, { ok: false, error: 'too_large', message: '图片不能超过 5MB' });
+      fail(413, TOO_LARGE_UPLOAD);
       return;
     }
-    if (kind) {
+    if (mode === 'image') {
       write(chunk);
       return;
     }
-    head = Buffer.concat([head, chunk]);
-    const detected = sniffImage(head);
-    if (detected === null) {
-      fail(415, UNSUPPORTED_IMAGE);
+    if (mode === 'text') {
+      textChunks.push(chunk);
       return;
     }
-    if (detected === 'need_more') return;
-    kind = detected;
-    if (!startFile()) return;
-    const prefix = head;
-    head = Buffer.alloc(0);
-    write(prefix);
+    head = Buffer.concat([head, chunk]);
+    if (head.length < 12) return; // 魔数前缀不足，继续等
+    const detected = sniffImage(head);
+    if (detected && detected !== 'need_more') {
+      mode = 'image';
+      kind = detected;
+      if (!startImageFile()) return;
+      const prefix = head;
+      head = Buffer.alloc(0);
+      write(prefix);
+      return;
+    }
+    switchToText();
   });
 
   req.on('end', () => {
     if (done) return;
-    if (!kind) {
-      if (!head.length) {
+    if (!mode) {
+      if (!total) {
         fail(400, { ok: false, error: 'empty_body', message: '请求体为空' });
         return;
       }
       const detected = sniffImage(head);
-      if (!detected || detected === 'need_more') {
-        fail(415, UNSUPPORTED_IMAGE);
+      if (detected && detected !== 'need_more') {
+        mode = 'image';
+        kind = detected;
+        if (!startImageFile()) return;
+        const prefix = head;
+        head = Buffer.alloc(0);
+        write(prefix);
+      } else {
+        switchToText();
+      }
+    }
+
+    if (mode === 'image') {
+      const finishing = out;
+      if (!finishing) {
+        fail(500, { ok: false, error: 'internal', message: '写入附件失败' });
         return;
       }
-      kind = detected;
-      if (!startFile()) return;
-      write(head);
-      head = Buffer.alloc(0);
+      const payload = {
+        ok: true,
+        kind: 'image',
+        url: `/api/files/${path.basename(target)}`,
+        name: originalName,
+        mime: kind.mime,
+        size: total,
+      };
+      finishing.end(() => {
+        if (done) return;
+        done = true;
+        out = null;
+        target = null; // 正常完成，保留文件
+        json(res, 200, payload);
+      });
+      return;
     }
-    const finishing = out;
-    const payload = { ok: true, url: `/api/files/${path.basename(target)}`, mime: kind.mime, size: total };
-    finishing.end(() => {
-      if (done) return;
-      done = true;
-      out = null;
-      target = null; // 正常完成，保留文件
-      json(res, 200, payload);
-    });
+
+    // 纯文本：收齐后严格校验 UTF-8 / 控制字节 / 伪装标记，再独占写入
+    const buf = textChunks.length === 1 ? textChunks[0] : Buffer.concat(textChunks);
+    textChunks = [];
+    const invalid = validateTextFile(buf);
+    if (invalid) {
+      fail(invalid.status, invalid.payload);
+      return;
+    }
+    const ext = safeTextExt(originalName);
+    const fileName = `${crypto.randomUUID()}.${ext}`;
+    const file = path.join(UPLOAD_DIR, fileName);
+    target = file;
+    fs.promises
+      .mkdir(UPLOAD_DIR, { recursive: true })
+      .then(() => fs.promises.writeFile(file, buf, { flag: 'wx' }))
+      .then(() => {
+        if (done) {
+          try { fs.unlinkSync(file); } catch { /* ignore */ }
+          return;
+        }
+        done = true;
+        target = null; // 正常完成，保留文件
+        json(res, 200, {
+          ok: true,
+          kind: 'text',
+          url: `/api/files/${fileName}`,
+          name: originalName,
+          mime: 'text/plain; charset=utf-8',
+          size: total,
+        });
+      })
+      .catch(() => {
+        if (done) return;
+        fail(500, { ok: false, error: 'internal', message: '写入附件失败' });
+      });
   });
 
-  req.on('error', () => fail(400, { ok: false, error: 'bad_request', message: '请求读取失败' }, false));
+  req.on('error', () => fail(400, { ok: false, error: 'bad_request', message: '请求读取失败' }));
   req.on('aborted', () => {
     if (done) return;
     done = true;
@@ -347,7 +506,17 @@ function handleUpload(req, res) {
   });
 }
 
-/** GET/HEAD /api/files/<uuid>.<ext>：只读上传目录内的白名单图片，失败一律 404 */
+/** RFC 5987 编码：用于 Content-Disposition 的 filename*（UTF-8''...） */
+function encodeRFC5987(value) {
+  return encodeURIComponent(String(value)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+
+function contentDisposition(type, name) {
+  const fallback = String(name).replace(/[^\x20-\x7E]/g, '_').replace(/["\\]/g, '_');
+  return `${type}; filename="${fallback}"; filename*=UTF-8''${encodeRFC5987(name)}`;
+}
+
+/** GET/HEAD /api/files/<uuid>.<ext>：只读上传目录内的白名单图片/文本，失败一律 404 */
 function handleFileRequest(req, res, url) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return methodNotAllowed(res, 'GET, HEAD');
   let name;
@@ -357,8 +526,10 @@ function handleFileRequest(req, res, url) {
     return json(res, 404, { ok: false, error: 'not_found' });
   }
   if (!UPLOAD_NAME_RE.test(name)) return json(res, 404, { ok: false, error: 'not_found' });
-  const info = IMAGE_TYPES[name.slice(name.lastIndexOf('.') + 1).toLowerCase()];
-  if (!info) return json(res, 404, { ok: false, error: 'not_found' });
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const imageInfo = IMAGE_TYPES[ext];
+  const isText = !imageInfo && TEXT_EXTENSIONS.has(ext);
+  if (!imageInfo && !isText) return json(res, 404, { ok: false, error: 'not_found' });
 
   const file = path.join(UPLOAD_DIR, name);
   const rel = path.relative(UPLOAD_DIR, file);
@@ -372,13 +543,17 @@ function handleFileRequest(req, res, url) {
   }
   if (!stat.isFile()) return json(res, 404, { ok: false, error: 'not_found' });
 
-  res.writeHead(200, {
-    'Content-Type': info.mime,
+  // 文本永不按扩展名声明为 HTML/SVG：一律 text/plain + nosniff，inline/filename*（?download=1 时 attachment）
+  const headers = {
+    'Content-Type': imageInfo ? imageInfo.mime : 'text/plain; charset=utf-8',
     'Content-Length': String(stat.size),
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'private, max-age=31536000, immutable',
-    'Content-Disposition': `inline; filename="${name}"`,
-  });
+    'Content-Disposition': isText
+      ? contentDisposition(url.searchParams.get('download') === '1' ? 'attachment' : 'inline', name)
+      : `inline; filename="${name}"`,
+  };
+  res.writeHead(200, headers);
   if (req.method === 'HEAD') {
     res.end();
     return;
@@ -394,10 +569,10 @@ function handleFileRequest(req, res, url) {
 async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean); // ['api', ...]
 
-  // 图片上传（原始二进制，不走 readBody 的 2MB JSON 限制）与同源只读访问
+  // 图片/文本上传（原始二进制，不走 readBody 的 2MB JSON 限制）与同源只读访问
   if (url.pathname === '/api/upload') {
     if (req.method !== 'POST') return methodNotAllowed(res, 'POST');
-    return handleUpload(req, res);
+    return handleUpload(req, res, url);
   }
   if (url.pathname.startsWith('/api/files/')) return handleFileRequest(req, res, url);
 
@@ -454,6 +629,7 @@ async function handleApi(req, res, url) {
       version: readVersion(),
       rulesVersion: RULES.VERSION,
       uptimeMs: Date.now() - s.server.startedAt,
+      hasEverConnectedAgent: s.hasEverConnectedAgent === true,
       agents: s.agents.length,
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,
