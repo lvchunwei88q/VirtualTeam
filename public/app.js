@@ -440,9 +440,15 @@ function handleRovingKeydown(ev, container, selector) {
   target.click();
 }
 
+function hasEverConnected(data) {
+  // 顶层布尔字段优先（清空数据时会被明确置回 false），缺字段的旧快照再回退 server 摘要
+  if (data && typeof data === 'object' && typeof data.hasEverConnectedAgent === 'boolean') return data.hasEverConnectedAgent;
+  return data?.server?.hasEverConnectedAgent === true;
+}
+
 function isFirstRunData(data) {
   const agents = Array.isArray(data?.agents) ? data.agents : [];
-  return agents.length === 0 && data?.hasEverConnectedAgent !== true;
+  return agents.length === 0 && !hasEverConnected(data);
 }
 
 function parseLocationHash() {
@@ -601,9 +607,9 @@ function showJoinLockedHint(targetView) {
 function syncJoinLock() {
   const data = app.data;
   if (!data) return;
-  const agents = Array.isArray(data.agents) ? data.agents : [];
-  const locked = agents.length === 0;
   const first = isFirstRunData(data);
+  // 只有从未接入过任何成员的首次态才锁定在接入页；历史接入记录（hasEverConnectedAgent=true）即使当前无在线成员也直接进常规工作区
+  const locked = first;
   app.joinLocked = locked;
   app.firstRun = first;
   if (first) app.firstRunArmed = true;
@@ -630,7 +636,6 @@ function syncJoinLock() {
     app.pendingDeepJoin = false;
     app.firstRunArmed = false;
     app.bootResolved = true;
-    if (isDrawerOpen('help')) closeDrawer();
     setView('roster', { tab: 'join' });
     return;
   }
@@ -650,7 +655,6 @@ function syncJoinLock() {
     placeJoinPage();
     renderJoinPage(data);
     if (wasArmed) {
-      if (isDrawerOpen('help')) closeDrawer();
       toast('AI 已接入，全部分栏已解锁；点击「进入指挥聊天」继续', 'ok');
     }
     return;
@@ -1010,28 +1014,43 @@ function safeDecodeURIComponent(raw) {
   }
 }
 
-/** 气泡正文展示用：剥离显式附件行（附件仍由完整 bodyText 解析成卡片，避免正文重复显示 [img]/[file] 行） */
+/** 气泡正文展示用：只剥离 extractAttachments 实际识别为合法附件的显式行（复用同一解析规则，无效/普通 [img]/[file] 文本保留） */
 function stripAttachmentLines(text) {
   const raw = String(text ?? '');
-  const kept = raw.split(/\r?\n/).filter((line) => !/^\s*\[(img|file)\]\s+\S+.*$/i.test(line));
-  return kept.join('\n').replace(/^\n+|\n+$/g, '');
+  if (!raw) return '';
+  const { explicitLines } = parseAttachmentData(raw);
+  if (!explicitLines.size) return raw.replace(/^\n+|\n+$/g, '');
+  return raw
+    .split(/\r?\n/)
+    .filter((_, index) => !explicitLines.has(index))
+    .join('\n')
+    .replace(/^\n+|\n+$/g, '');
 }
 
 function extractAttachments(text) {
+  return parseAttachmentData(text).items;
+}
+
+function parseAttachmentData(text) {
   const out = [];
-  if (!text) return out;
+  const explicitLines = new Set();
+  if (!text) return { items: out, explicitLines };
   const seen = new Set();
   const src = String(text);
+  const lines = src.split(/\r?\n/);
 
   // 显式附件行：[img] <url> 与 [file] <url> <encodeURIComponent(原名)> <字节数>
-  for (const line of src.split(/\r?\n/)) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     if (out.length >= ATT_MAX_ITEMS) break;
+    const line = lines[lineIndex];
     const m = line.match(/^\s*\[(img|file)\]\s+(\S+)(?:\s+(.*))?$/i);
     if (!m) continue;
     const prefix = m[1].toLowerCase();
     const raw = attTrimTail(m[2]);
     const u = attSafeUrl(raw);
-    if (!u || seen.has(u.href)) continue;
+    if (!u) continue;
+    explicitLines.add(lineIndex);
+    if (seen.has(u.href)) continue;
     seen.add(u.href);
     if (prefix === 'file') {
       const rest = String(m[3] || '').trim().split(/\s+/);
@@ -1076,7 +1095,7 @@ function extractAttachments(text) {
       out.push({ type, href, name: u.host, meta: tail || '打开网页' });
     }
   }
-  return out;
+  return { items: out, explicitLines };
 }
 
 function buildAttachmentNode(item) {
@@ -1797,7 +1816,7 @@ function renderChatEmpty(data) {
   const avatar = $('#chatEmptyAvatar');
   const agents = Array.isArray(data?.agents) ? data.agents : [];
   const online = agents.filter((a) => a.online).length;
-  const hasEver = data?.hasEverConnectedAgent === true;
+  const hasEver = hasEverConnected(data);
   let mode = 'team';
   let titleText = '还没有消息';
   let textContent = online > 0
@@ -1807,7 +1826,7 @@ function renderChatEmpty(data) {
     if (hasEver) {
       mode = 'returning';
       titleText = '等待成员重新接入';
-      textContent = '成员都下线了。重新接入后聊天会在这里继续，已保存的聊天记录仍会保留。可前往「接入指令」分页重新连接 AI 成员。';
+      textContent = '成员都下线了。重新接入后聊天会在这里继续，已保存的聊天记录仍会保留。可前往「AI 成员 → 接入新 AI」分页重新连接 AI 成员。';
     } else {
       mode = 'first';
       titleText = 'AI 接入后这里会出现聊天';
@@ -3823,7 +3842,8 @@ function renderJoinPage(data) {
   if (firstNode) firstNode.hidden = !first;
   if (regularNode) regularNode.hidden = first;
   const enterBar = $('#joinEnterBar');
-  if (enterBar) enterBar.hidden = first || !!app.joinLocked;
+  const hasMembers = Array.isArray(d?.agents) && d.agents.length > 0;
+  if (enterBar) enterBar.hidden = first || !!app.joinLocked || !hasMembers;
 
   // 首次态连接异常提示（连接中 / 已断开 / 说明同步失败）
   const firstAlert = $('#joinFirstAlert');
@@ -3898,7 +3918,6 @@ function renderJoinPage(data) {
     const extraNode = $('#joinExtra');
     if (extraNode) extraNode.innerHTML = joinExtraHtml(p);
   }
-  if (isDrawerOpen('help')) refreshHelpLiveParts();
 }
 
 async function loadJoinData(force = false) {
@@ -3983,123 +4002,64 @@ async function onJoinCopyClick(btn) {
   return copyInstructionKind(btn && btn.dataset ? btn.dataset.joinCopy : '', btn);
 }
 
-async function onHelpCopyClick(btn) {
-  return copyInstructionKind(btn && btn.dataset ? btn.dataset.helpCopy : '', btn);
-}
-
 const HELP_README_URL = 'https://github.com/lvchunwei88q/VirtualTeam/blob/main/README.md';
-const HELP_BRAND_SVG = `<svg class="brand-geo" viewBox="0 0 40 40" focusable="false"><rect x="1" y="1" width="38" height="38" rx="10" fill="#0c0c12" stroke="rgba(255,255,255,0.18)"/><path d="M11 14.5 20 10l9 4.5v11L20 30l-9-4.5z" fill="none" stroke="#a066ff" stroke-width="1.8" stroke-linejoin="round"/><circle cx="20" cy="10" r="2.2" fill="#e4d9ff"/><circle cx="11" cy="14.5" r="2" fill="#a066ff"/><circle cx="29" cy="14.5" r="2" fill="#6bb5ff"/><circle cx="20" cy="30" r="2" fill="#4ede9b"/><path d="M15.5 17.5 20 20l4.5-2.5M20 20v5.5" fill="none" stroke="#e4d9ff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
 
-const HELP_TOPICS = [
-  {
-    title: '接入与等待循环',
-    items: [
-      '首次打开默认进入「接入指令」分页；复制完整指令或按角色复制，发给能执行命令的 AI。',
-      'AI 在项目根目录启动官方接入器（记下输出的槽位），随后不断运行 <code>node .vt-agent/vt.js wait --slot &lt;槽位&gt;</code>；返回 NO_EVENT 也要立即再次 wait。',
-      '接入器自动读取 <code>.vt-agent/runtime.json</code> 跟随端口；空闲超过 60 秒未 wait 会显示「未监听」。不要主动结束回合，只有队长断开或明确指令才下线。',
-      '没有任何成员时其他分栏会调暗锁定；成员上线后自动解锁，并默认进入「指挥聊天」。',
-    ],
-  },
-  {
-    title: '指挥聊天与 @ 提醒',
-    items: [
-      '「发言」模式下普通消息只提醒经理；<code>@成员</code> 或回复某条消息会定向提醒对方。',
-      '切到「下达方向」发送目标会置顶为当前方向并广播给全员，是所有 AI 的行动总方向。',
-      '输入区支持粘贴、拖拽或选择图片与文本代码文件（单个 ≤5MB，最多 6 个附件）；逐个显示上传中/已就绪/失败并可移除，全部上传完成才可发送。',
-      '文本附件在消息中显示原文件名、大小与下载链接；图片直接预览。',
-    ],
-  },
-  {
-    title: '任务流转与验收',
-    items: [
-      '经理拆任务、写验收标准并指派负责人；负责人先 ack，再实现、自测，用 <code>task.submit</code> 附结构化证据提交验收。',
-      '独立审核、测试与 CI 分别核对并提交门禁结果；有 FAIL 必须修复复测；L3 任务需队长确认，经理终验后才算完成。',
-      '「任务流水」可切换执行图/列表；点任务卡查看验收标准、交付证据、缺陷与阶段记录。',
-    ],
-  },
-  {
-    title: '技能与硬性规则',
-    items: [
-      '左下角「硬性规则」查看随每次连接下发给 AI 的硬规则全文；规则版本变更需递增版本号。',
-      '「技能」分页可上传 <code>.md</code>/<code>.markdown</code>（单文件 ≤64KB、最多 20 个），作用范围分为仅经理 / AI 团队 / 全员；同名不覆盖，清空重置后保留默认技能。',
-      '技能是补充约定，随 welcome 下发给适用角色，不替代硬性规则。',
-    ],
-  },
-  {
-    title: '设置与本地数据',
-    items: [
-      '左下角「保存」手动保存当前状态；软件会定时自动保存到项目根目录 <code>.vt-agent</code>，「清空」会重置团队状态与任务数据。',
-      '「设置」可调界面字号 12–18px，仅保存在本机浏览器 localStorage（键 <code>vt-font-size</code>），不影响团队数据。',
-      '「帮助」抽屉随时可从左下角打开；完整部署、协议与发布说明见仓库 README。',
-    ],
-  },
-];
+/** 紧凑帮助弹层：只保留 ≤5 条短句（实际 3 条）+ README 外链，复用 modal 的 Esc / 遮罩 / 焦点陷阱 */
+function buildHelpPop() {
+  const root = document.createElement('div');
+  root.className = 'help-drawer help-pop';
+  root.id = 'helpPop';
 
-function helpTopicsHtml() {
-  return HELP_TOPICS.map(
-    (t) => `<section class="help-topic"><h4>${esc(t.title)}</h4><ul>${t.items.map((it) => `<li>${it}</li>`).join('')}</ul></section>`
-  ).join('');
+  const section = document.createElement('section');
+  section.className = 'help-topic';
+  section.setAttribute('aria-labelledby', 'helpQuickTitle');
+  const heading = document.createElement('h4');
+  heading.id = 'helpQuickTitle';
+  heading.textContent = '快速上手';
+  const list = document.createElement('ul');
+  list.className = 'help-pop-list';
+  [
+    '第一次用：点左侧「接入指令」复制指令，发给能执行命令的 AI 即可接入。',
+    '之后再加人：进入「AI 成员 → 接入新 AI」分页复制对应角色的指令。',
+    '再找帮助：点左下角「帮助」（设置旁）随时打开本说明；按 Esc 或「关闭」退出。',
+  ].forEach((text) => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    list.appendChild(li);
+  });
+  section.append(heading, list);
+
+  const foot = document.createElement('div');
+  foot.className = 'help-doc-foot';
+  const link = document.createElement('a');
+  link.className = 'help-doc-link';
+  link.id = 'helpDocLink';
+  link.href = HELP_README_URL;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  link.textContent = '查看完整文档 README（GitHub）';
+  foot.appendChild(link);
+
+  root.append(section, foot);
+  return root;
 }
 
-function joinSendGuideHtml() {
-  return `<div class="join-send-guide"><b>怎么发消息（照抄就行）</b><ul>
-    <li>普通聊天：<code>node .vt-agent/vt.js send --slot &lt;槽位&gt; --chat "收到"</code></li>
-    <li>复杂消息用 <code>--stdin</code> 传严格 JSON，<code>text</code> 字段只放纯文本，不要把整段 JSON 放进 <code>--chat</code> 或 <code>text</code>。</li>
-    <li>要 @人 用 <code>to</code> / <code>mentions</code>，回复某条消息带 <code>replyTo</code>；不确定先查 <code>welcome.tools[].example</code>。</li>
-  </ul></div>`;
-}
-
-function helpDrawerHtml(p) {
-  return `<div class="help-drawer">
-    <div class="help-intro">
-      <span class="help-brand" aria-hidden="true">${HELP_BRAND_SVG}</span>
-      <div><b>VirtualTeam 使用帮助</b><p>从接入 AI 成员到下达方向、查看任务与调整设置，一页快速上手。</p></div>
-    </div>
-    <section class="help-section" aria-labelledby="helpStepsTitle">
-      <h4 class="help-section-title" id="helpStepsTitle">快速接入</h4>
-      <ol class="help-steps">
-        <li>在项目根目录打开终端，启动官方接入器并记下输出里的「槽位」。</li>
-        <li>立刻进入 wait 等待循环；之后每条命令都带同一个 <code>--slot</code>。</li>
-        <li>成员上线后其他分栏自动解锁，并默认进入「指挥聊天」。</li>
-      </ol>
-      ${joinSendGuideHtml()}
-      <div class="help-command-row">
-        <pre class="help-command" id="helpCommandText" tabindex="0" aria-label="当前完整接入指令">${esc(p.text)}</pre>
-        <button class="primary sm help-copy-btn" id="helpCopyAll" type="button" data-help-copy="all">复制完整指令</button>
-      </div>
-    </section>
-    <section class="help-section" aria-labelledby="helpRolesTitle">
-      <div class="help-section-head"><h4 class="help-section-title" id="helpRolesTitle">按角色复制</h4><span class="help-count" id="helpRoleCount">${p.cards.length ? `角色卡片 · ${p.cards.length} 张` : '角色卡片'}</span></div>
-      <p class="help-tip">悬停、聚焦或轻触角色卡可查看简短介绍；点击即可复制该角色的接入指令。</p>
-      <div class="help-roles card-grid" id="helpRoleCards">${joinRoleCardsHtml(p, 'data-help-copy', 'help-role-intro')}</div>
-    </section>
-    <section class="help-section help-docs" aria-labelledby="helpDocsTitle">
-      <h4 class="help-section-title" id="helpDocsTitle">内置文档</h4>
-      <div class="help-topics">${helpTopicsHtml()}</div>
-    </section>
-    <div class="help-doc-foot">
-      <a class="help-doc-link" id="helpDocLink" href="${HELP_README_URL}" target="_blank" rel="noopener noreferrer">查看完整文档 README（GitHub）</a>
-      <span class="help-doc-note">含接入协议、角色规则与发布说明</span>
-    </div>
-  </div>`;
-}
-
-function refreshHelpLiveParts() {
-  if (!isDrawerOpen('help')) return;
-  const p = joinInstructionPayload();
-  const cmd = $('#helpCommandText');
-  if (cmd && cmd.textContent !== p.text) cmd.textContent = p.text;
-  const roles = $('#helpRoleCards');
-  if (roles) roles.innerHTML = joinRoleCardsHtml(p, 'data-help-copy', 'help-role-intro');
-  const count = $('#helpRoleCount');
-  if (count) count.textContent = p.cards.length ? `角色卡片 · ${p.cards.length} 张` : '角色卡片';
-}
-
-function openHelpDrawer() {
-  openDrawer('help', '帮助');
-  const p = joinInstructionPayload();
-  el.drawerBody.innerHTML = helpDrawerHtml(p);
-  if (!app.joinCaps && !app.joinCapsLoading && !app.joinCapsFailed) loadJoinData();
+function openHelpPop(trigger) {
+  if (trigger) {
+    if (!trigger.hasAttribute('aria-haspopup')) trigger.setAttribute('aria-haspopup', 'dialog');
+    if (!trigger.hasAttribute('aria-expanded')) trigger.setAttribute('aria-expanded', 'false');
+  }
+  if (trigger && typeof trigger.focus === 'function' && el.modal.hidden) {
+    // 让 openModal 记录正确的焦点归还目标（含程序化 click）
+    trigger.focus({ preventScroll: true });
+  }
+  openModal({
+    title: '帮助',
+    body: buildHelpPop(),
+    submitText: '关闭',
+    hideCancel: true,
+    onSubmit: () => true,
+  });
 }
 
 const FONT_SIZE_MIN = 12;
@@ -4449,14 +4409,53 @@ const UPLOAD_TEXT_MIMES = new Set([
   'application/x-sh', 'application/x-c', 'application/x-c++', 'application/x-httpd-php',
 ]);
 const UPLOAD_FILE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>';
+// 明显的二进制/可执行/压缩包等扩展名直接拒绝；其他未知扩展/空 MIME 走文本内容嗅探 + 服务端校验兜底
+const UPLOAD_BINARY_EXT_RE = /\.(?:exe|dll|so|dylib|bin|com|msi|class|jar|war|zip|rar|7z|tar|gz|tgz|bz2|xz|pdf|docx?|xlsx?|pptx?|psd|bmp|tiff?|ico|cur|heic|avif|mp3|wav|flac|aac|ogg|m4a|mp4|m4v|avi|mov|mkv|webm|woff2?|ttf|otf|eot|db|sqlite3?|o|obj|lib|pyc|pyo|wasm)$/i;
 const upload = { idSeq: 0, items: [] };
+
+function isSupportedImageFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '');
+  const mime = String(file.type || '').toLowerCase();
+  return UPLOAD_IMAGE_MIME.includes(mime) || (!mime && UPLOAD_IMAGE_EXT_RE.test(name));
+}
+
+function isKnownTextFile(file) {
+  if (!file) return false;
+  const name = String(file.name || '');
+  const mime = String(file.type || '').toLowerCase();
+  return mime.startsWith('text/') || UPLOAD_TEXT_MIMES.has(mime) || ATT_TEXT_EXT_RE.test(name);
+}
 
 function inferUploadKind(file) {
   if (!file) return '';
   const name = String(file.name || '');
   const mime = String(file.type || '').toLowerCase();
-  if (UPLOAD_IMAGE_MIME.includes(mime) || (!mime && UPLOAD_IMAGE_EXT_RE.test(name))) return 'image';
-  if (mime.startsWith('text/') || UPLOAD_TEXT_MIMES.has(mime) || ATT_TEXT_EXT_RE.test(name)) return 'text';
+  if (isSupportedImageFile(file)) return 'image';
+  if (mime.startsWith('image/')) return '';
+  if (UPLOAD_BINARY_EXT_RE.test(name)) return '';
+  // 已知文本或未知扩展/空 MIME 的候选文本文件都进入文本路径，稍后按内容嗅探/服务端校验判定
+  return 'text';
+}
+
+/** 客户端轻量文本嗅探：拒绝 NUL/C0 控制字符/非 UTF-8；通过后仍由服务端内容校验兜底 */
+async function sniffTextFile(file) {
+  if (!file || typeof file.arrayBuffer !== 'function') return '';
+  const buf = await file.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 1) {
+    const b = bytes[i];
+    if (b === 0) return '包含二进制内容（NUL 字节）';
+    if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0d) return '包含二进制控制字符';
+    if (b === 0x7f) return '包含二进制控制字符';
+  }
+  let text;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return '不是有效的 UTF-8 文本';
+  }
+  if (text.includes('\uFFFD')) return '不是有效的 UTF-8 文本';
   return '';
 }
 
@@ -4509,6 +4508,7 @@ function renderUploadUi() {
           <span class="upload-item-state" data-tone="${tone}">${esc(stateText)}</span>
           <span class="upload-size">${esc(formatFileSize(it.size))} · ${isImage ? '图片' : '文本'}</span>
         </span>
+        ${it.status === 'error' ? `<button class="upload-retry soft-btn sm" type="button" data-upload-retry="${esc(it.id)}" aria-label="重试 ${esc(it.name)}" title="重试 ${esc(it.name)}">重试</button>` : ''}
         <button class="upload-remove" type="button" data-upload-remove="${esc(it.id)}" aria-label="移除 ${esc(it.name)}" title="移除 ${esc(it.name)}">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
@@ -4522,7 +4522,7 @@ function renderUploadUi() {
       text = `上传中 ${uploading}/${items.length}…`;
       tone = 'busy';
     } else if (failed) {
-      text = `${failed} 个失败，请移除后重试`;
+      text = `${failed} 个失败，可重试或移除`;
       tone = 'err';
     } else if (ready) {
       text = `已就绪 · ${ready} 个附件`;
@@ -4588,18 +4588,46 @@ function removeUploadItem(id) {
   updateComposerState();
 }
 
+function retryUploadItem(id) {
+  const item = upload.items.find((it) => it.id === id);
+  if (!item || item.status !== 'error') return;
+  const stick = chatAtBottom();
+  try { item.controller?.abort(); } catch {}
+  item.status = 'uploading';
+  item.error = '';
+  item.url = '';
+  item.controller = typeof AbortController === 'function' ? new AbortController() : null;
+  renderUploadUi();
+  updateComposerState();
+  uploadKeepBottom(stick);
+  uploadOne(item);
+}
+
 function uploadValidate(file) {
   if (!file) return { kind: '', error: '没有选择文件' };
-  const kind = inferUploadKind(file);
   const label = file.name ? `「${file.name}」` : '文件';
-  if (!kind) return { kind: '', error: `${label}格式不支持：仅支持图片（PNG / JPEG / GIF / WebP）或文本代码文件（TXT / MD / JSON 等）` };
+  const name = String(file.name || '');
+  const mime = String(file.type || '').toLowerCase();
+  if (mime.startsWith('image/') && !UPLOAD_IMAGE_MIME.includes(mime)) {
+    return { kind: '', error: `${label}格式不支持：图片仅支持 PNG / JPEG / GIF / WebP` };
+  }
+  if (UPLOAD_BINARY_EXT_RE.test(name)) {
+    return { kind: '', error: `${label}格式不支持：仅支持图片或纯文本文件` };
+  }
+  const kind = inferUploadKind(file);
+  if (!kind) return { kind: '', error: `${label}格式不支持：仅支持图片（PNG / JPEG / GIF / WebP）或纯文本文件` };
   if (!file.size) return { kind, error: `${label}内容为空` };
   if (file.size > UPLOAD_MAX_BYTES) return { kind, error: `${label}超过 5MB 上限` };
-  return { kind, error: '' };
+  return { kind, error: '', needsSniff: kind === 'text' && !isKnownTextFile(file) };
 }
 
 async function uploadOne(item) {
   try {
+    if (item.needsSniff && item.kind === 'text') {
+      const why = await sniffTextFile(item.file);
+      if (!upload.items.includes(item)) return;
+      if (why) throw new Error(`不是有效纯文本：${why}`);
+    }
     const res = await fetch(`/api/upload?name=${encodeURIComponent(item.name)}`, {
       method: 'POST',
       headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
@@ -4660,6 +4688,7 @@ function uploadFiles(fileList) {
       error: '',
       url: '',
       objectUrl: '',
+      needsSniff: !!job.needsSniff,
       controller: typeof AbortController === 'function' ? new AbortController() : null,
     };
     if (job.kind === 'image') {
@@ -4703,8 +4732,15 @@ function initUploadUi() {
   });
   if (ui.bar) {
     ui.bar.addEventListener('click', (ev) => {
-      const btn = ev.target.closest('[data-upload-remove]');
-      if (btn) removeUploadItem(btn.dataset.uploadRemove);
+      const target = ev.target instanceof Element ? ev.target : null;
+      if (!target) return;
+      const retryBtn = target.closest('[data-upload-retry]');
+      if (retryBtn) {
+        retryUploadItem(retryBtn.dataset.uploadRetry);
+        return;
+      }
+      const removeBtn = target.closest('[data-upload-remove]');
+      if (removeBtn) removeUploadItem(removeBtn.dataset.uploadRemove);
     });
   }
   el.chatInput.addEventListener('paste', (ev) => {
@@ -5396,7 +5432,7 @@ function bindUi() {
       if (!(ev.target instanceof Element)) return;
       const helpBtn = ev.target.closest('[data-help-open]');
       if (helpBtn) {
-        openHelpDrawer();
+        openHelpPop(helpBtn);
         return;
       }
       const copyBtn = ev.target.closest('[data-join-copy]');
@@ -5446,11 +5482,11 @@ function bindUi() {
   $('#btn-save').addEventListener('click', openSaveDrawer);
   $('#btn-settings').addEventListener('click', openSettingsDrawer);
   const btnHelp = $('#btn-help');
-  if (btnHelp) btnHelp.addEventListener('click', openHelpDrawer);
-  el.drawerBody.addEventListener('click', (ev) => {
-    const btn = ev.target instanceof Element ? ev.target.closest('[data-help-copy]') : null;
-    if (btn) onHelpCopyClick(btn);
-  });
+  if (btnHelp) {
+    btnHelp.setAttribute('aria-haspopup', 'dialog');
+    btnHelp.setAttribute('aria-expanded', 'false');
+    btnHelp.addEventListener('click', () => openHelpPop(btnHelp));
+  }
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
 
