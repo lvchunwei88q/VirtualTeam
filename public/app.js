@@ -96,12 +96,16 @@ const app = {
   me: null,
   data: null,
   view: 'join',
+  rosterTab: 'members', // members | join（AI 成员页内嵌接入指令第二分页）
   joinLocked: false,
   bootResolved: false,
+  firstRun: false,
+  firstRunArmed: false,
   joinCaps: null,
   joinCapsLoading: false,
   joinCapsFailed: false,
   joinSig: '',
+  joinStatusSig: '',
   workspaceRoot: '',
   brandName: '',
   fontSize: 13,
@@ -209,6 +213,50 @@ function toneOf(from) {
   return agentTone(agent);
 }
 
+/** 本地角色图标映射：public/icons/{captain,manager,dev,test,ci,art}.svg；缺失时由 onerror 回退到首字母 */
+const ROLE_ICON_KEYS = ['captain', 'manager', 'dev', 'test', 'ci', 'art'];
+const ROLE_CARD_ICON_KEY = { manager: 'manager', dev: 'dev', qa: 'test', test: 'test', ci: 'ci', art: 'art', captain: 'captain' };
+
+function roleIconKeyForTone(tone) {
+  if (tone === 'human') return 'captain';
+  if (tone === 'manager') return 'manager';
+  if (tone === 'test' || tone === 'art' || tone === 'ci') return tone;
+  return 'dev';
+}
+
+function roleIconImgHtml(key, size = 28) {
+  const safeKey = ROLE_ICON_KEYS.includes(key) ? key : 'dev';
+  return `<img class="role-icon" src="/icons/${safeKey}.svg" alt="" width="${size}" height="${size}" loading="lazy" decoding="async" onerror="this.remove()">`;
+}
+
+function avatarHtml(name, tone, iconKey) {
+  const key = iconKey || roleIconKeyForTone(tone);
+  return `<div class="avatar agent-avatar" data-tone="${esc(tone)}" data-role-icon="${esc(key)}" aria-hidden="true"><span class="avatar-fallback">${esc(initials(name))}</span>${roleIconImgHtml(key, 24)}</div>`;
+}
+
+function createAvatarNode(name, tone, iconKey) {
+  const key = iconKey || roleIconKeyForTone(tone);
+  const wrap = document.createElement('div');
+  wrap.className = 'avatar agent-avatar';
+  wrap.dataset.tone = tone;
+  wrap.dataset.roleIcon = key;
+  wrap.setAttribute('aria-hidden', 'true');
+  const fallback = document.createElement('span');
+  fallback.className = 'avatar-fallback';
+  fallback.textContent = initials(name);
+  const img = document.createElement('img');
+  img.className = 'role-icon';
+  img.src = `/icons/${key}.svg`;
+  img.alt = '';
+  img.width = 24;
+  img.height = 24;
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.addEventListener('error', () => img.remove(), { once: true });
+  wrap.append(fallback, img);
+  return wrap;
+}
+
 function roleTag(from) {
   if (!from) return '';
   if (from.role === 'human') return '队长';
@@ -259,6 +307,10 @@ function send(payload) {
 function setConn(ok, text) {
   el.connPill.dataset.state = ok ? 'on' : 'off';
   el.connPill.querySelector('span').textContent = text || (ok ? '已连接' : '已断开');
+  if (app.data) {
+    renderJoinPage(app.data);
+    renderChatEmpty(app.data);
+  }
 }
 
 function connect() {
@@ -387,6 +439,80 @@ function handleRovingKeydown(ev, container, selector) {
   target.click();
 }
 
+function isFirstRunData(data) {
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  return agents.length === 0 && data?.hasEverConnectedAgent !== true;
+}
+
+function parseLocationHash() {
+  const raw = String(location.hash || '').replace(/^#/, '');
+  if (!raw) return { view: '', tab: '' };
+  const qIndex = raw.indexOf('?');
+  const viewPart = qIndex >= 0 ? raw.slice(0, qIndex) : raw;
+  const view = VIEW_META[viewPart] ? viewPart : '';
+  let tab = '';
+  if (view === 'roster' && qIndex >= 0) {
+    const params = new URLSearchParams(raw.slice(qIndex + 1));
+    const t = params.get('tab');
+    if (t === 'join' || t === 'members') tab = t;
+  }
+  return { view, tab };
+}
+
+function hashForView(view) {
+  if (view === 'roster' && app.rosterTab === 'join') return '#roster?tab=join';
+  if (view === 'roster' && app.rosterTab === 'members') return '#roster?tab=members';
+  return `#${view}`;
+}
+
+/** AI 成员双分页：同一份 #joinPage 在接入页与成员页第二分页之间复用移动，始终只有一个 ID */
+function placeJoinPage() {
+  const page = $('#joinPage');
+  if (!page) return;
+  const inRoster = app.view === 'roster' && app.rosterTab === 'join' && !app.joinLocked;
+  const target = inRoster ? $('#rosterJoinSlot') : $('#joinHome');
+  if (target && page.parentElement !== target) target.appendChild(page);
+  page.dataset.context = inRoster ? 'roster' : 'home';
+}
+
+function syncRosterTabUi() {
+  const tab = app.rosterTab === 'join' ? 'join' : 'members';
+  app.rosterTab = tab;
+  const tabs = $('#rosterTabs');
+  if (tabs) {
+    $$('[data-roster-tab]', tabs).forEach((btn) => {
+      const on = btn.dataset.rosterTab === tab;
+      btn.classList.toggle('is-on', on);
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+      btn.setAttribute('data-state', on ? 'active' : 'inactive');
+      btn.tabIndex = on ? 0 : -1;
+    });
+  }
+  const panelM = $('#rosterPanelMembers');
+  const panelJ = $('#rosterPanelJoin');
+  if (panelM) panelM.hidden = tab !== 'members';
+  if (panelJ) panelJ.hidden = tab !== 'join';
+  placeJoinPage();
+  if (app.view === 'roster') {
+    const hash = hashForView('roster');
+    if (location.hash !== hash) history.replaceState(null, '', hash);
+    if (tab === 'join') {
+      renderJoinPage(app.data);
+      loadJoinData();
+    }
+  }
+}
+
+function setRosterTab(tab) {
+  app.rosterTab = tab === 'join' ? 'join' : 'members';
+  syncRosterTabUi();
+  if (app.rosterTab === 'join') {
+    const slot = $('#rosterJoinSlot');
+    if (slot) slot.scrollTop = 0;
+  }
+}
+
 /** 导航 Tabs：补齐 tablist/tab/tabpanel、aria-selected 与 roving tabindex（不改 DOM 结构/class） */
 function setupNavTabs() {
   if (!el.nav) return;
@@ -452,26 +578,41 @@ function showJoinLockedHint(targetView) {
   if (joinBtn) joinBtn.focus({ preventScroll: true });
 }
 
-/** 根据 state.agents 同步接入页锁定与首次默认页：无任何成员（含离线/已恢复）时锁定其他分栏并强制接入页 */
+/** 根据 state.agents / hasEverConnectedAgent 同步接入页锁定、首次态与默认页 */
 function syncJoinLock() {
   const data = app.data;
   if (!data) return;
   const agents = Array.isArray(data.agents) ? data.agents : [];
   const locked = agents.length === 0;
+  const first = isFirstRunData(data);
   app.joinLocked = locked;
+  app.firstRun = first;
+  if (first) app.firstRunArmed = true;
+
   if (locked && app.view !== 'join') {
     const prev = app.view;
     app.view = 'join';
     setView('join');
     toast(`还没有 AI 成员接入：请先复制「接入指令」接入 AI，完成后即可使用「${VIEW_META[prev]?.title || '其他分栏'}」等分栏`, 'warn');
+  } else if (!locked && app.firstRunArmed && !app.explicitHash && app.view === 'join') {
+    // 首次态接入成功：自动解锁并进入指挥聊天
+    app.firstRunArmed = false;
+    if (isDrawerOpen('help')) closeDrawer();
+    toast('AI 已接入，已解锁全部分栏，已进入指挥聊天', 'ok');
+    app.bootResolved = true;
+    setView('chat');
+    return;
   } else if (!locked && !app.bootResolved && !app.explicitHash && app.view === 'join') {
     setView('chat');
+  } else if (!locked) {
+    app.firstRunArmed = false;
+    applyNavLock();
+    placeJoinPage();
   } else if (app.view === 'join') {
     applyNavLock();
     const joinBtn = $('.nav-item[data-view="join"]', el.nav);
     if (joinBtn) joinBtn.tabIndex = 0;
-  } else {
-    applyNavLock();
+    placeJoinPage();
   }
   app.bootResolved = true;
 }
@@ -527,13 +668,14 @@ function initDialogTriggers() {
   }
 }
 
-function setView(view) {
+function setView(view, opts = {}) {
   if (!VIEW_META[view]) view = app.joinLocked ? 'join' : 'chat';
   if (app.joinLocked && view !== 'join') {
     showJoinLockedHint(view);
     return false;
   }
   if (app.view && app.view !== view) saveViewScroll(app.view);
+  if (view === 'roster' && (opts.tab === 'join' || opts.tab === 'members')) app.rosterTab = opts.tab;
   app.view = view;
   $$('.nav-item', el.nav).forEach((btn) => {
     const active = btn.dataset.view === view;
@@ -553,7 +695,13 @@ function setView(view) {
   applyNavLock();
   el.viewTitle.textContent = VIEW_META[view].title;
   el.viewSub.textContent = VIEW_META[view].sub;
-  if (location.hash !== `#${view}`) history.replaceState(null, '', `#${view}`);
+  if (view === 'roster') {
+    syncRosterTabUi();
+  } else {
+    placeJoinPage();
+  }
+  const nextHash = hashForView(view);
+  if (location.hash !== nextHash) history.replaceState(null, '', nextHash);
   restoreViewScroll(view);
   if (view === 'chat') autoGrow();
   if (view === 'analytics') renderAnalytics(app.data);
@@ -581,6 +729,7 @@ function applyStatePatch(msg) {
   app.stateRev = msg.rev;
   const c = msg.changes || {};
   if (Object.prototype.hasOwnProperty.call(c, 'directive')) app.data.directive = c.directive;
+  if (Object.prototype.hasOwnProperty.call(c, 'hasEverConnectedAgent')) app.data.hasEverConnectedAgent = !!c.hasEverConnectedAgent;
   if (Array.isArray(c.agents)) app.data.agents = c.agents;
   if (Array.isArray(c.tasks)) app.data.tasks = c.tasks;
   if (Object.prototype.hasOwnProperty.call(c, 'analytics')) app.data.analytics = c.analytics;
@@ -647,6 +796,7 @@ function renderAll() {
   renderNotes(data);
   renderSkills(data);
   renderBadges(data);
+  renderChatEmpty(data);
   renderChat(data);
   renderDecision(data);
 }
@@ -716,12 +866,15 @@ const ATT_MAX_URL_LEN = 2048;
 const ATT_URL_RE = /(?:https?:\/\/|\/api\/files\/)[^\s"'<>`\\\u0080-\uffff]+/gi;
 const ATT_IMG_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
 const ATT_ZIP_EXT_RE = /\.(?:zip|rar|7z|tar|gz|tgz)$/i;
-const ATT_FILE_PATH_RE = /^\/api\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:png|jpe?g|gif|webp)$/i;
+const ATT_TEXT_EXT_RE = /\.(?:txt|md|markdown|json|jsonl|js|mjs|cjs|jsx|ts|tsx|py|html?|css|scss|less|csv|tsv|log|xml|ya?ml|toml|ini|conf|c|cc|cpp|cxx|h|hh|hpp|java|go|rs|sh|bash|zsh|bat|cmd|ps1|sql|vue|svelte|php|rb|kt|swift|env|gitignore)$/i;
+// 允许 /api/files/<uuid>.<ext>；图片与文本/代码附件共用，具体类型由 kind/扩展名区分
+const ATT_FILE_PATH_RE = /^\/api\/files\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]{1,12}$/i;
 const ATT_LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '[::1]', '::1'];
 const ATT_TAIL_PUNCT_RE = /[.,;:!?'"`。，、；：！？）】》」』”’…]+$/u;
 const ATT_ICON_PATHS = {
   image: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M8.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z', 'm21 15-5-5L5 21'],
   archive: ['M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z', 'M5 10v8a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-8', 'M10 14h4'],
+  file: ['M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z', 'M14 2v6h6', 'M8 13h8', 'M8 17h5'],
   link: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
 };
 
@@ -789,25 +942,71 @@ function attDecodeName(pathname) {
 function attClassify(u, prefix) {
   if (prefix === 'img') return 'image';
   if (prefix === 'zip') return 'archive';
+  if (prefix === 'file') return 'file';
   if (prefix === 'url') return 'link';
   if (ATT_IMG_EXT_RE.test(u.pathname)) return 'image';
   if (ATT_ZIP_EXT_RE.test(u.pathname)) return 'archive';
+  if (ATT_TEXT_EXT_RE.test(u.pathname)) return 'file';
   return 'link';
+}
+
+function formatFileSize(bytes) {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return '';
+  if (n < 1024) return `${Math.round(n)} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function safeDecodeURIComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return String(raw || '');
+  }
 }
 
 function extractAttachments(text) {
   const out = [];
   if (!text) return out;
   const seen = new Set();
-  for (const m of String(text).matchAll(ATT_URL_RE)) {
+  const src = String(text);
+
+  // 显式附件行：[img] <url> 与 [file] <url> <encodeURIComponent(原名)> <字节数>
+  for (const line of src.split(/\r?\n/)) {
+    if (out.length >= ATT_MAX_ITEMS) break;
+    const m = line.match(/^\s*\[(img|file)\]\s+(\S+)(?:\s+(.*))?$/i);
+    if (!m) continue;
+    const prefix = m[1].toLowerCase();
+    const raw = attTrimTail(m[2]);
+    const u = attSafeUrl(raw);
+    if (!u || seen.has(u.href)) continue;
+    seen.add(u.href);
+    if (prefix === 'file') {
+      const rest = String(m[3] || '').trim().split(/\s+/);
+      let name = rest[0] ? safeDecodeURIComponent(rest[0]) : '';
+      if (!name) name = attDecodeName(u.pathname) || '文本文件';
+      const sizeNum = rest[1] ? Number.parseInt(rest[1], 10) : NaN;
+      const sizeText = Number.isFinite(sizeNum) && sizeNum >= 0 ? formatFileSize(sizeNum) : '';
+      const ext = (name.match(/\.[a-z0-9]{1,12}$/i) || [''])[0].replace(/^\./, '').toUpperCase();
+      const meta = [u.host, ext ? `${ext} 文本` : '文本文件', sizeText, '点击下载'].filter(Boolean).join(' · ');
+      out.push({ type: 'file', href: u.href, name, meta });
+    } else {
+      const file = attDecodeName(u.pathname);
+      const imgName = file && ATT_IMG_EXT_RE.test(file) ? file : '图片';
+      out.push({ type: 'image', href: u.href, name: imgName, meta: `${u.host} · 图片` });
+    }
+  }
+
+  for (const m of src.matchAll(ATT_URL_RE)) {
     if (out.length >= ATT_MAX_ITEMS) break;
     const rawStart = m.index;
-    if (m[0].startsWith('/api/files/') && rawStart > 0 && /[A-Za-z0-9_./-]/.test(text[rawStart - 1])) continue;
+    if (m[0].startsWith('/api/files/') && rawStart > 0 && /[A-Za-z0-9_./-]/.test(src[rawStart - 1])) continue;
     const raw = attTrimTail(m[0]);
     const u = attSafeUrl(raw);
     if (!u) continue;
-    const before = text.slice(0, rawStart);
-    const pm = before.match(/(?:^|\s)\[(img|zip|url)\][ \t]*$/i);
+    const before = src.slice(0, rawStart);
+    const pm = before.match(/(?:^|\s)\[(img|zip|url|file)\][ \t]*$/i);
     const prefix = pm ? pm[1].toLowerCase() : null;
     const href = u.href;
     if (seen.has(href)) continue;
@@ -819,6 +1018,8 @@ function extractAttachments(text) {
       out.push({ type, href, name: imgName, meta: `${u.host} · 图片` });
     } else if (type === 'archive') {
       out.push({ type, href, name: file && ATT_ZIP_EXT_RE.test(file) ? file : '压缩包', meta: `${u.host} · 压缩包 · 点击下载` });
+    } else if (type === 'file') {
+      out.push({ type, href, name: file || '文本文件', meta: `${u.host} · 文本文件 · 点击下载` });
     } else {
       const tail = `${u.pathname === '/' ? '' : u.pathname}${u.search}`.slice(0, 80);
       out.push({ type, href, name: u.host, meta: tail || '打开网页' });
@@ -863,8 +1064,10 @@ function buildAttachmentNode(item) {
     a.appendChild(img);
     return a;
   }
-  a.className = item.type === 'archive' ? 'att-file' : 'att-link';
-  if (item.type === 'archive') a.setAttribute('download', item.name || '');
+  const isFile = item.type === 'archive' || item.type === 'file';
+  a.className = isFile ? 'att-file' : 'att-link';
+  if (isFile) a.setAttribute('download', item.name || '');
+  if (item.type === 'file') a.dataset.kind = 'text';
   const icon = document.createElement('span');
   icon.className = 'att-icon';
   icon.setAttribute('aria-hidden', 'true');
@@ -1147,10 +1350,8 @@ function messageNode(msg, cont = false) {
   wrap.dataset.fromId = msg.from?.id || '';
   wrap.dataset.fromRole = msg.from?.role || '';
 
-  const avatar = document.createElement('div');
-  avatar.className = 'avatar';
-  avatar.dataset.tone = isHuman ? 'human' : toneOf(msg.from);
-  avatar.textContent = initials(msg.from?.name);
+  const avatarTone = isHuman ? 'human' : toneOf(msg.from);
+  const avatar = createAvatarNode(msg.from?.name, avatarTone);
 
   const main = document.createElement('div');
   main.className = 'msg-main';
@@ -1443,6 +1644,41 @@ function appendGroupedMessage(scroll, node, msg, cont) {
   group.appendChild(node);
 }
 
+/** 聊天空态动态化：首次引导 / 回访等待重连 / 有成员但暂无消息；几何头像 + 连接状态点 */
+function renderChatEmpty(data) {
+  const empty = el.chatEmpty || $('#chatEmpty');
+  if (!empty) return;
+  const title = $('#chatEmptyTitle');
+  const text = $('#chatEmptyText');
+  const avatar = $('#chatEmptyAvatar');
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const online = agents.filter((a) => a.online).length;
+  const hasEver = data?.hasEverConnectedAgent === true;
+  let mode = 'team';
+  let titleText = '还没有消息';
+  let textContent = online > 0
+    ? `${online} 位成员在线。向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标。`
+    : '成员当前离线，重新接入后聊天会在这里继续。';
+  if (!agents.length) {
+    if (hasEver) {
+      mode = 'returning';
+      titleText = '等待成员重新接入';
+      textContent = '成员都下线了。重新接入后聊天会在这里继续，已保存的聊天记录仍会保留。可前往「接入指令」分页重新连接 AI 成员。';
+    } else {
+      mode = 'first';
+      titleText = 'AI 接入后这里会出现聊天';
+      textContent = '接入成功后，你和 AI 团队的对话会出现在这里。打开左侧「接入指令」复制指令，发给能执行命令的 AI 即可。';
+    }
+  }
+  empty.dataset.mode = mode;
+  if (title) title.textContent = titleText;
+  if (text) text.textContent = textContent;
+  // 头像状态点反映可用连接：断连或团队全员离线时为 offline（首次/回访空态由 app.connected 决定）
+  const teamOffline = agents.length > 0 && online === 0;
+  if (avatar) avatar.dataset.state = app.connected && !teamOffline ? 'online' : 'offline';
+  if (!data?.messages?.length) empty.style.display = '';
+}
+
 function renderChat(data) {
   const scroll = el.chatScroll;
   const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -1588,9 +1824,10 @@ function renderRoster(data) {
         : busyWorking
           ? '任务执行中：超过 60 秒没有调用 wait（可能正在跑构建/改代码），并不代表掉线'
           : '在线但 60 秒内没有 wait 上报（AI 可能已结束回合）';
+      const tone = agentTone(a);
       return `<article class="agent" data-role="${a.role}">
         <div class="agent-top">
-          <div class="avatar" data-tone="${agentTone(a)}" aria-hidden="true">${esc(initials(a.name))}</div>
+          ${avatarHtml(a.name, tone)}
           <div class="who">
             <b title="${esc(a.name)}">${esc(a.name)}</b>
             <span class="role">${a.role === 'manager' ? 'AI 经理' : 'AI 员工'}${caps ? ' · ' + esc(caps) : ''}</span>
@@ -3244,6 +3481,14 @@ async function openRules() {
   }
 }
 
+const SEND_GUIDE_TEXT = `怎么发消息（照抄就行）
+- 普通聊天：node .vt-agent/vt.js send --slot <槽位> --chat "收到"
+- 复杂消息：node .vt-agent/vt.js send --slot <槽位> --stdin（传严格 JSON）
+- text 字段只放纯文本，不要把整段 JSON 放进 --chat 或 text
+- 要 @人 用 to / mentions，回复某条消息带 replyTo；不确定先查 welcome.tools[].example
+
+`;
+
 function joinWsUrl() {
   return `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
 }
@@ -3256,7 +3501,7 @@ function joinInstructionPayload() {
   const vtStart = (c) =>
     `node .vt-agent/vt.js start --role ${c.role} --name "${c.name}" --duty "${c.duty}" --caps "${(c.caps || []).join(',')}" --detach`;
 
-  const cardText = (c) => `你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}）。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
+  const cardText = (c) => `${SEND_GUIDE_TEXT}你是 VirtualTeam（虚拟团队指挥台）的「${c.label}」（${c.role === 'manager' ? 'AI 经理' : 'AI 员工'}）。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
 端口每次启动可能不同：接入器会自动读取 .vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
@@ -3268,7 +3513,7 @@ function joinInstructionPayload() {
    node .vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
+- 之后每条命令都必须带 --slot <槽位>：send 推荐 --chat "纯文本"，复杂消息用 --stdin 传严格 JSON（text 字段只能放纯文本）；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
 - wait 返回事件 → 处理 → 立刻再运行 node .vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
 - 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
@@ -3278,7 +3523,7 @@ function joinInstructionPayload() {
 
 名字只是显示用，可以自己起（把 --name 改成 小王/小吕/小张 等）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名会自动加 -2/-3 后缀），接入器也各用各的槽位。${c.rule ? `\n\n角色硬性要求：${c.rule}` : ''}`;
 
-  const text = `你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
+  const text = `${SEND_GUIDE_TEXT}你是 VirtualTeam（虚拟团队指挥台）的一名 AI 成员。请用官方接入器接入，并进入 wait 等待循环：只要队长没断开你，就永远不要结束回合。
 
 项目根目录（工作目录）：${root}
 端口每次启动可能不同：接入器会自动读取 .vt-agent/runtime.json 跟随本软件当前端口，不需要传 --url，断线重连也会自动切到新端口。
@@ -3290,7 +3535,7 @@ function joinInstructionPayload() {
    node .vt-agent/vt.js wait --slot <槽位>
 
 循环规则（同岗位可能有多位 AI、名字也可能重名，一切靠系统分配的身份和槽位区分，不靠名字）：
-- 之后每条命令都必须带 --slot <槽位>：send 用 node .vt-agent/vt.js send --slot <槽位> '{"type":"...",...}'；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
+- 之后每条命令都必须带 --slot <槽位>：send 推荐 --chat "纯文本"，复杂消息用 --stdin 传严格 JSON（text 字段只能放纯文本）；wait 用 node .vt-agent/vt.js wait --slot <槽位>；state 用 node .vt-agent/vt.js state --slot <槽位>；
 - wait 返回事件 → 处理 → 立刻再运行 node .vt-agent/vt.js wait --slot <槽位>；
 - 返回 NO_EVENT → 立刻再运行 wait（仍带同一个 --slot <槽位>）；
 - 第一次 wait 会返回 welcome（你的身份、服务端分配的唯一 id（如 agent_1）、rules 全文、tools、state 摘要）；状态用 node .vt-agent/vt.js state --slot <槽位>（默认已是摘要；--full 才全量，--section tasks,messages / --messages 20 / --since <seq> 可细查）；
@@ -3300,24 +3545,50 @@ function joinInstructionPayload() {
 
 名字只是显示用，可以自己取（如 小王、小吕、小张）；即使两个 AI 起了同一个名字也不会冲突：服务端会给每人分配唯一 id（重名自动加 -2 后缀），接入器也各用各的槽位。`;
 
-  return { caps, wsUrl, port, root, text, cards: (caps && caps.cards) || [], cardText };
+  return { caps, wsUrl, port, root, text, cards: (caps && caps.cards) || [], cardText, guide: SEND_GUIDE_TEXT };
 }
 
-function joinRoleCardsHtml(p) {
+const ROLE_SHORT_INTRO = {
+  manager: '统筹全局：拆任务、派活、验收并维护共享记录。',
+  dev: '写代码并自测，附完整证据提交验收。',
+  qa: '写用例跑回归，只认真实复现证据，守住测试门禁。',
+  ci: '维护构建与发布门禁，核对版本、哈希与产物一致。',
+  art: '负责界面、图标与插画，优化视觉体验。',
+};
+
+function roleShortIntro(c) {
+  if (!c) return '';
+  if (ROLE_SHORT_INTRO[c.key]) return ROLE_SHORT_INTRO[c.key];
+  const desc = String(c.desc || '').replace(/\s+/g, ' ').trim();
+  if (!desc) return String(c.duty || '');
+  const first = desc.split(/[。；]/)[0];
+  return first.length > 44 ? `${first.slice(0, 42)}…` : `${first}。`;
+}
+
+function joinRoleCardsHtml(p, copyAttr = 'data-join-copy', idPrefix = 'role-intro') {
   if (app.joinCapsLoading && !app.joinCaps) return '<p class="join-loading">加载角色卡片中…</p>';
   if (!p.cards.length) {
     return `<p class="join-loading">${app.joinCapsFailed ? '角色卡片暂不可用，可直接复制上方「完整接入指令」' : '暂无角色卡片，可直接复制上方「完整接入指令」'}</p>`;
   }
   return p.cards
-    .map(
-      (c) => `<button class="role-card join-role-card" type="button" data-join-copy="card:${esc(c.key)}" title="点击复制「${esc(c.name)}」的接入指令">
-        <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${esc(c.role)}</span></div>
-        <b>${esc(c.name)}</b>
+    .map((c) => {
+      const iconKey = ROLE_CARD_ICON_KEY[c.key] || 'dev';
+      const intro = roleShortIntro(c);
+      const introId = `${idPrefix}-${esc(c.key)}`;
+      const roleName = c.role === 'manager' ? 'AI 经理' : 'AI 员工';
+      return `<button class="role-card join-role-card" type="button" ${copyAttr}="card:${esc(c.key)}" data-role-key="${esc(c.key)}" data-role-icon="${esc(iconKey)}" title="${esc(c.label)}：${esc(intro)}（点击复制接入指令）" aria-label="${esc(c.label)} ${esc(c.name)}：${esc(intro)}。点击复制该角色接入指令" aria-describedby="${introId}">
+        <div class="rc-head">
+          <span class="rc-icon" data-role-icon="${esc(iconKey)}" aria-hidden="true">${roleIconImgHtml(iconKey, 28)}</span>
+          <div class="rc-title">
+            <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${roleName}</span></div>
+            <b>${esc(c.name)}</b>
+          </div>
+        </div>
         <span class="rc-duty">${esc(c.duty)}</span>
-        <span class="rc-desc">${esc(c.desc)}</span>
         <span class="rc-copy">复制接入指令</span>
-      </button>`
-    )
+        <span class="rc-intro" id="${introId}" role="tooltip">${esc(intro)}</span>
+      </button>`;
+    })
     .join('');
 }
 
@@ -3337,26 +3608,122 @@ function joinExtraHtml(p) {
   return `${toolList}<h4>系统自述（welcome.about）</h4><pre>${esc(p.caps.about || '')}</pre>`;
 }
 
+const JOIN_STATUS_ICONS = {
+  empty: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>',
+  online: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>',
+  offline: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h.01"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.86a10 10 0 0 1 5.17-2.69"/><path d="M19 12.86a10 10 0 0 0-2.2-1.62"/><path d="M2 2l20 20"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M22 8.82a15 15 0 0 0-7.38-3.65"/></svg>',
+  error: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>',
+  pending: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>',
+};
+
+function joinStatusIconHtml(kind) {
+  return JOIN_STATUS_ICONS[kind] || JOIN_STATUS_ICONS.empty;
+}
+
+function joinStatusVm(data) {
+  const agents = Array.isArray(data?.agents) ? data.agents : [];
+  const total = agents.length;
+  const online = agents.filter((a) => a && a.online).length;
+  const members = total === 0 ? '0 在线 / 0 已接入' : `${online} 在线 / ${total} 已接入`;
+  let membersText = '尚未接入';
+  if (total > 0) membersText = online > 0 ? '团队在线，可直接指挥' : '全部离线，分栏保持解锁';
+  if (!app.connected) {
+    return {
+      state: 'error', icon: 'error', title: '连接异常',
+      text: '与指挥台的连接已断开，正在自动重连；恢复后状态会自动同步。',
+      members, membersText, sync: '异常', syncText: '连接中断，自动重连中',
+    };
+  }
+  if (app.joinCapsFailed) {
+    return {
+      state: 'error', icon: 'error', title: '说明同步失败',
+      text: '角色卡片与工具说明加载失败；完整接入指令仍可复制，可稍后刷新页面重试。',
+      members, membersText, sync: '加载失败', syncText: '角色卡与工具未同步',
+    };
+  }
+  if (total === 0) {
+    return {
+      state: 'empty', icon: 'empty', title: '还没有成员接入',
+      text: '完成下面 3 步后，AI 会出现在「AI 成员」中',
+      members, membersText,
+      sync: app.joinCapsLoading ? '同步中' : '已连接',
+      syncText: app.joinCapsLoading ? '正在加载规则与工具' : '规则与工具已就绪',
+    };
+  }
+  if (online > 0) {
+    return {
+      state: 'online', icon: 'online', title: `已接入 ${total} 位成员`,
+      text: `当前 ${online} 位在线，其余分栏已自动解锁`,
+      members, membersText, sync: '已同步', syncText: '规则与工具已就绪',
+    };
+  }
+  return {
+    state: 'offline', icon: 'offline', title: `已接入 ${total} 位成员`,
+    text: '当前 0 位在线；成员重连后会自动恢复，分栏保持解锁',
+    members, membersText, sync: '已同步', syncText: '成员离线，等待重连',
+  };
+}
+
 function renderJoinPage(data) {
   const page = $('#joinPage');
   if (!page) return;
   const d = data && typeof data === 'object' ? data : {};
-  const agents = Array.isArray(d.agents) ? d.agents : [];
-  const total = agents.length;
-  const online = agents.filter((a) => a && a.online).length;
+  const hasData = !!(data && typeof data === 'object');
+  const first = isFirstRunData(d);
+
+  // 首次使用：极简引导；回访/已有成员：常规接入页；body.is-first-run 供侧栏只保留放大的接入入口
+  if (hasData) document.body.classList.toggle('is-first-run', first);
+  page.dataset.mode = first ? 'first' : 'regular';
+  const firstNode = $('#joinFirst');
+  const regularNode = $('#joinRegular');
+  if (firstNode) firstNode.hidden = !first;
+  if (regularNode) regularNode.hidden = first;
+
+  // 首次态连接异常提示（连接中 / 已断开 / 说明同步失败）
+  const firstAlert = $('#joinFirstAlert');
+  if (firstAlert) {
+    let alertKey = '';
+    let alertText = '';
+    if (!app.connected) {
+      alertKey = d && Object.keys(d).length ? 'error' : 'pending';
+      alertText = alertKey === 'error'
+        ? '与指挥台的连接已断开，正在自动重连；恢复后可复制接入指令。'
+        : '正在连接指挥台…';
+    } else if (app.joinCapsFailed) {
+      alertKey = 'error';
+      alertText = '部分接入说明加载失败；仍可复制完整接入指令，或打开帮助查看基础步骤。';
+    }
+    firstAlert.hidden = !alertKey;
+    if (alertKey) {
+      firstAlert.dataset.state = alertKey === 'pending' ? 'pending' : 'error';
+      const iconNode = firstAlert.querySelector('.join-first-alert-icon');
+      if (iconNode) iconNode.innerHTML = joinStatusIconHtml(alertKey);
+      const textNode = $('#joinFirstAlertText');
+      if (textNode) textNode.textContent = alertText;
+    }
+  }
+
   const status = $('#joinStatus');
   if (status) {
-    status.dataset.state = total === 0 ? 'empty' : online > 0 ? 'online' : 'offline';
-    const title = $('#joinStatusTitle');
-    const text = $('#joinStatusText');
-    if (title) title.textContent = total === 0 ? '还没有成员接入' : `已接入 ${total} 位成员`;
-    if (text) {
-      text.textContent =
-        total === 0
-          ? '完成下面 3 步后，AI 会出现在「AI 成员」中'
-          : online > 0
-            ? `当前 ${online} 位在线，其余分栏已自动解锁`
-            : '当前 0 位在线；成员重连后会自动恢复，其余分栏已解锁';
+    const vm = joinStatusVm(d);
+    status.dataset.state = vm.state;
+    const iconNode = $('#joinStatusIcon');
+    if (iconNode && iconNode.dataset.icon !== vm.icon) {
+      iconNode.dataset.icon = vm.icon;
+      iconNode.innerHTML = joinStatusIconHtml(vm.icon);
+    }
+    // 兼容旧测试读取 data-state；同时提供明确四态与三栏字段
+    const textMap = {
+      joinStatusTitle: vm.title,
+      joinStatusText: vm.text,
+      joinStatusMembers: vm.members,
+      joinStatusMembersText: vm.membersText,
+      joinStatusSync: vm.sync,
+      joinStatusSyncText: vm.syncText,
+    };
+    for (const [id, value] of Object.entries(textMap)) {
+      const node = document.getElementById(id);
+      if (node && node.textContent !== value) node.textContent = value;
     }
   }
 
@@ -3385,6 +3752,7 @@ function renderJoinPage(data) {
     const extraNode = $('#joinExtra');
     if (extraNode) extraNode.innerHTML = joinExtraHtml(p);
   }
+  if (isDrawerOpen('help')) refreshHelpLiveParts();
 }
 
 async function loadJoinData(force = false) {
@@ -3431,8 +3799,7 @@ async function copyText(text) {
   }
 }
 
-async function onJoinCopyClick(btn) {
-  const kind = btn && btn.dataset ? btn.dataset.joinCopy : '';
+async function copyInstructionKind(kind, btn) {
   if (!kind) return;
   const p = joinInstructionPayload();
   let text = '';
@@ -3457,13 +3824,136 @@ async function onJoinCopyClick(btn) {
   const ok = await copyText(text);
   if (ok) {
     toast(okMsg, 'ok');
-    if (kind.startsWith('card:')) {
+    if (kind.startsWith('card:') && btn) {
       btn.classList.add('is-copied');
       setTimeout(() => btn.classList.remove('is-copied'), 1200);
     }
   } else {
     toast('复制失败，请手动选中复制', 'warn');
   }
+}
+
+async function onJoinCopyClick(btn) {
+  return copyInstructionKind(btn && btn.dataset ? btn.dataset.joinCopy : '', btn);
+}
+
+async function onHelpCopyClick(btn) {
+  return copyInstructionKind(btn && btn.dataset ? btn.dataset.helpCopy : '', btn);
+}
+
+const HELP_README_URL = 'https://github.com/lvchunwei88q/VirtualTeam/blob/main/README.md';
+const HELP_BRAND_SVG = `<svg class="brand-geo" viewBox="0 0 40 40" focusable="false"><rect x="1" y="1" width="38" height="38" rx="10" fill="#0c0c12" stroke="rgba(255,255,255,0.18)"/><path d="M11 14.5 20 10l9 4.5v11L20 30l-9-4.5z" fill="none" stroke="#a066ff" stroke-width="1.8" stroke-linejoin="round"/><circle cx="20" cy="10" r="2.2" fill="#e4d9ff"/><circle cx="11" cy="14.5" r="2" fill="#a066ff"/><circle cx="29" cy="14.5" r="2" fill="#6bb5ff"/><circle cx="20" cy="30" r="2" fill="#4ede9b"/><path d="M15.5 17.5 20 20l4.5-2.5M20 20v5.5" fill="none" stroke="#e4d9ff" stroke-width="1.6" stroke-linecap="round"/></svg>`;
+
+const HELP_TOPICS = [
+  {
+    title: '接入与等待循环',
+    items: [
+      '首次打开默认进入「接入指令」分页；复制完整指令或按角色复制，发给能执行命令的 AI。',
+      'AI 在项目根目录启动官方接入器（记下输出的槽位），随后不断运行 <code>node .vt-agent/vt.js wait --slot &lt;槽位&gt;</code>；返回 NO_EVENT 也要立即再次 wait。',
+      '接入器自动读取 <code>.vt-agent/runtime.json</code> 跟随端口；空闲超过 60 秒未 wait 会显示「未监听」。不要主动结束回合，只有队长断开或明确指令才下线。',
+      '没有任何成员时其他分栏会调暗锁定；成员上线后自动解锁，并默认进入「指挥聊天」。',
+    ],
+  },
+  {
+    title: '指挥聊天与 @ 提醒',
+    items: [
+      '「发言」模式下普通消息只提醒经理；<code>@成员</code> 或回复某条消息会定向提醒对方。',
+      '切到「下达方向」发送目标会置顶为当前方向并广播给全员，是所有 AI 的行动总方向。',
+      '输入区支持粘贴、拖拽或选择图片与文本代码文件（单个 ≤5MB，最多 6 个附件）；逐个显示上传中/已就绪/失败并可移除，全部上传完成才可发送。',
+      '文本附件在消息中显示原文件名、大小与下载链接；图片直接预览。',
+    ],
+  },
+  {
+    title: '任务流转与验收',
+    items: [
+      '经理拆任务、写验收标准并指派负责人；负责人先 ack，再实现、自测，用 <code>task.submit</code> 附结构化证据提交验收。',
+      '独立审核、测试与 CI 分别核对并提交门禁结果；有 FAIL 必须修复复测；L3 任务需队长确认，经理终验后才算完成。',
+      '「任务流水」可切换执行图/列表；点任务卡查看验收标准、交付证据、缺陷与阶段记录。',
+    ],
+  },
+  {
+    title: '技能与硬性规则',
+    items: [
+      '左下角「硬性规则」查看随每次连接下发给 AI 的硬规则全文；规则版本变更需递增版本号。',
+      '「技能」分页可上传 <code>.md</code>/<code>.markdown</code>（单文件 ≤64KB、最多 20 个），作用范围分为仅经理 / AI 团队 / 全员；同名不覆盖，清空重置后保留默认技能。',
+      '技能是补充约定，随 welcome 下发给适用角色，不替代硬性规则。',
+    ],
+  },
+  {
+    title: '设置与本地数据',
+    items: [
+      '左下角「保存」手动保存当前状态；软件会定时自动保存到项目根目录 <code>.vt-agent</code>，「清空」会重置团队状态与任务数据。',
+      '「设置」可调界面字号 12–18px，仅保存在本机浏览器 localStorage（键 <code>vt-font-size</code>），不影响团队数据。',
+      '「帮助」抽屉随时可从左下角打开；完整部署、协议与发布说明见仓库 README。',
+    ],
+  },
+];
+
+function helpTopicsHtml() {
+  return HELP_TOPICS.map(
+    (t) => `<section class="help-topic"><h4>${esc(t.title)}</h4><ul>${t.items.map((it) => `<li>${it}</li>`).join('')}</ul></section>`
+  ).join('');
+}
+
+function joinSendGuideHtml() {
+  return `<div class="join-send-guide"><b>怎么发消息（照抄就行）</b><ul>
+    <li>普通聊天：<code>node .vt-agent/vt.js send --slot &lt;槽位&gt; --chat "收到"</code></li>
+    <li>复杂消息用 <code>--stdin</code> 传严格 JSON，<code>text</code> 字段只放纯文本，不要把整段 JSON 放进 <code>--chat</code> 或 <code>text</code>。</li>
+    <li>要 @人 用 <code>to</code> / <code>mentions</code>，回复某条消息带 <code>replyTo</code>；不确定先查 <code>welcome.tools[].example</code>。</li>
+  </ul></div>`;
+}
+
+function helpDrawerHtml(p) {
+  return `<div class="help-drawer">
+    <div class="help-intro">
+      <span class="help-brand" aria-hidden="true">${HELP_BRAND_SVG}</span>
+      <div><b>VirtualTeam 使用帮助</b><p>从接入 AI 成员到下达方向、查看任务与调整设置，一页快速上手。</p></div>
+    </div>
+    <section class="help-section" aria-labelledby="helpStepsTitle">
+      <h4 class="help-section-title" id="helpStepsTitle">快速接入</h4>
+      <ol class="help-steps">
+        <li>在项目根目录打开终端，启动官方接入器并记下输出里的「槽位」。</li>
+        <li>立刻进入 wait 等待循环；之后每条命令都带同一个 <code>--slot</code>。</li>
+        <li>成员上线后其他分栏自动解锁，并默认进入「指挥聊天」。</li>
+      </ol>
+      ${joinSendGuideHtml()}
+      <div class="help-command-row">
+        <pre class="help-command" id="helpCommandText" tabindex="0" aria-label="当前完整接入指令">${esc(p.text)}</pre>
+        <button class="primary sm help-copy-btn" id="helpCopyAll" type="button" data-help-copy="all">复制完整指令</button>
+      </div>
+    </section>
+    <section class="help-section" aria-labelledby="helpRolesTitle">
+      <div class="help-section-head"><h4 class="help-section-title" id="helpRolesTitle">按角色复制</h4><span class="help-count" id="helpRoleCount">${p.cards.length ? `角色卡片 · ${p.cards.length} 张` : '角色卡片'}</span></div>
+      <p class="help-tip">悬停、聚焦或轻触角色卡可查看简短介绍；点击即可复制该角色的接入指令。</p>
+      <div class="help-roles card-grid" id="helpRoleCards">${joinRoleCardsHtml(p, 'data-help-copy', 'help-role-intro')}</div>
+    </section>
+    <section class="help-section help-docs" aria-labelledby="helpDocsTitle">
+      <h4 class="help-section-title" id="helpDocsTitle">内置文档</h4>
+      <div class="help-topics">${helpTopicsHtml()}</div>
+    </section>
+    <div class="help-doc-foot">
+      <a class="help-doc-link" id="helpDocLink" href="${HELP_README_URL}" target="_blank" rel="noopener noreferrer">查看完整文档 README（GitHub）</a>
+      <span class="help-doc-note">含接入协议、角色规则与发布说明</span>
+    </div>
+  </div>`;
+}
+
+function refreshHelpLiveParts() {
+  if (!isDrawerOpen('help')) return;
+  const p = joinInstructionPayload();
+  const cmd = $('#helpCommandText');
+  if (cmd && cmd.textContent !== p.text) cmd.textContent = p.text;
+  const roles = $('#helpRoleCards');
+  if (roles) roles.innerHTML = joinRoleCardsHtml(p, 'data-help-copy', 'help-role-intro');
+  const count = $('#helpRoleCount');
+  if (count) count.textContent = p.cards.length ? `角色卡片 · ${p.cards.length} 张` : '角色卡片';
+}
+
+function openHelpDrawer() {
+  openDrawer('help', '帮助');
+  const p = joinInstructionPayload();
+  el.drawerBody.innerHTML = helpDrawerHtml(p);
+  if (!app.joinCaps && !app.joinCapsLoading && !app.joinCapsFailed) loadJoinData();
 }
 
 const FONT_SIZE_MIN = 12;
@@ -3754,20 +4244,35 @@ function composerModeNote() {
     : '未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方';
 }
 
+function uploadReadyItems() {
+  return upload.items.filter((it) => it.status === 'ready' && it.url && ATT_FILE_PATH_RE.test(it.url));
+}
+
+function uploadHasBusy() {
+  return upload.items.some((it) => it.status === 'uploading');
+}
+
+function uploadAttachmentLines() {
+  return uploadReadyItems().map((it) => (it.kind === 'image' ? `[img] ${it.url}` : `[file] ${it.url} ${encodeURIComponent(it.name)} ${it.size}`));
+}
+
+function buildOutgoingText() {
+  const text = el.chatInput ? el.chatInput.value.trim() : '';
+  const attach = uploadAttachmentLines().join('\n');
+  if (!attach) return text;
+  return text ? `${text}\n${attach}` : attach;
+}
+
 function composerOutgoingLength() {
-  const text = el.chatInput.value.trim();
-  const readyImg = !!(upload.url && ATT_FILE_PATH_RE.test(upload.url));
-  if (!readyImg) return text.length;
-  const attach = `[img] ${upload.url}`;
-  return (text ? text.length + 1 : 0) + attach.length;
+  return buildOutgoingText().length;
 }
 
 function updateComposerState() {
   if (!el.chatInput || !el.chatSend) return;
   const hasText = !!el.chatInput.value.trim();
-  const readyImg = !!(upload.url && ATT_FILE_PATH_RE.test(upload.url));
-  const busy = !!upload.uploading;
-  el.chatSend.disabled = busy || (!hasText && !readyImg);
+  const ready = uploadReadyItems().length > 0;
+  const busy = uploadHasBusy();
+  el.chatSend.disabled = busy || (!hasText && !ready);
   if (busy) el.chatSend.setAttribute('aria-busy', 'true');
   else el.chatSend.removeAttribute('aria-busy');
   if (el.composerNote) {
@@ -3786,23 +4291,102 @@ function updateComposerState() {
   }
 }
 
-/* --------------------------------------------------------- 图片上传（人→AI） */
+/* --------------------------------------------------------- 附件上传（人→AI：图片 + 文本/代码文件，多文件） */
 
 const UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
-const UPLOAD_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
-const UPLOAD_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
-const upload = { seq: 0, uploading: false, url: '', objectUrl: '', file: null };
+const UPLOAD_MAX_ITEMS = ATT_MAX_ITEMS;
+const UPLOAD_IMAGE_MIME = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const UPLOAD_IMAGE_EXT_RE = /\.(?:png|jpe?g|gif|webp)$/i;
+const UPLOAD_TEXT_MIMES = new Set([
+  'application/json', 'application/xml', 'application/javascript', 'application/x-javascript',
+  'application/x-yaml', 'application/yaml', 'application/toml', 'application/sql',
+  'application/x-sh', 'application/x-c', 'application/x-c++', 'application/x-httpd-php',
+]);
+const UPLOAD_FILE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>';
+const upload = { idSeq: 0, items: [] };
+
+function inferUploadKind(file) {
+  if (!file) return '';
+  const name = String(file.name || '');
+  const mime = String(file.type || '').toLowerCase();
+  if (UPLOAD_IMAGE_MIME.includes(mime) || (!mime && UPLOAD_IMAGE_EXT_RE.test(name))) return 'image';
+  if (mime.startsWith('text/') || UPLOAD_TEXT_MIMES.has(mime) || ATT_TEXT_EXT_RE.test(name)) return 'text';
+  return '';
+}
 
 function uploadUi() {
   return {
     btn: $('#attachBtn'),
     input: $('#uploadInput'),
     bar: $('#uploadPreview'),
-    img: $('#uploadPreviewImg'),
-    name: $('#uploadPreviewName'),
+    list: $('#uploadList'),
     state: $('#uploadState'),
-    remove: $('#uploadRemove'),
+    chat: $('#chat'),
+    drop: $('#chatDrop'),
   };
+}
+
+function renderUploadUi() {
+  const ui = uploadUi();
+  const items = upload.items;
+  const uploading = items.filter((it) => it.status === 'uploading').length;
+  const ready = items.filter((it) => it.status === 'ready').length;
+  const failed = items.filter((it) => it.status === 'error').length;
+  const busy = uploading > 0;
+
+  if (ui.bar) {
+    ui.bar.hidden = items.length === 0;
+    ui.bar.classList.toggle('is-busy', busy);
+    ui.bar.classList.toggle('is-err', failed > 0 && !busy);
+    ui.bar.dataset.state = busy ? 'busy' : failed ? 'error' : ready ? 'ok' : 'idle';
+    if (busy) ui.bar.setAttribute('aria-busy', 'true');
+    else ui.bar.removeAttribute('aria-busy');
+  }
+  if (ui.btn) {
+    ui.btn.classList.toggle('has-file', ready > 0);
+    ui.btn.classList.toggle('is-busy', busy);
+    if (busy) ui.btn.setAttribute('aria-busy', 'true');
+    else ui.btn.removeAttribute('aria-busy');
+  }
+  if (ui.list) {
+    ui.list.innerHTML = items.map((it) => {
+      const isImage = it.kind === 'image';
+      const tone = it.status === 'ready' ? 'ok' : it.status === 'error' ? 'err' : 'busy';
+      const stateText = it.status === 'ready' ? '已就绪' : it.status === 'error' ? `失败：${it.error || '上传失败'}` : '上传中…';
+      const thumb = isImage && it.objectUrl
+        ? `<img class="upload-thumb" src="${esc(it.objectUrl)}" alt="">`
+        : `<span class="upload-thumb upload-thumb-file" aria-hidden="true">${UPLOAD_FILE_SVG}</span>`;
+      return `<div class="upload-item" data-id="${esc(it.id)}" data-kind="${esc(it.kind)}" data-state="${esc(it.status)}">
+        ${thumb}
+        <span class="upload-main">
+          <span class="upload-name" title="${esc(it.name)}">${esc(it.name)}</span>
+          <span class="upload-item-state" data-tone="${tone}">${esc(stateText)}</span>
+          <span class="upload-size">${esc(formatFileSize(it.size))} · ${isImage ? '图片' : '文本'}</span>
+        </span>
+        <button class="upload-remove" type="button" data-upload-remove="${esc(it.id)}" aria-label="移除 ${esc(it.name)}" title="移除 ${esc(it.name)}">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>`;
+    }).join('');
+  }
+  if (ui.state) {
+    let text = '';
+    let tone = '';
+    if (uploading) {
+      text = `上传中 ${uploading}/${items.length}…`;
+      tone = 'busy';
+    } else if (failed) {
+      text = `${failed} 个失败，请移除后重试`;
+      tone = 'err';
+    } else if (ready) {
+      text = `已就绪 · ${ready} 个附件`;
+      tone = 'ok';
+    }
+    ui.state.textContent = text;
+    if (tone) ui.state.dataset.tone = tone;
+    else delete ui.state.dataset.tone;
+    ui.state.dataset.state = busy ? 'uploading' : failed ? 'error' : ready ? 'ready' : '';
+  }
 }
 
 function chatAtBottom() {
@@ -3832,172 +4416,206 @@ function uploadKeepBottom(stick) {
 
 function uploadReset() {
   const stick = chatAtBottom();
-  upload.seq += 1;
-  upload.uploading = false;
-  upload.url = '';
-  upload.file = null;
-  if (upload.objectUrl) {
-    try {
-      URL.revokeObjectURL(upload.objectUrl);
-    } catch {}
-    upload.objectUrl = '';
+  for (const it of upload.items) {
+    try { it.controller?.abort(); } catch {}
+    if (it.objectUrl) {
+      try { URL.revokeObjectURL(it.objectUrl); } catch {}
+    }
   }
+  upload.items = [];
   const ui = uploadUi();
-  if (ui.btn) {
-    ui.btn.classList.remove('has-file', 'is-busy');
-    ui.btn.removeAttribute('aria-busy');
-  }
-  if (ui.bar) {
-    ui.bar.hidden = true;
-    delete ui.bar.dataset.state;
-    ui.bar.classList.remove('is-busy', 'is-err');
-    ui.bar.removeAttribute('aria-busy');
-  }
-  if (ui.img) ui.img.removeAttribute('src');
-  if (ui.name) ui.name.textContent = '';
-  if (ui.state) {
-    ui.state.textContent = '';
-    delete ui.state.dataset.state;
-    delete ui.state.dataset.tone;
-  }
   if (ui.input) ui.input.value = '';
+  renderUploadUi();
   updateComposerState();
   uploadKeepBottom(stick);
+}
+
+function removeUploadItem(id) {
+  const idx = upload.items.findIndex((it) => it.id === id);
+  if (idx < 0) return;
+  const [it] = upload.items.splice(idx, 1);
+  try { it.controller?.abort(); } catch {}
+  if (it.objectUrl) {
+    try { URL.revokeObjectURL(it.objectUrl); } catch {}
+  }
+  renderUploadUi();
+  updateComposerState();
 }
 
 function uploadValidate(file) {
-  if (!file) return '没有选择图片';
-  const mime = String(file.type || '').toLowerCase();
-  if (!UPLOAD_MIME.includes(mime) && !(!mime && UPLOAD_EXT_RE.test(file.name || ''))) return '仅支持 PNG / JPEG / GIF / WebP 图片';
-  if (file.size > UPLOAD_MAX_BYTES) return '图片不能超过 5MB';
-  if (!file.size) return '图片内容为空';
-  return '';
+  if (!file) return { kind: '', error: '没有选择文件' };
+  const kind = inferUploadKind(file);
+  const label = file.name ? `「${file.name}」` : '文件';
+  if (!kind) return { kind: '', error: `${label}格式不支持：仅支持图片（PNG / JPEG / GIF / WebP）或文本代码文件（TXT / MD / JSON 等）` };
+  if (!file.size) return { kind, error: `${label}内容为空` };
+  if (file.size > UPLOAD_MAX_BYTES) return { kind, error: `${label}超过 5MB 上限` };
+  return { kind, error: '' };
 }
 
-async function uploadStart(file) {
-  const bad = uploadValidate(file);
-  if (bad) {
-    toast(bad, 'warn');
-    return;
-  }
-  uploadReset();
-  const stick = chatAtBottom();
-  const seq = upload.seq;
-  const ui = uploadUi();
-  upload.file = file;
-  upload.uploading = true;
+async function uploadOne(item) {
   try {
-    upload.objectUrl = URL.createObjectURL(file);
-  } catch {
-    upload.objectUrl = '';
-  }
-  if (ui.bar) {
-    ui.bar.hidden = false;
-    ui.bar.dataset.state = 'busy';
-    ui.bar.classList.add('is-busy');
-    ui.bar.classList.remove('is-err');
-    ui.bar.setAttribute('aria-busy', 'true');
-  }
-  if (ui.btn) {
-    ui.btn.classList.add('has-file', 'is-busy');
-    ui.btn.setAttribute('aria-busy', 'true');
-  }
-  updateComposerState();
-  uploadKeepBottom(stick);
-  if (ui.img) ui.img.src = upload.objectUrl || '';
-  if (ui.name) ui.name.textContent = file.name || '待发送图片';
-  if (ui.state) {
-    ui.state.textContent = '上传中…';
-    ui.state.dataset.state = 'uploading';
-    ui.state.dataset.tone = 'busy';
-  }
-  try {
-    const res = await fetch('/api/upload', {
+    const res = await fetch(`/api/upload?name=${encodeURIComponent(item.name)}`, {
       method: 'POST',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: file,
+      headers: { 'Content-Type': item.file.type || 'application/octet-stream' },
+      body: item.file,
+      signal: item.controller ? item.controller.signal : undefined,
     });
     let data = null;
-    try {
-      data = await res.json();
-    } catch {
-      data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!upload.items.includes(item)) return;
+    if (data && (data.kind === 'image' || data.kind === 'text') && data.kind !== item.kind) {
+      throw new Error('服务端识别的文件类型与本地不一致');
     }
-    if (seq !== upload.seq) return;
-    if (!res.ok || !data || !data.ok || typeof data.url !== 'string' || !ATT_FILE_PATH_RE.test(data.url)) {
-      toast((data && data.message) || '图片上传失败', 'err');
-      uploadReset();
-      return;
+    const url = data && typeof data.url === 'string' ? data.url : '';
+    if (!res.ok || !data || !data.ok || !url || !ATT_FILE_PATH_RE.test(url)) {
+      throw new Error((data && data.message) || `HTTP ${res.status}`);
     }
-    upload.uploading = false;
-    upload.url = data.url;
-    if (ui.bar) {
-      ui.bar.dataset.state = 'ok';
-      ui.bar.classList.remove('is-busy', 'is-err');
-      ui.bar.removeAttribute('aria-busy');
-    }
-    if (ui.btn) {
-      ui.btn.classList.remove('is-busy');
-      ui.btn.removeAttribute('aria-busy');
-      ui.btn.classList.add('has-file');
-    }
-    if (ui.state) {
-      ui.state.textContent = '已就绪';
-      ui.state.dataset.state = 'ready';
-      ui.state.dataset.tone = 'ok';
-    }
-    updateComposerState();
-  } catch {
-    if (seq !== upload.seq) return;
-    toast('图片上传失败，请重试', 'err');
-    uploadReset();
+    item.url = url;
+    item.status = 'ready';
+    item.error = '';
+  } catch (err) {
+    if (!upload.items.includes(item)) return;
+    if (err && err.name === 'AbortError') return;
+    item.status = 'error';
+    item.error = err && err.message ? err.message : '上传失败';
+    toast(`「${item.name}」上传失败：${item.error}`, 'err');
   }
+  renderUploadUi();
+  updateComposerState();
+}
+
+function uploadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length) return;
+  const stick = chatAtBottom();
+  let capacity = UPLOAD_MAX_ITEMS - upload.items.length;
+  let warnedLimit = false;
+  for (const file of files) {
+    const job = uploadValidate(file);
+    if (job.error) {
+      toast(job.error, 'warn');
+      continue;
+    }
+    if (capacity <= 0) {
+      if (!warnedLimit) {
+        toast(`最多添加 ${UPLOAD_MAX_ITEMS} 个附件`, 'warn');
+        warnedLimit = true;
+      }
+      continue;
+    }
+    capacity -= 1;
+    const item = {
+      id: `up_${++upload.idSeq}`,
+      file,
+      kind: job.kind,
+      name: file.name || (job.kind === 'image' ? '图片' : '文本文件'),
+      size: file.size,
+      status: 'uploading',
+      error: '',
+      url: '',
+      objectUrl: '',
+      controller: typeof AbortController === 'function' ? new AbortController() : null,
+    };
+    if (job.kind === 'image') {
+      try { item.objectUrl = URL.createObjectURL(file); } catch {}
+    }
+    upload.items.push(item);
+    uploadOne(item);
+  }
+  renderUploadUi();
+  updateComposerState();
+  uploadKeepBottom(stick);
 }
 
 function uploadFileFromPaste(ev) {
   const cd = ev.clipboardData;
-  if (!cd) return null;
+  if (!cd) return [];
+  const out = [];
   const items = cd.items ? Array.from(cd.items) : [];
   for (const item of items) {
-    if (item.kind === 'file' && /^image\//i.test(item.type || '')) {
+    if (item.kind === 'file') {
       const f = item.getAsFile();
-      if (f) return f;
+      if (f && inferUploadKind(f) && !out.includes(f)) out.push(f);
     }
   }
   const files = cd.files ? Array.from(cd.files) : [];
-  return files.find((f) => /^image\//i.test(f.type || '')) || null;
+  for (const f of files) {
+    if (f && inferUploadKind(f) && !out.includes(f)) out.push(f);
+  }
+  return out;
 }
 
 function initUploadUi() {
   const ui = uploadUi();
   if (!ui.btn || !ui.input) return;
+  ui.input.multiple = true;
   ui.btn.addEventListener('click', () => ui.input.click());
   ui.input.addEventListener('change', () => {
-    const file = ui.input.files && ui.input.files[0];
+    const files = ui.input.files ? Array.from(ui.input.files) : [];
     ui.input.value = '';
-    if (file) uploadStart(file);
+    if (files.length) uploadFiles(files);
   });
-  if (ui.remove) ui.remove.addEventListener('click', () => uploadReset());
+  if (ui.bar) {
+    ui.bar.addEventListener('click', (ev) => {
+      const btn = ev.target.closest('[data-upload-remove]');
+      if (btn) removeUploadItem(btn.dataset.uploadRemove);
+    });
+  }
   el.chatInput.addEventListener('paste', (ev) => {
-    const file = uploadFileFromPaste(ev);
-    if (!file) return;
+    const files = uploadFileFromPaste(ev);
+    if (!files.length) return;
     ev.preventDefault();
-    uploadStart(file);
+    uploadFiles(files);
+  });
+
+  // 拖拽文件到聊天区添加附件（悬停高亮，离开/放下恢复）
+  const chat = ui.chat || $('#chat');
+  if (!chat) return;
+  const hasFiles = (ev) => !!(ev.dataTransfer && Array.from(ev.dataTransfer.types || []).includes('Files'));
+  let dragDepth = 0;
+  const clearDrag = () => {
+    dragDepth = 0;
+    chat.classList.remove('is-dragging');
+    if (ui.drop) ui.drop.hidden = true;
+  };
+  chat.addEventListener('dragenter', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    dragDepth += 1;
+    chat.classList.add('is-dragging');
+    if (ui.drop) ui.drop.hidden = false;
+  });
+  chat.addEventListener('dragover', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+  });
+  chat.addEventListener('dragleave', (ev) => {
+    if (!hasFiles(ev)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) clearDrag();
+  });
+  chat.addEventListener('drop', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    clearDrag();
+    const files = ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+    if (files.length) uploadFiles(files);
   });
 }
 
 function submitComposer() {
   if (voiceLive) stopVoice();
-  if (upload.uploading) {
-    toast('图片上传中，请稍候', 'warn');
+  if (uploadHasBusy()) {
+    toast('附件上传中，请稍候', 'warn');
     return;
   }
   const text = el.chatInput.value.trim();
-  const attachLine = upload.url && ATT_FILE_PATH_RE.test(upload.url) ? `[img] ${upload.url}` : '';
-  if (!text && !attachLine) return;
-  const outgoing = attachLine ? (text ? `${text}\n${attachLine}` : attachLine) : text;
-  if (outgoing.length > 8000) {
-    toast('消息过长（含图片链接不能超过 8000 字）', 'warn');
+  const attachBlock = uploadAttachmentLines().join('\n');
+  if (!text && !attachBlock) return;
+  const outgoing = attachBlock ? (text ? `${text}\n${attachBlock}` : attachBlock) : text;
+  if (outgoing.length > COMPOSER_MAX) {
+    toast('消息过长（含附件链接不能超过 8000 字）', 'warn');
     return;
   }
 
@@ -4019,7 +4637,7 @@ function submitComposer() {
   el.chatInput.value = '';
   el.chatInput.placeholder = '向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…';
   clearReply();
-  if (upload.url) uploadReset();
+  if (upload.items.length) uploadReset();
   autoGrow();
   updateComposerState();
 }
@@ -4553,6 +5171,13 @@ function initSkillsUi() {
   });
 }
 
+function syncTopbarHeight() {
+  const bar = document.querySelector('.topbar');
+  if (!bar) return;
+  const h = Math.ceil(bar.getBoundingClientRect().height || 0);
+  if (h > 0) document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+}
+
 function bindUi() {
   $$('.nav-item', el.nav).forEach((btn) =>
     btn.addEventListener('click', () => {
@@ -4560,6 +5185,15 @@ function bindUi() {
       setView(btn.dataset.view);
     })
   );
+  const rosterTabs = $('#rosterTabs');
+  if (rosterTabs) {
+    $$('[data-roster-tab]', rosterTabs).forEach((btn) =>
+      btn.addEventListener('click', () => {
+        if (btn.dataset.rosterTab !== app.rosterTab) setRosterTab(btn.dataset.rosterTab);
+      })
+    );
+    rosterTabs.addEventListener('keydown', (ev) => handleRovingKeydown(ev, rosterTabs, '[data-roster-tab]'));
+  }
   setupNavTabs();
   setupSegmented(el.taskFilter, '[data-f]');
   if (el.taskTabs) {
@@ -4609,13 +5243,28 @@ function bindUi() {
   }
   if (el.chatVoice) el.chatVoice.addEventListener('click', toggleVoice);
   if (el.replyCancel) el.replyCancel.addEventListener('click', clearReply);
-  const joinView = $('#view-join');
-  if (joinView) {
-    joinView.addEventListener('click', (ev) => {
-      const btn = ev.target instanceof Element ? ev.target.closest('[data-join-copy]') : null;
-      if (btn) onJoinCopyClick(btn);
+  // #joinPage 会在接入页与「AI 成员 → 接入指令」分页间移动复用，事件委托挂在节点本身上
+  const joinPage = $('#joinPage');
+  if (joinPage) {
+    joinPage.addEventListener('click', (ev) => {
+      if (!(ev.target instanceof Element)) return;
+      const helpBtn = ev.target.closest('[data-help-open]');
+      if (helpBtn) {
+        openHelpDrawer();
+        return;
+      }
+      const copyBtn = ev.target.closest('[data-join-copy]');
+      if (copyBtn) onJoinCopyClick(copyBtn);
     });
   }
+  // 角色卡触屏/指针按下时的简短介绍浮层（hover/focus-within 由 CSS 处理）
+  document.addEventListener('pointerdown', (ev) => {
+    const card = ev.target instanceof Element ? ev.target.closest('.join-role-card') : null;
+    $$('.join-role-card.is-intro-open').forEach((c) => {
+      if (c !== card) c.classList.remove('is-intro-open');
+    });
+    if (card && ev.pointerType === 'touch') card.classList.add('is-intro-open');
+  });
   el.chatInput.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey) {
       ev.preventDefault();
@@ -4635,8 +5284,22 @@ function bindUi() {
   $('#btn-rules').addEventListener('click', openRules);
   $('#btn-save').addEventListener('click', openSaveDrawer);
   $('#btn-settings').addEventListener('click', openSettingsDrawer);
+  const btnHelp = $('#btn-help');
+  if (btnHelp) btnHelp.addEventListener('click', openHelpDrawer);
+  el.drawerBody.addEventListener('click', (ev) => {
+    const btn = ev.target instanceof Element ? ev.target.closest('[data-help-copy]') : null;
+    if (btn) onHelpCopyClick(btn);
+  });
   $('#drawerClose').addEventListener('click', closeDrawer);
   el.scrim.addEventListener('click', closeDrawer);
+
+  // 顶部 Toast 位置跟随顶栏实际高度（不遮挡顶栏；视口/字号变化时同步）
+  syncTopbarHeight();
+  const topbar = $('.topbar');
+  if (topbar && typeof ResizeObserver === 'function') {
+    try { new ResizeObserver(syncTopbarHeight).observe(topbar); } catch {}
+  }
+  window.addEventListener('resize', syncTopbarHeight);
 
   el.noteSearch.addEventListener('input', (ev) => {
     app.noteFilter.q = ev.target.value;
@@ -4688,14 +5351,21 @@ async function loadVersion() {
 
 applyFontSize(readStoredFontSize(), { persist: false });
 bindUi();
-app.explicitHash = !!location.hash && !!VIEW_META[location.hash.slice(1)];
-setView(location.hash.slice(1) || 'join');
+{
+  const initial = parseLocationHash();
+  // 启动时 setView 会把默认页写进 #join；刷新后这个默认 hash 不算用户手动切页，
+  // 否则首次态接入成功后无法自动进入指挥聊天。其余非 join 深链仍视为显式指定。
+  app.explicitHash = !!initial.view && initial.view !== 'join';
+  setView(initial.view || 'join', { tab: initial.tab || undefined });
+}
 loadJoinData();
 autoGrow();
 window.addEventListener('hashchange', () => {
-  const hashView = location.hash.slice(1);
-  if (hashView === 'join') app.explicitHash = true;
-  setView(hashView);
+  const parsed = parseLocationHash();
+  if (parsed.view === 'join') app.explicitHash = true;
+  setView(parsed.view || (app.joinLocked ? 'join' : 'join'), {
+    tab: parsed.view === 'roster' ? (parsed.tab || 'members') : undefined,
+  });
 });
 {
   const hint = $('#wsHint');
