@@ -63,6 +63,18 @@ function sha256(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
+/** 发布包中的文本文件统一为 LF，确保 manifest 哈希与 GitHub 上的 Git blob 字节一致（避免 Windows CRLF 导致热更新校验失败） */
+const TEXT_EXTS = new Set(['.js', '.cjs', '.mjs', '.json', '.html', '.css', '.md', '.txt', '.svg']);
+function normalizeReleaseEol(dir) {
+  for (const full of walk(dir)) {
+    if (!TEXT_EXTS.has(path.extname(full).toLowerCase())) continue;
+    const buf = fs.readFileSync(full);
+    const text = buf.toString('utf8');
+    if (!text.includes('\r')) continue;
+    fs.writeFileSync(full, Buffer.from(text.replace(/\r\n?/g, '\n'), 'utf8'));
+  }
+}
+
 /** 生成 release/ 热更新包：业务服务端 bundle + H5 页面 + vt.js + manifest.json */
 async function buildRelease(version) {
   fs.rmSync(RELEASE, { recursive: true, force: true });
@@ -83,6 +95,9 @@ async function buildRelease(version) {
   // 2) 官方接入器与 H5 源码
   fs.copyFileSync(AGENT_VT, path.join(RELEASE_APP, 'vt.js'));
   fs.cpSync(PUBLIC, path.join(RELEASE_APP, 'public'), { recursive: true });
+
+  // 统一 LF 后再计算清单与哈希，防止 Windows CRLF 工作区与 GitHub LF 内容字节不一致
+  normalizeReleaseEol(RELEASE_APP);
 
   // 3) 计算文件清单与 releaseId（内容哈希；只要业务代码/页面/版本变化就会触发更新）
   const files = {};

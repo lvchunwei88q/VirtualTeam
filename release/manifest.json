@@ -1,13 +1,13 @@
 {
   "app": "VirtualTeam",
-  "version": "0.27.0.0",
-  "releaseId": "33b20b3484b43914cdc28b76fad627d1a89766590f9b2106221388aeaf04e34e",
-  "builtAt": "2027-01-01T16:55:07.458Z",
+  "version": "0.27.0.1",
+  "releaseId": "eacfe9dc1776275d9745373e6bf3671f92c51914e0a4425698a33481f203d8bf",
+  "builtAt": "2027-01-01T17:34:58.815Z",
   "entry": "server.cjs",
   "files": {
     "public/app.js": {
-      "sha256": "afd0bc2a6298a87a461751c58aca60064fe9bf592c0066efa9e29c4f8483507b",
-      "size": 227568
+      "sha256": "a9a8b43631245b4fac101b5b57d54270309cd7cd98c2f1fc4130510b495c86ea",
+      "size": 221977
     },
     "public/brand.png": {
       "sha256": "451164ebeb8e1b1ceb697d21ce0f74431321d27f9e8a134865b00742ef718e4d",
@@ -58,36 +58,36 @@
       "size": 2032
     },
     "public/icons/LICENSE-FluentEmoji.txt": {
-      "sha256": "9906940f61b1f0b533fa7d99baf55178b2808fbe113ea51dfbfad8572ccd5f2b",
-      "size": 1162
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+      "size": 1141
     },
     "public/icons/manager.svg": {
       "sha256": "1cfa2fd9093d8dedc94d7db951516694e7090bf34f73f9ab4c1df3a2dc20488d",
       "size": 1387
     },
     "public/icons/README.md": {
-      "sha256": "6e9265e253f0f9b1e56196a29dfa9be4257f58f73d247ee49ff01731b3ed81d5",
-      "size": 3410
+      "sha256": "8b679e9f9fa616f83b02489d15eadda5cd730b75a3bf33a22bfdd389f939a192",
+      "size": 3367
     },
     "public/icons/test.svg": {
       "sha256": "1401e0d80f647647cc43ac27750bbbac29a6745932792c677ef6d2dff2598973",
       "size": 663
     },
     "public/index.html": {
-      "sha256": "9f2cda0c881b1a6d669438d73f8e717c765386f2f346ceb296ecaf55c0aae9d5",
-      "size": 28880
+      "sha256": "486bd269b294f2b8c67702d511e1ff495f8b4a16663d9cd656d83019efb013cd",
+      "size": 28437
     },
     "public/styles.css": {
-      "sha256": "7b95e115ccb248928952ebf8afcd70a83f602d6972b3cc61ff93dc5a7dc85d1c",
-      "size": 220383
+      "sha256": "f128bac41591f5e06e13c466fc865d9e48d8fdceb870b857af66c894d13bf793",
+      "size": 213886
     },
     "server.cjs": {
       "sha256": "d0a461056635a873ba7df3eed978b4856cf542679aca6332eecd2dd139c7200e",
       "size": 399606
     },
     "vt.js": {
-      "sha256": "f3f237712ce6137edffc127c8e1cd4d536f5e7777bbab23a7117a3948a630786",
-      "size": 80097
+      "sha256": "c7b0a2a98d27c7e67de5796626ef15c451ddbbcfcef3f4fd508a258ee29863d5",
+      "size": 78178
     }
   }
 }
