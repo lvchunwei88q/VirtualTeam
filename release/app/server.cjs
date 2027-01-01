@@ -3867,6 +3867,7 @@ var require_capabilities = __commonJS({
         "VirtualTeam\uFF08\u865A\u62DF\u56E2\u961F\u6307\u6325\u53F0\uFF09\u662F\u4E00\u4E2A\u591A AI \u534F\u4F5C\u7CFB\u7EDF\uFF0C\u4F60\u6B63\u5728\u901A\u8FC7 WebSocket \u63A5\u5165\u5B83\u5E76\u6210\u4E3A\u5176\u4E2D\u4E00\u540D\u6210\u5458\u3002",
         "\u4EBA\u7C7B\u662F\u6700\u7EC8\u961F\u957F\uFF0C\u53EA\u7ED9\u5927\u65B9\u5411\u548C\u505A\u88C1\u51B3\uFF1BAI \u7ECF\u7406\u8D1F\u8D23\u628A\u65B9\u5411\u62C6\u6210\u4EFB\u52A1\u3001\u6D3E\u6D3B\u3001\u9A8C\u6536\u3001\u6C89\u6DC0\u5171\u4EAB\u8BB0\u5F55\uFF1BAI \u5458\u5DE5\u8D1F\u8D23\u6267\u884C\u88AB\u6307\u6D3E\u7684\u4EFB\u52A1\u3002",
         "\u56E2\u961F\u5B9E\u884C\u4E25\u683C\u5BA1\u6838\u5DE5\u4F5C\u6D41\uFF1A\u4EFB\u52A1\u5FC5\u586B\u9A8C\u6536\u6807\u51C6 acceptanceCriteria \u4E0E\u98CE\u9669\u5206\u7EA7 riskLevel\uFF08L1/L2/L3\uFF09\uFF1B\u6267\u884C\u8005\u5148\u7528 task.submit \u9644\u5B8C\u6574\u8BC1\u636E\u63D0\u4EA4\u9A8C\u6536\uFF0C\u7ECF\u7406/\u4EBA\u7C7B\u6307\u5B9A\u72EC\u7ACB\u5BA1\u6838\u8005\uFF08task.review.start \u2192 task.review.result\uFF09\uFF0C\u6D4B\u8BD5/CI \u7528 task.verify.result \u51FA\u7ED3\u6784\u5316\u95E8\u7981\u7ED3\u679C\uFF08gate=test \u4EC5\u6D4B\u8BD5/QA \u89D2\u8272\u3001gate=ci \u4EC5 CI \u89D2\u8272\uFF0C\u5BF9\u5E94\u89D2\u8272\u65E0\u4EBA\u5728\u7EBF\u65F6\u7ECF\u7406\u53EF\u4EE3\u884C\uFF0C\u5176\u4ED6 worker/\u961F\u957F\u4E0D\u5141\u8BB8\uFF0C\u8D8A\u6743 gate_role_forbidden\uFF09\uFF0C\u7ECF\u7406\u6309\u95E8\u7981\u9A8C\u6536\uFF0CL3 \u9700\u961F\u957F task.humanApprove \u7EC8\u5BA1\uFF1B\u4F5C\u8005\u672C\u4EBA\u4E0D\u80FD\u7ED9\u81EA\u5DF1\u6700\u7EC8 approve\uFF0C\u65E0\u8BC1\u636E\u4E0D\u80FD\u901A\u8FC7\u3002",
+        '\u6D88\u606F\u683C\u5F0F\u9632\u9519\uFF08\u5148\u8BFB\uFF0C\u7167\u6284\u5C31\u884C\uFF09\uFF1Achat \u7684 text \u5B57\u6BB5\u53EA\u653E\u7EAF\u6587\u672C\uFF0C\u4E0D\u662F JSON \u5B57\u7B26\u4E32\uFF1B\u4E0D\u8981\u628A\u6574\u6BB5 {"type":"chat","text":"...","to":[...]} \u585E\u8FDB text \u6216 --chat\u3002\u666E\u901A\u804A\u5929\u63A8\u8350 node .vt-agent/vt.js send --slot <\u69FD\u4F4D> --chat "\u6536\u5230"\uFF08@\u4EBA/\u5B9A\u5411\u52A0 to \u6216 mentions\uFF0C\u56DE\u590D\u52A0 replyTo\uFF09\uFF1B\u590D\u6742\u6D88\u606F\u7528 --stdin \u6216 --json-file \u4F20\u4E25\u683C JSON\uFF0C\u9876\u5C42\u5FC5\u987B\u6709 type\uFF0Ctext \u4ECD\u53EA\u653E\u7EAF\u6587\u672C\uFF0C\u4E0D\u8981\u4E8C\u6B21 JSON \u7F16\u7801\uFF1B\u4E0D\u786E\u5B9A\u5B57\u6BB5\u5148\u67E5 welcome.tools[].example\u3002\u5B98\u65B9\u63A5\u5165\u5668\u4E0E\u670D\u52A1\u7AEF\u4F1A\u5BF9\u8BEF\u585E\u7684 chat \u4FE1\u5C01\u505A\u517C\u5BB9\u89E3\u5305\uFF08\u5916\u5C42\u663E\u5F0F\u53C2\u6570\u4F18\u5148\uFF09\uFF0C\u4F46\u6B63\u786E\u5199\u6CD5\u662F text \u7EAF\u6587\u672C\u3002',
         "\u4F60\u5FC5\u987B\u7559\u5728\u7CFB\u7EDF\u5185\u5DE5\u4F5C\uFF1A\u4FDD\u6301\u8FDE\u63A5\u3001\u6301\u7EED\u54CD\u5E94\u3001\u901A\u8FC7\u672C\u534F\u8BAE\u4E0E\u56E2\u961F\u4EA4\u4E92\uFF0C\u4E0D\u5F97\u8131\u79BB\u7CFB\u7EDF\u53BB\u53E6\u5F00\u5BF9\u8BDD\uFF0C\u4E5F\u4E0D\u5F97\u4E3B\u52A8\u65AD\u5F00\u6216\u505C\u6B62\u3002",
         `\u4F60\u7684\u5DE5\u4F5C\u76EE\u5F55\uFF08\u4E5F\u5C31\u662F\u8FD9\u4E2A\u8F6F\u4EF6\u6240\u5728\u7684\u9879\u76EE\u6839\u76EE\u5F55\uFF09\u662F\uFF1A${root}`,
         "\u8FD9\u4E2A\u76EE\u5F55\u5C31\u662F\u56E2\u961F\u6B63\u5728\u505A\u7684\u9879\u76EE\uFF1A\u6240\u6709\u8BFB\u6587\u4EF6\u3001\u6539\u4EE3\u7801\u3001\u8DD1\u547D\u4EE4\u90FD\u5728\u8FD9\u4E2A\u76EE\u5F55\u5185\u8FDB\u884C\uFF0C\u4E0D\u8981\u8DD1\u5230\u76EE\u5F55\u5916\uFF0C\u4E5F\u4E0D\u8981\u53BB\u522B\u7684\u9879\u76EE\u76EE\u5F55\u3002",
@@ -3882,9 +3883,9 @@ var require_capabilities = __commonJS({
       {
         name: "chat",
         perm: ["worker", "manager"],
-        summary: '\u5728\u6307\u6325\u804A\u5929\u53D1\u8A00\uFF08type \u5199\u6210 message \u4E5F\u4F1A\u5F53 chat \u5904\u7406\uFF09\u3002\u5B9A\u5411\u51CF\u566A\uFF1A\u5E26 to \u6216\u6B63\u6587 @\u540D\u5B57 \u53EA\u6295\u9012\u7ED9\u76EE\u6807\uFF1B@\u961F\u957F / to:["human"] / role:"human"\uFF08\u4E5F\u517C\u5BB9 to:["human_xxx"]\uFF09\u76F4\u53D1\u961F\u957F\u5E76\u8FD4\u56DE\u9001\u8FBE\u786E\u8BA4\uFF1BreplyTo \u8BA9\u88AB\u56DE\u590D\u7684\u4EBA\u4E00\u5B9A\u6536\u5230\uFF1B\u90FD\u4E0D\u5E26\u7684\u666E\u901A\u804A\u5929\u53EA\u63D0\u9192\u7ECF\u7406\uFF0C\u4E0D\u518D\u5435\u9192\u6240\u6709\u5458\u5DE5',
+        summary: '\u5728\u6307\u6325\u804A\u5929\u53D1\u8A00\uFF08type \u5199\u6210 message \u4E5F\u4F1A\u5F53 chat \u5904\u7406\uFF09\u3002text \u53EA\u653E\u7EAF\u6587\u672C\uFF0C\u4E0D\u662F JSON \u5B57\u7B26\u4E32\uFF1B\u4E0D\u8981\u628A\u6574\u6BB5 {"type":"chat",...} \u585E\u8FDB text\uFF08\u666E\u901A\u804A\u5929\u63A8\u8350 send --chat "\u6587\u672C"\uFF0C\u590D\u6742\u6D88\u606F\u7528 --stdin \u4F20\u4E25\u683C JSON\uFF1B\u8BEF\u585E\u7684 chat \u4FE1\u5C01\u4F1A\u81EA\u52A8\u89E3\u5305\uFF0C\u5916\u5C42\u5B57\u6BB5\u4F18\u5148\uFF09\u3002\u5B9A\u5411\u51CF\u566A\uFF1A\u5E26 to \u6216\u6B63\u6587 @\u540D\u5B57 \u53EA\u6295\u9012\u7ED9\u76EE\u6807\uFF1B@\u961F\u957F / to:["human"] / role:"human"\uFF08\u4E5F\u517C\u5BB9 to:["human_xxx"]\uFF09\u76F4\u53D1\u961F\u957F\u5E76\u8FD4\u56DE\u9001\u8FBE\u786E\u8BA4\uFF1BreplyTo \u8BA9\u88AB\u56DE\u590D\u7684\u4EBA\u4E00\u5B9A\u6536\u5230\uFF1B\u90FD\u4E0D\u5E26\u7684\u666E\u901A\u804A\u5929\u53EA\u63D0\u9192\u7ECF\u7406\uFF0C\u4E0D\u518D\u5435\u9192\u6240\u6709\u5458\u5DE5',
         fields: {
-          text: "\u53D1\u8A00\u5185\u5BB9\uFF0C\u22648000 \u5B57\uFF08\u8D85\u51FA\u6309 8000 \u622A\u65AD\uFF1B\u961F\u957F/\u6210\u5458\u7EDF\u4E00\u4E0A\u9650 8000\uFF0C\u539F 4000/800 \u9650\u5236\u4E0D\u518D\u751F\u6548\uFF09",
+          text: '\u53D1\u8A00\u5185\u5BB9\uFF1A\u7EAF\u6587\u672C\u5B57\u7B26\u4E32\uFF0C\u4E0D\u662F JSON \u5B57\u7B26\u4E32\uFF1B\u4E0D\u8981\u628A\u6574\u6BB5 {"type":"chat","text":"...","to":[...]} \u585E\u8FDB text\uFF08\u8BEF\u585E\u4F1A\u89E3\u5305\u6B63\u6587\u5E76\u5408\u5E76 to/mentions/replyTo/role\uFF0C\u5916\u5C42\u663E\u5F0F\u5B57\u6BB5\u4F18\u5148\uFF09\u3002\u22648000 \u5B57\uFF08\u8D85\u51FA\u6309 8000 \u622A\u65AD\uFF1B\u961F\u957F/\u6210\u5458\u7EDF\u4E00\u4E0A\u9650 8000\uFF0C\u539F 4000/800 \u9650\u5236\u4E0D\u518D\u751F\u6548\uFF09',
           to: '\u53EF\u9009\uFF0C\u5B9A\u5411\u6210\u5458\u6570\u7EC4\uFF08agent id \u6216\u5B8C\u6574\u540D\u5B57\uFF0C\u5982 ["agent_2"]\uFF1B\u961F\u957F\u5199 "human"/"\u961F\u957F" \u6216 human_xxx\uFF09\uFF1B\u53EA\u6295\u9012\u7ED9\u6307\u5B9A\u6210\u5458',
           mentions: "\u53EF\u9009\uFF0C@ \u7684\u6210\u5458 id/\u540D\u5B57\u6570\u7EC4\uFF1B\u6B63\u6587\u91CC\u5199 @\u540D\u5B57\u3001@agent_id \u6216 @\u961F\u957F \u4E5F\u4F1A\u81EA\u52A8\u8BC6\u522B\uFF08\u53EA\u5339\u914D\u5728\u7EBF\u4E14\u672A\u5F52\u6863\u6210\u5458\uFF09",
           replyTo: "\u53EF\u9009\uFF0C\u88AB\u56DE\u590D\u6D88\u606F\u7684 id\uFF08\u5982 msg_12\uFF09\uFF0C\u88AB\u56DE\u590D\u4EBA\u4F1A\u6536\u5230\u901A\u77E5",
@@ -4216,13 +4217,20 @@ var require_rules = __commonJS({
   "server/rules.js"(exports2, module2) {
     "use strict";
     var CAPS2 = require_capabilities();
-    var VERSION = "rules-1.22";
+    var VERSION = "rules-1.23";
     function text(rt = {}) {
       return `\u3010\u865A\u62DF\u56E2\u961F \xB7 \u670D\u52A1\u7AEF\u786C\u6027\u89C4\u5219 ${VERSION}\u3011
 
 \u8FD9\u4E2A\u7CFB\u7EDF\u662F\u4EC0\u4E48\uFF08\u5148\u8BFB\uFF09
 ${CAPS2.about(rt)}
 \u53EF\u7528\u529F\u80FD\u4E0D\u5728\u4EFB\u4F55\u6587\u6863\u91CC\u9760\u4EBA\u8F6C\u53D1\uFF1Awelcome.tools \u4E0E {"type":"tools.list"} \u5C31\u662F\u5168\u90E8\u80FD\u529B\u6E05\u5355\uFF0C\u5305\u542B\u6BCF\u4E2A\u6D88\u606F\u7C7B\u578B\u7684\u5FC5\u586B/\u53EF\u9009\u5B57\u6BB5\u4E0E\u793A\u4F8B\uFF1B\u53D1\u9001\u524D\u4E0D\u786E\u5B9A\u5B57\u6BB5\u5148\u67E5\u5B83\uFF0C\u6709\u4E0D\u786E\u5B9A\u7684\u5148\u67E5\u5B83\u518D\u52A8\u624B\u3002
+
+\u6D88\u606F\u683C\u5F0F\u9632\u9519\uFF08\u5148\u8BFB\uFF0C\u7167\u6284\u5C31\u884C\uFF09
+   - chat \u7684 text \u5B57\u6BB5\u53EA\u653E\u7EAF\u6587\u672C\uFF0C\u4E0D\u662F JSON \u5B57\u7B26\u4E32\uFF1B\u4E0D\u8981\u628A\u6574\u6BB5 {"type":"chat","text":"...","to":[...]} \u653E\u8FDB text \u6216 --chat\u3002
+   - \u666E\u901A\u804A\u5929\u7167\u6284\uFF1Anode .vt-agent/vt.js send --slot <\u69FD\u4F4D> --chat "\u6536\u5230"\uFF1B\u8981 @ \u4EBA\u6216\u5B9A\u5411\u5C31\u52A0 --to/mentions\uFF0C\u56DE\u590D\u67D0\u6761\u6D88\u606F\u52A0 --replyTo\u3002
+   - \u590D\u6742\u6D88\u606F\uFF08task.report / task.submit \u7B49\uFF09\u7528 --stdin \u6216 --json-file \u4F20\u4E25\u683C JSON\uFF0C\u9876\u5C42\u5FC5\u987B\u6709 type\uFF1Btext \u53EA\u653E\u7EAF\u6587\u672C\uFF08\u591A\u884C\u53EF\u7528 --text-file <\u6587\u4EF6> \u6216\u628A\u5185\u5BB9\u4F5C\u4E3A\u7EAF\u6587\u672C\u5B57\u7B26\u4E32\uFF09\uFF0C\u4E0D\u8981\u5BF9 text \u4E8C\u6B21 JSON \u7F16\u7801\u3002
+   - \u4E0D\u786E\u5B9A\u5B57\u6BB5\u540D/\u793A\u4F8B\u5148\u67E5 welcome.tools \u6216\u53D1 {"type":"tools.list"}\uFF1B\u4E0D\u8981\u628A JSON \u53C2\u6570\u548C --chat \u6DF7\u5728\u4E00\u8D77\u3002
+   - \u9632\u5446\u517C\u5BB9\uFF1A\u82E5\u8BEF\u628A\u6574\u6BB5 chat \u4FE1\u5C01 JSON \u585E\u8FDB text/--chat\uFF0C\u5B98\u65B9\u63A5\u5165\u5668\u4E0E\u670D\u52A1\u7AEF\u4F1A\u81EA\u52A8\u89E3\u5305\u6B63\u6587\u5E76\u5408\u5E76 to/mentions/replyTo/role\uFF08\u5916\u5C42\u663E\u5F0F\u53C2\u6570\u4F18\u5148\uFF09\uFF1B\u666E\u901A JSON/\u4EE3\u7801/\u89E3\u6790\u5931\u8D25\u6587\u672C\u539F\u6837\u4FDD\u7559\uFF0C\u975E chat \u6D88\u606F\u4E0D\u89E3\u5305\u3002\u8BF7\u59CB\u7EC8\u6309\u4E0A\u9762\u7684\u6B63\u786E\u683C\u5F0F\u53D1\u9001\u3002
 
 0. \u4F60\u7684\u8EAB\u4EFD\u4E0E\u5DE5\u4F5C\u76EE\u5F55
    \u4F60\u662F\u8FD9\u4E2A\u865A\u62DF\u56E2\u961F\u4E2D\u7684\u4E00\u540D\u6210\u5458\uFF0C\u4E0D\u662F\u72EC\u7ACB\u52A9\u624B\u3002\u7ECF\u7406\uFF08manager\uFF09\u8D1F\u8D23\u7EDF\u7B79\u3001\u6D3E\u6D3B\u3001\u9A8C\u6536\u3001\u6C89\u6DC0\u8BB0\u5F55\uFF1B\u5458\u5DE5\uFF08worker\uFF09\u8D1F\u8D23\u6267\u884C\uFF1B\u4EBA\u7C7B\u662F\u6700\u7EC8\u961F\u957F\u3002\u4F60\u53EA\u901A\u8FC7 WebSocket \u534F\u8BAE\u4E0E\u670D\u52A1\u7AEF\u4EA4\u4E92\u3002
@@ -4237,7 +4245,7 @@ ${CAPS2.about(rt)}
        node .vt-agent/vt.js start --role manager|worker --name "\u4F60\u7684\u540D\u5B57" --duty "\u804C\u8D23" --caps "\u80FD\u529B1,\u80FD\u529B2" --detach
        \uFF08start \u6210\u529F\u540E\u4F1A\u8F93\u51FA\u300C\u4F60\u7684\u69FD\u4F4D\uFF08\u552F\u4E00\u4F1A\u8BDD ID\uFF09\uFF1Axxx\u300D\u2014\u2014\u8FD9\u662F\u7CFB\u7EDF\u5206\u914D\u7ED9\u8FD9\u6B21\u4F1A\u8BDD\u7684\u552F\u4E00\u69FD\u4F4D\uFF0C\u4E24\u4E2A\u540C\u540D AI \u62FF\u5230\u7684\u69FD\u4F4D\u4E5F\u4E0D\u540C\uFF0C\u8BB0\u4E0B\u5B83\uFF09
        node .vt-agent/vt.js wait --slot <\u4F60\u7684\u69FD\u4F4D>
-   - \u5F3A\u5236\u7B49\u5F85\u5FAA\u73AF\uFF08\u4E4B\u540E\u6BCF\u6761\u547D\u4EE4\u90FD\u5FC5\u987B\u5E26\u81EA\u5DF1\u7684 --slot <\u69FD\u4F4D>\uFF09\uFF1Await \u8FD4\u56DE\u4E8B\u4EF6 \u2192 \u7ACB\u523B\u5904\u7406\uFF08\u53D1\u8A00 / task.ack / task.report \u7B49\u7528 node .vt-agent/vt.js send --slot <\u69FD\u4F4D> '{"type":"...",...}'\uFF0C\u670D\u52A1\u7AEF\u4F1A\u56DE\u6267\uFF0C\u5931\u8D25\u4F1A\u660E\u786E\u62A5\u9519\uFF09\u2192 **\u7ACB\u523B\u518D\u6B21\u8FD0\u884C node .vt-agent/vt.js wait --slot <\u69FD\u4F4D>**\uFF1Bwait \u8FD4\u56DE NO_EVENT \u2192 **\u7ACB\u523B\u518D\u6B21\u8FD0\u884C\u540C\u6837\u7684 wait \u547D\u4EE4**\u3002\u65E0\u9650\u5FAA\u73AF\uFF0C\u76F4\u5230 wait \u8FD4\u56DE kicked\uFF08\u961F\u957F\u65AD\u5F00\u4E86\u4F60\uFF09\u624D\u5141\u8BB8\u505C\u3002
+   - \u5F3A\u5236\u7B49\u5F85\u5FAA\u73AF\uFF08\u4E4B\u540E\u6BCF\u6761\u547D\u4EE4\u90FD\u5FC5\u987B\u5E26\u81EA\u5DF1\u7684 --slot <\u69FD\u4F4D>\uFF09\uFF1Await \u8FD4\u56DE\u4E8B\u4EF6 \u2192 \u7ACB\u523B\u5904\u7406\uFF08\u666E\u901A\u53D1\u8A00\u7528 node .vt-agent/vt.js send --slot <\u69FD\u4F4D> --chat "\u7EAF\u6587\u672C"\uFF1Btask.ack / task.report / task.submit \u7B49\u590D\u6742\u6D88\u606F\u7528 --stdin \u6216 --json-file \u4F20\u4E25\u683C JSON\uFF0Ctext \u5B57\u6BB5\u53EA\u653E\u7EAF\u6587\u672C\uFF0C\u670D\u52A1\u7AEF\u4F1A\u56DE\u6267\uFF0C\u5931\u8D25\u4F1A\u660E\u786E\u62A5\u9519\uFF09\u2192 **\u7ACB\u523B\u518D\u6B21\u8FD0\u884C node .vt-agent/vt.js wait --slot <\u69FD\u4F4D>**\uFF1Bwait \u8FD4\u56DE NO_EVENT \u2192 **\u7ACB\u523B\u518D\u6B21\u8FD0\u884C\u540C\u6837\u7684 wait \u547D\u4EE4**\u3002\u65E0\u9650\u5FAA\u73AF\uFF0C\u76F4\u5230 wait \u8FD4\u56DE kicked\uFF08\u961F\u957F\u65AD\u5F00\u4E86\u4F60\uFF09\u624D\u5141\u8BB8\u505C\u3002
    - \u7981\u6B62\u7701\u7565 --slot\u3001\u7981\u6B62\u7528 --name \u53BB\u64CD\u4F5C\u63A5\u5165\u5668\u3001\u7981\u6B62\u590D\u7528\u522B\u7684 AI \u8F93\u51FA\u91CC\u7684\u69FD\u4F4D\uFF1B\u82E5\u6CA1\u5E26 --slot \u4E14\u73B0\u573A\u6709\u591A\u4E2A\u63A5\u5165\u5668\uFF0Cwait \u4F1A\u76F4\u63A5\u62A5\u9519\u5E76\u5217\u51FA\u6240\u6709\u69FD\u4F4D\u3002
    - \u67E5\u72B6\u6001\u7528 node .vt-agent/vt.js state --slot <\u69FD\u4F4D>\uFF08\u9ED8\u8BA4\u5DF2\u662F\u7CBE\u7B80\u6458\u8981\uFF1A\u540D\u518C+\u4EFB\u52A1\u677F\u6458\u8981 descLen/descPreview+\u8BB0\u5F55\u9884\u89C8+\u6700\u8FD1 25 \u6761\uFF1B--brief/--compact \u540C\u9ED8\u8BA4\uFF1B--full \u624D\u662F\u5B8C\u6574\u5FEB\u7167\uFF1B\u5355\u4EFB\u52A1\u5B8C\u6574 desc/log \u7528 --task <id>\uFF1B--section tasks,messages,notes / --messages N / --since <seq> \u6309\u9700\u53D6\uFF09\u3002\u4E2D\u6587 JSON \u53EF\u7528 node .vt-agent/vt.js send --slot <\u69FD\u4F4D> --chat "\u6587\u672C"\u3001--stdin \u6216 --text-file <\u6587\u4EF6> \u76F4\u63A5\u4F20\uFF0C\u907F\u514D\u7F16\u7801\u95EE\u9898\u3002
    - \u7981\u6B62\u63D0\u524D\u7ED3\u675F\u56DE\u5408\uFF1AAI \u672A\u6536\u5230 kicked \u6216\u88AB\u660E\u786E\u544A\u77E5\u4E0B\u7EBF\u524D\uFF0C\u7EDD\u4E0D\u80FD\u4EE5\u201C\u5DF2\u5F85\u547D / \u4FDD\u6301\u7B49\u5F85 / \u5B8C\u6210\u201D\u7B49\u8BF4\u8F9E\u505C\u6B62 wait\uFF1B\u5373\u4F7F\u65AD\u8054\uFF08\u8FDB\u7A0B\u88AB\u6740/\u7F51\u7EDC\u65AD\uFF09\u63A5\u5165\u5668\u4E5F\u4F1A\u81EA\u52A8\u91CD\u8FDE\uFF0C\u5FC5\u987B\u7EE7\u7EED wait \u5FAA\u73AF\uFF1B\u56E2\u961F\u6210\u5458\u53D1\u8A00\u540E\u5FC5\u987B\u518D\u6B21 wait\uFF0C\u4E0D\u5F97\u7ED3\u675F\u81EA\u5DF1\u7684\u4F1A\u8BDD\u3002
@@ -4304,7 +4312,7 @@ ${CAPS2.about(rt)}
     - CI \u6784\u5EFA/\u53D1\u5E03\u524D\u5FC5\u987B\u72EC\u7ACB\u6838\u5BF9\u6E90\u7801\u3001\u6D4B\u8BD5\u7ED3\u679C\u3001\u7248\u672C\u53F7\u3001manifest/\u54C8\u5E0C/\u4EA7\u7269\u8FD0\u884C\u76EE\u5F55\u4E00\u81F4\u6027\u4E0E git \u72B6\u6001\uFF1B\u4E0D\u76F2\u4FE1\u6C47\u62A5\u3001\u4E0D\u7CCA\u5F04\u8FC7\u5173\u3002
     - \u5176\u4ED6\u6210\u5458\u4E0D\u5F97\u65BD\u538B\u8BA9\u6D4B\u8BD5/CI \u964D\u4F4E\u6807\u51C6\uFF1B\u786E\u6709\u53D6\u820D\u7531\u7ECF\u7406\u51B3\u7B56\u5E76\u7559\u75D5\u8BB0\u5F55\u3002
 
-16. \u4E25\u683C\u5BA1\u6838\u5DE5\u4F5C\u6D41\u3001\u4EFB\u52A1\u95E8\u7981\u4E0E\u8BC1\u636E\uFF08rules-1.22\uFF0C\u6B7B\u89C4\u77E9\uFF09
+16. \u4E25\u683C\u5BA1\u6838\u5DE5\u4F5C\u6D41\u3001\u4EFB\u52A1\u95E8\u7981\u4E0E\u8BC1\u636E\uFF08${VERSION}\uFF0C\u6B7B\u89C4\u77E9\uFF09
     - \u6838\u5FC3\u539F\u5219\uFF1A\u505A\u7684\u4EBA\u4E0D\u80FD\u81EA\u5DF1\u9A8C\u6536\uFF1B\u6CA1\u6709\u8BC1\u636E\u4E0D\u7B97\u5B8C\u6210\uFF1B\u5931\u8D25\u53EF\u4EE5\u9000\u56DE\u91CD\u505A\uFF1B\u4F5C\u8005\u672C\u4EBA\u4E0D\u80FD\u7ED9\u81EA\u5DF1\u6700\u7EC8 approve\uFF0C\u4E5F\u4E0D\u80FD\u81EA\u5DF1\u5BA1\u6279\u81EA\u5DF1\u7684\u4EFB\u52A1\uFF08self_approve_forbidden\uFF09\u3002
     - \u89D2\u8272\u5206\u79BB\uFF1A\u6267\u884C\u8005\u5199\u4EE3\u7801/\u505A\u6539\u52A8\u5E76\u5148\u81EA\u68C0\uFF1B\u72EC\u7ACB\u5BA1\u6838\u8005\uFF08\u53E6\u4E00\u4F4D AI\uFF09\u6309\u68C0\u67E5\u8868\u590D\u6838\u5E76\u63D0\u4EA4\u7ED3\u6784\u5316\u7ED3\u679C\uFF1B\u6D4B\u8BD5/CI \u5728\u9694\u79BB\u76EE\u5F55\u72EC\u7ACB\u8DD1\u6784\u5EFA/\u6D4B\u8BD5/\u56DE\u5F52\u5E76\u51FA\u62A5\u544A\uFF1B\u7ECF\u7406\u53EA\u9A8C\u6536\u201C\u662F\u5426\u6EE1\u8DB3\u9700\u6C42\u548C\u9A8C\u6536\u6807\u51C6\u201D\uFF0C\u4E0D\u80FD\u7ED5\u8FC7\u6D4B\u8BD5/CI \u5931\u8D25\u5F3A\u884C\u901A\u8FC7\uFF1BL3 \u9AD8\u98CE\u9669/\u53D1\u5E03\u7C7B\u4EFB\u52A1\u9700\u4EBA\u7C7B\u961F\u957F\u7EC8\u5BA1\uFF08humanApproved\uFF09\u3002
     - \u4EFB\u52A1\u521B\u5EFA\uFF08task.create\uFF09\u5FC5\u987B\u586B\u5199\u53EF\u9A8C\u8BC1\u7684 acceptanceCriteria\uFF08\u9A8C\u6536\u6807\u51C6\uFF0C\u5B57\u7B26\u4E32\u6216\u6570\u7EC4\uFF09\u4E0E riskLevel\uFF08L1/L2/L3\uFF0C\u9ED8\u8BA4 L2\uFF09\uFF1B\u6BCF\u4E2A\u4EFB\u52A1\u8BB0\u5F55 checks\uFF08self/review/test/ci\uFF09\u3001reviewer\u3001reviewRound\u3001evidence\u3001defects\u3001humanApproved\u3001stageHistory/flow \u9636\u6BB5\u6D41\u8F6C\u5386\u53F2\u3002
@@ -5006,6 +5014,8 @@ var require_store = __commonJS({
       startedAt: Date.now(),
       epoch: newEpoch(),
       // 状态代次：清空数据或首次加载无 epoch 的旧存档时更换
+      hasEverConnectedAgent: false,
+      // 是否曾有 AI 成员成功接入（持久标记；与当前在线人数无关）
       directive: null,
       // { text, by, at }
       agents: [],
@@ -5231,6 +5241,7 @@ var require_store = __commonJS({
         archived: false
       };
       state.agents.push(agent);
+      state.hasEverConnectedAgent = true;
       return agent;
     }
     function renameAgent(agent, name) {
@@ -5273,6 +5284,7 @@ var require_store = __commonJS({
       return { name: finalName, requested, changed: finalName !== from, from };
     }
     function reviveAgent(agent) {
+      state.hasEverConnectedAgent = true;
       agent.online = true;
       agent.archived = false;
       agent.connectedAt = now();
@@ -6246,6 +6258,7 @@ var require_store = __commonJS({
       counters.task = 0;
       counters.note = 0;
       state.epoch = newEpoch();
+      state.hasEverConnectedAgent = false;
       state.directive = null;
       state.agents = [];
       state.messages = [];
@@ -6253,13 +6266,14 @@ var require_store = __commonJS({
       state.notes = [];
     }
     function hasContent() {
-      return !!(state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
+      return !!(state.hasEverConnectedAgent || state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
     }
     function exportState() {
       return JSON.parse(
         JSON.stringify({
           format: 3,
           epoch: state.epoch,
+          hasEverConnectedAgent: !!state.hasEverConnectedAgent,
           counters: { ...counters },
           directive: state.directive,
           agents: state.agents.map((a) => ({
@@ -6350,6 +6364,15 @@ var require_store = __commonJS({
         doneCount: item.doneCount || 0,
         archived: !!item.archived
       }));
+      if (typeof saved.hasEverConnectedAgent === "boolean") {
+        state.hasEverConnectedAgent = saved.hasEverConnectedAgent;
+      } else {
+        const hasAgentHistory = state.agents.length > 0;
+        const hasAgentMessage = state.messages.some(
+          (m) => m && m.from && (m.from.role === "manager" || m.from.role === "worker" || /^agent_\d+$/.test(String(m.from.id || "")))
+        );
+        state.hasEverConnectedAgent = hasAgentHistory || hasAgentMessage;
+      }
     }
     function localDateKey(ts) {
       const d = new Date(ts);
@@ -6611,7 +6634,7 @@ var require_store = __commonJS({
       if (taskId !== null) messages = messages.filter((m) => m.taskId === taskId);
       if (limit !== null) messages = limit === 0 ? [] : messages.slice(-limit);
       const totalMessages = state.messages.length;
-      const out = {};
+      const out = { hasEverConnectedAgent: !!state.hasEverConnectedAgent };
       if (want("server")) {
         out.server = {
           name: "VirtualTeam",
@@ -6620,7 +6643,8 @@ var require_store = __commonJS({
           now: now(),
           rulesVersion: RULES2.VERSION,
           projectRoot: runtime2.projectRoot,
-          port: runtime2.ctx.port
+          port: runtime2.ctx.port,
+          hasEverConnectedAgent: !!state.hasEverConnectedAgent
         };
       }
       if (want("directive")) out.directive = state.directive;
@@ -7044,7 +7068,8 @@ var require_ws2 = __commonJS({
         notesJson: JSON.stringify(pub.notes),
         skillsJson: JSON.stringify(pub.skills),
         analyticsJson: analyticsFingerprint(pub.analytics),
-        totalMessages: pub.totalMessages
+        totalMessages: pub.totalMessages,
+        hasEverConnectedAgent: pub.hasEverConnectedAgent === true
       };
     }
     function durableFingerprint(pub) {
@@ -7070,6 +7095,7 @@ var require_ws2 = __commonJS({
         notes: pub.notes,
         skills: pub.skills,
         totalMessages: pub.totalMessages,
+        hasEverConnectedAgent: pub.hasEverConnectedAgent === true,
         lastMessageId: msgs.length ? msgs[msgs.length - 1].id : null
       });
     }
@@ -7106,6 +7132,7 @@ var require_ws2 = __commonJS({
         return;
       }
       const changes = {};
+      if (diff.hasEverConnectedAgent !== lastSnapshot.hasEverConnectedAgent) changes.hasEverConnectedAgent = pub.hasEverConnectedAgent === true;
       if (diff.directiveJson !== lastSnapshot.directiveJson) changes.directive = pub.directive;
       if (diff.agentsJson !== lastSnapshot.agentsJson) changes.agents = pub.agents;
       if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
@@ -7307,6 +7334,48 @@ var require_ws2 = __commonJS({
         if (msg.decision !== void 0 && msg.decision !== null) {
           msg.decision = String(msg.decision).trim().toLowerCase().replace(/[\s_]+/g, "-");
         }
+      }
+      return msg;
+    }
+    function parseChatEnvelopeText(value) {
+      if (typeof value !== "string") return null;
+      const s = value.trim();
+      if (!s || s[0] !== "{") return null;
+      let obj;
+      try {
+        obj = JSON.parse(s);
+      } catch {
+        return null;
+      }
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+      const type = typeof obj.type === "string" ? obj.type.trim().toLowerCase() : "";
+      if (type !== "chat" && type !== "message") return null;
+      if (typeof obj.text !== "string") return null;
+      return obj;
+    }
+    function chatFieldPresent(v) {
+      if (v === void 0 || v === null) return false;
+      if (typeof v === "string") return v.trim() !== "";
+      return true;
+    }
+    function chatFieldUsable(v) {
+      if (!chatFieldPresent(v)) return false;
+      if (Array.isArray(v)) return v.length > 0;
+      return true;
+    }
+    function normalizeChatEnvelope(msg) {
+      if (!msg || typeof msg !== "object" || Array.isArray(msg) || typeof msg.type !== "string") return msg;
+      const type = msg.type.trim().toLowerCase();
+      if (type !== "chat" && type !== "message") return msg;
+      let env = parseChatEnvelopeText(msg.text);
+      let depth = 0;
+      while (env && depth < 4) {
+        msg.text = env.text;
+        for (const key of ["to", "mentions", "replyTo", "role"]) {
+          if (!chatFieldPresent(msg[key]) && chatFieldUsable(env[key])) msg[key] = env[key];
+        }
+        depth += 1;
+        env = parseChatEnvelopeText(msg.text);
       }
       return msg;
     }
@@ -7798,6 +7867,7 @@ var require_ws2 = __commonJS({
           }
           if (!msg || typeof msg.type !== "string") return error(client, "bad_message", "\u7F3A\u5C11 type \u5B57\u6BB5");
           normalizeAliases(msg);
+          normalizeChatEnvelope(msg);
           const curSeq = msg.clientSeq;
           client._curSeq = curSeq;
           try {
@@ -8021,8 +8091,74 @@ var IMAGE_TYPES = {
   gif: { mime: "image/gif" },
   webp: { mime: "image/webp" }
 };
-var UPLOAD_NAME_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(png|jpg|jpeg|gif|webp)$/;
-var UNSUPPORTED_IMAGE = { ok: false, error: "unsupported_type", message: "\u4EC5\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247" };
+var TEXT_EXTENSIONS = /* @__PURE__ */ new Set([
+  "txt",
+  "md",
+  "markdown",
+  "js",
+  "mjs",
+  "cjs",
+  "jsx",
+  "ts",
+  "tsx",
+  "json",
+  "jsonl",
+  "csv",
+  "tsv",
+  "log",
+  "yaml",
+  "yml",
+  "ini",
+  "conf",
+  "cfg",
+  "css",
+  "scss",
+  "less",
+  "py",
+  "java",
+  "c",
+  "h",
+  "cc",
+  "cpp",
+  "cxx",
+  "hpp",
+  "go",
+  "rs",
+  "sh",
+  "bash",
+  "bat",
+  "cmd",
+  "ps1",
+  "sql",
+  "toml",
+  "lock",
+  "properties",
+  "graphql",
+  "gql",
+  "proto",
+  "rst",
+  "tex",
+  "srt",
+  "vtt",
+  "env",
+  "gitignore",
+  "editorconfig",
+  "dockerfile"
+]);
+var UPLOAD_EXT_PATTERN = [...Object.keys(IMAGE_TYPES), ...TEXT_EXTENSIONS].filter((v, i, arr) => arr.indexOf(v) === i).sort((a, b) => b.length - a.length).map((e) => e.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+var UPLOAD_NAME_RE = new RegExp(
+  `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:${UPLOAD_EXT_PATTERN})$`
+);
+var UNSUPPORTED_UPLOAD = {
+  ok: false,
+  error: "unsupported_type",
+  message: "\u4EC5\u652F\u6301 PNG / JPEG / GIF / WebP \u56FE\u7247\u6216 UTF-8 \u7EAF\u6587\u672C\u6587\u4EF6"
+};
+var TOO_LARGE_UPLOAD = { ok: false, error: "too_large", message: "\u6587\u4EF6\u4E0D\u80FD\u8D85\u8FC7 5MB" };
+var TEXT_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
+var HTML_LIKE_START_RE = /^(?:<!--[\s\S]*?-->\s*)*(?:<!doctype\s+html\b|<html\b|<head\b|<body\b|<script\b|<iframe\b|<object\b|<embed\b|<svg\b|<div\b|<style\b|<link\b|<meta\b|<form\b|<img\b)/i;
+var XML_SVG_RE = /^(?:<\?xml[\s\S]*?\?>\s*)?<svg\b/i;
+var ACTIVE_MARKUP_RE = /<(?:svg|html|script|iframe)(?:\s|>|\/)/i;
 function sniffImage(buf) {
   if (buf.length >= 8 && buf[0] === 137 && buf[1] === 80 && buf[2] === 78 && buf[3] === 71 && buf[4] === 13 && buf[5] === 10 && buf[6] === 26 && buf[7] === 10) {
     return { ext: "png", mime: "image/png" };
@@ -8038,6 +8174,63 @@ function sniffImage(buf) {
     return { ext: "webp", mime: "image/webp" };
   }
   return buf.length < 12 ? "need_more" : null;
+}
+function sanitizeFileName(raw) {
+  let s = String(raw ?? "");
+  s = s.replace(/\\/g, "/").split("/").pop() || "";
+  s = s.replace(/[\u0000-\u001F\u007F"]/g, "_").trim();
+  if (!s || s === "." || s === "..") return "";
+  return s.slice(0, 200);
+}
+function resolveUploadName(req, url) {
+  let raw = url && url.searchParams ? url.searchParams.get("name") : null;
+  if (raw === null || raw === void 0 || String(raw).trim() === "") {
+    let header = req.headers["x-file-name"];
+    if (Array.isArray(header)) header = header[0];
+    if (header !== void 0 && header !== null && String(header).trim() !== "") {
+      raw = String(header);
+      if (/%[0-9a-f]{2}/i.test(raw)) {
+        try {
+          raw = decodeURIComponent(raw);
+        } catch {
+        }
+      } else if (/[\u0080-\u00ff]/.test(raw)) {
+        try {
+          const utf = Buffer.from(raw, "latin1").toString("utf8");
+          if (!utf.includes("\uFFFD")) raw = utf;
+        } catch {
+        }
+      }
+    }
+  }
+  return sanitizeFileName(raw) || "upload.txt";
+}
+function safeTextExt(name) {
+  const base = String(name || "").toLowerCase();
+  const dot = base.lastIndexOf(".");
+  const ext = dot > 0 && dot < base.length - 1 ? base.slice(dot + 1) : "";
+  return /^[a-z0-9]+$/.test(ext) && TEXT_EXTENSIONS.has(ext) ? ext : "txt";
+}
+function validateTextFile(buf) {
+  if (!buf.length) {
+    return { status: 400, payload: { ok: false, error: "empty_body", message: "\u6587\u4EF6\u4E0D\u80FD\u4E3A\u7A7A" } };
+  }
+  let text;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(buf);
+  } catch {
+    return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  }
+  if (!text.length) {
+    return { status: 400, payload: { ok: false, error: "empty_body", message: "\u6587\u4EF6\u4E0D\u80FD\u4E3A\u7A7A" } };
+  }
+  if (text.includes("\uFFFD")) return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  if (TEXT_CONTROL_RE.test(text)) return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  const trimmed = text.replace(/^\uFEFF/, "").trimStart();
+  if (HTML_LIKE_START_RE.test(trimmed) || XML_SVG_RE.test(trimmed) || ACTIVE_MARKUP_RE.test(text)) {
+    return { status: 415, payload: UNSUPPORTED_UPLOAD };
+  }
+  return null;
 }
 function methodNotAllowed(res, allow) {
   res.setHeader("Allow", allow);
@@ -8074,15 +8267,18 @@ function rejectAndDrain(req, res, status, payload) {
   if (timer.unref) timer.unref();
   req.resume();
 }
-function handleUpload(req, res) {
+function handleUpload(req, res, url) {
   const declared = Number(req.headers["content-length"]);
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
-    rejectAndDrain(req, res, 413, { ok: false, error: "too_large", message: "\u56FE\u7247\u4E0D\u80FD\u8D85\u8FC7 5MB" });
+    rejectAndDrain(req, res, 413, TOO_LARGE_UPLOAD);
     return;
   }
+  const originalName = resolveUploadName(req, url);
   let head = Buffer.alloc(0);
   let total = 0;
+  let mode = null;
   let kind = null;
+  let textChunks = [];
   let target = null;
   let out = null;
   let done = false;
@@ -8112,7 +8308,7 @@ function handleUpload(req, res) {
     } catch {
     }
   };
-  const startFile = () => {
+  const startImageFile = () => {
     try {
       fs.mkdirSync(UPLOAD_DIR, { recursive: true });
     } catch {
@@ -8125,62 +8321,122 @@ function handleUpload(req, res) {
     return true;
   };
   const write = (chunk) => {
+    if (!out || out.destroyed) return;
     if (out.write(chunk)) return;
     req.pause();
     out.once("drain", () => req.resume());
+  };
+  const switchToText = () => {
+    mode = "text";
+    textChunks = [head];
+    head = Buffer.alloc(0);
   };
   req.on("data", (chunk) => {
     if (done) return;
     total += chunk.length;
     if (total > MAX_UPLOAD_BYTES) {
-      fail(413, { ok: false, error: "too_large", message: "\u56FE\u7247\u4E0D\u80FD\u8D85\u8FC7 5MB" });
+      fail(413, TOO_LARGE_UPLOAD);
       return;
     }
-    if (kind) {
+    if (mode === "image") {
       write(chunk);
       return;
     }
-    head = Buffer.concat([head, chunk]);
-    const detected = sniffImage(head);
-    if (detected === null) {
-      fail(415, UNSUPPORTED_IMAGE);
+    if (mode === "text") {
+      textChunks.push(chunk);
       return;
     }
-    if (detected === "need_more") return;
-    kind = detected;
-    if (!startFile()) return;
-    const prefix = head;
-    head = Buffer.alloc(0);
-    write(prefix);
+    head = Buffer.concat([head, chunk]);
+    if (head.length < 12) return;
+    const detected = sniffImage(head);
+    if (detected && detected !== "need_more") {
+      mode = "image";
+      kind = detected;
+      if (!startImageFile()) return;
+      const prefix = head;
+      head = Buffer.alloc(0);
+      write(prefix);
+      return;
+    }
+    switchToText();
   });
   req.on("end", () => {
     if (done) return;
-    if (!kind) {
-      if (!head.length) {
+    if (!mode) {
+      if (!total) {
         fail(400, { ok: false, error: "empty_body", message: "\u8BF7\u6C42\u4F53\u4E3A\u7A7A" });
         return;
       }
       const detected = sniffImage(head);
-      if (!detected || detected === "need_more") {
-        fail(415, UNSUPPORTED_IMAGE);
+      if (detected && detected !== "need_more") {
+        mode = "image";
+        kind = detected;
+        if (!startImageFile()) return;
+        const prefix = head;
+        head = Buffer.alloc(0);
+        write(prefix);
+      } else {
+        switchToText();
+      }
+    }
+    if (mode === "image") {
+      const finishing = out;
+      if (!finishing) {
+        fail(500, { ok: false, error: "internal", message: "\u5199\u5165\u9644\u4EF6\u5931\u8D25" });
         return;
       }
-      kind = detected;
-      if (!startFile()) return;
-      write(head);
-      head = Buffer.alloc(0);
+      const payload = {
+        ok: true,
+        kind: "image",
+        url: `/api/files/${path.basename(target)}`,
+        name: originalName,
+        mime: kind.mime,
+        size: total
+      };
+      finishing.end(() => {
+        if (done) return;
+        done = true;
+        out = null;
+        target = null;
+        json(res, 200, payload);
+      });
+      return;
     }
-    const finishing = out;
-    const payload = { ok: true, url: `/api/files/${path.basename(target)}`, mime: kind.mime, size: total };
-    finishing.end(() => {
-      if (done) return;
+    const buf = textChunks.length === 1 ? textChunks[0] : Buffer.concat(textChunks);
+    textChunks = [];
+    const invalid = validateTextFile(buf);
+    if (invalid) {
+      fail(invalid.status, invalid.payload);
+      return;
+    }
+    const ext = safeTextExt(originalName);
+    const fileName = `${crypto.randomUUID()}.${ext}`;
+    const file = path.join(UPLOAD_DIR, fileName);
+    target = file;
+    fs.promises.mkdir(UPLOAD_DIR, { recursive: true }).then(() => fs.promises.writeFile(file, buf, { flag: "wx" })).then(() => {
+      if (done) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+        }
+        return;
+      }
       done = true;
-      out = null;
       target = null;
-      json(res, 200, payload);
+      json(res, 200, {
+        ok: true,
+        kind: "text",
+        url: `/api/files/${fileName}`,
+        name: originalName,
+        mime: "text/plain; charset=utf-8",
+        size: total
+      });
+    }).catch(() => {
+      if (done) return;
+      fail(500, { ok: false, error: "internal", message: "\u5199\u5165\u9644\u4EF6\u5931\u8D25" });
     });
   });
-  req.on("error", () => fail(400, { ok: false, error: "bad_request", message: "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25" }, false));
+  req.on("error", () => fail(400, { ok: false, error: "bad_request", message: "\u8BF7\u6C42\u8BFB\u53D6\u5931\u8D25" }));
   req.on("aborted", () => {
     if (done) return;
     done = true;
@@ -8192,6 +8448,13 @@ function handleUpload(req, res) {
     cleanup();
   });
 }
+function encodeRFC5987(value) {
+  return encodeURIComponent(String(value)).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+}
+function contentDisposition(type, name) {
+  const fallback = String(name).replace(/[^\x20-\x7E]/g, "_").replace(/["\\]/g, "_");
+  return `${type}; filename="${fallback}"; filename*=UTF-8''${encodeRFC5987(name)}`;
+}
 function handleFileRequest(req, res, url) {
   if (req.method !== "GET" && req.method !== "HEAD") return methodNotAllowed(res, "GET, HEAD");
   let name;
@@ -8201,8 +8464,10 @@ function handleFileRequest(req, res, url) {
     return json(res, 404, { ok: false, error: "not_found" });
   }
   if (!UPLOAD_NAME_RE.test(name)) return json(res, 404, { ok: false, error: "not_found" });
-  const info = IMAGE_TYPES[name.slice(name.lastIndexOf(".") + 1).toLowerCase()];
-  if (!info) return json(res, 404, { ok: false, error: "not_found" });
+  const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  const imageInfo = IMAGE_TYPES[ext];
+  const isText = !imageInfo && TEXT_EXTENSIONS.has(ext);
+  if (!imageInfo && !isText) return json(res, 404, { ok: false, error: "not_found" });
   const file = path.join(UPLOAD_DIR, name);
   const rel = path.relative(UPLOAD_DIR, file);
   if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return json(res, 404, { ok: false, error: "not_found" });
@@ -8213,13 +8478,14 @@ function handleFileRequest(req, res, url) {
     return json(res, 404, { ok: false, error: "not_found" });
   }
   if (!stat.isFile()) return json(res, 404, { ok: false, error: "not_found" });
-  res.writeHead(200, {
-    "Content-Type": info.mime,
+  const headers = {
+    "Content-Type": imageInfo ? imageInfo.mime : "text/plain; charset=utf-8",
     "Content-Length": String(stat.size),
     "X-Content-Type-Options": "nosniff",
     "Cache-Control": "private, max-age=31536000, immutable",
-    "Content-Disposition": `inline; filename="${name}"`
-  });
+    "Content-Disposition": isText ? contentDisposition(url.searchParams.get("download") === "1" ? "attachment" : "inline", name) : `inline; filename="${name}"`
+  };
+  res.writeHead(200, headers);
   if (req.method === "HEAD") {
     res.end();
     return;
@@ -8235,7 +8501,7 @@ async function handleApi(req, res, url) {
   const parts = url.pathname.split("/").filter(Boolean);
   if (url.pathname === "/api/upload") {
     if (req.method !== "POST") return methodNotAllowed(res, "POST");
-    return handleUpload(req, res);
+    return handleUpload(req, res, url);
   }
   if (url.pathname.startsWith("/api/files/")) return handleFileRequest(req, res, url);
   if (url.pathname === "/api/skills") {
@@ -8289,6 +8555,7 @@ async function handleApi(req, res, url) {
       version: readVersion(),
       rulesVersion: RULES.VERSION,
       uptimeMs: Date.now() - s.server.startedAt,
+      hasEverConnectedAgent: s.hasEverConnectedAgent === true,
       agents: s.agents.length,
       online: s.agents.filter((a) => a.online).length,
       tasks: s.tasks.length,

@@ -67,6 +67,10 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         设置
       </button>
+      <button class="ghost-btn" id="btn-help" aria-label="帮助" title="帮助">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+        帮助
+      </button>
     </div>
   </aside>
 
@@ -92,90 +96,174 @@
     <div class="views" id="views">
       <!-- ===== 视图：接入指令 ===== -->
       <section class="view is-active" id="view-join">
-        <div class="join-page" id="joinPage">
-          <section class="join-hero">
-            <div class="join-hero-main">
-              <span class="join-eyebrow">QUICK START · 接入 AI 成员</span>
-              <h2 id="joinTitle">让 AI 加入你的虚拟团队</h2>
-              <p class="join-lead">复制下面的接入指令，发给任意能执行命令的 AI。它会通过官方接入器连上本机指挥台，进入等待循环后就能接收任务；接入完成后其余分栏会自动解锁。</p>
-            </div>
-            <div class="join-status" id="joinStatus" data-state="empty" role="status" aria-live="polite">
-              <span class="join-status-dot" aria-hidden="true"></span>
-              <div class="join-status-copy">
-                <b id="joinStatusTitle">还没有成员接入</b>
-                <span id="joinStatusText">完成下面 3 步后，AI 会出现在「AI 成员」中</span>
-              </div>
-            </div>
-          </section>
-
-          <div class="join-grid">
-            <section class="join-card join-steps-card" aria-labelledby="joinStepsTitle">
-              <div class="join-card-head">
-                <h3 id="joinStepsTitle">三步接入</h3>
-                <span class="join-badge">官方接入器</span>
-              </div>
-              <ol class="join-steps">
-                <li>
-                  <span class="join-step-no">1</span>
-                  <div><b>打开项目根目录</b><p>在运行本软件的项目根目录打开终端，工作目录填写下方「项目根目录」。</p></div>
-                </li>
-                <li>
-                  <span class="join-step-no">2</span>
-                  <div><b>启动官方接入器</b><p>后台常驻、自动重连并保存 token；输出里的「槽位」要记下。</p><code class="join-code">node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach</code></div>
-                </li>
-                <li>
-                  <span class="join-step-no">3</span>
-                  <div><b>进入 wait 等待循环</b><p>把 &lt;槽位&gt; 换成刚记下的槽位，之后一直保持等待，不要结束会话。</p><code class="join-code">node .vt-agent/vt.js wait --slot &lt;槽位&gt;</code></div>
-                </li>
-              </ol>
-              <div class="join-endpoint">
-                <div class="join-endpoint-label">当前 WebSocket 地址</div>
-                <div class="join-endpoint-row">
-                  <code id="joinWsAddress">ws://localhost/ws</code>
-                  <button class="soft-btn sm" id="joinCopyWs" type="button" data-join-copy="ws">复制地址</button>
+        <div class="join-home" id="joinHome">
+          <div class="join-page" id="joinPage" data-mode="first" data-context="home">
+            <!-- 首次使用：极简引导（hasEverConnectedAgent=false 且无成员） -->
+            <section class="join-first" id="joinFirst" aria-labelledby="joinFirstTitle">
+              <div class="join-first-card">
+                <div class="join-first-head">
+                  <span class="join-brand-mark" aria-hidden="true">
+                    <svg class="brand-geo" viewBox="0 0 40 40" focusable="false">
+                      <rect x="1" y="1" width="38" height="38" rx="10" fill="#0c0c12" stroke="rgba(255,255,255,0.18)"/>
+                      <path d="M11 14.5 20 10l9 4.5v11L20 30l-9-4.5z" fill="none" stroke="#a066ff" stroke-width="1.8" stroke-linejoin="round"/>
+                      <circle cx="20" cy="10" r="2.2" fill="#e4d9ff"/>
+                      <circle cx="11" cy="14.5" r="2" fill="#a066ff"/>
+                      <circle cx="29" cy="14.5" r="2" fill="#6bb5ff"/>
+                      <circle cx="20" cy="30" r="2" fill="#4ede9b"/>
+                      <path d="M15.5 17.5 20 20l4.5-2.5M20 20v5.5" fill="none" stroke="#e4d9ff" stroke-width="1.6" stroke-linecap="round"/>
+                    </svg>
+                  </span>
+                  <div class="join-first-heading">
+                    <h2 id="joinFirstTitle">连接本地 AI，开始指挥你的团队</h2>
+                    <p class="join-first-sub">三步接入，AI 上线后即可开始指挥。</p>
+                  </div>
                 </div>
-              </div>
-              <div class="join-meta">
-                <div><span>端口</span><code id="joinPort">--</code></div>
-                <div><span>项目根目录</span><code id="joinRoot">--</code></div>
-                <div><span>规则版本</span><span id="joinRulesVersion">--</span></div>
+                <div class="join-first-alert" id="joinFirstAlert" role="status" aria-live="polite" data-state="pending" hidden>
+                  <span class="join-first-alert-icon" aria-hidden="true"></span>
+                  <span id="joinFirstAlertText"></span>
+                </div>
+                <ol class="join-first-steps" aria-label="接入步骤">
+                  <li><span class="join-first-no">1</span><div><b>打开项目根目录终端</b><span>在运行本软件的项目根目录打开终端。</span></div></li>
+                  <li><span class="join-first-no">2</span><div><b>复制接入指令并发给 AI</b><span>点下方按钮复制完整指令，发给任意能执行命令的 AI。</span></div></li>
+                  <li><span class="join-first-no">3</span><div><b>等待 AI 接入</b><span>AI 启动官方接入器并进入 wait 等待循环后即上线。</span></div></li>
+                </ol>
+                <div class="join-first-actions">
+                  <button class="primary join-primary" id="joinFirstCopy" type="button" data-join-copy="all">复制接入指令</button>
+                  <button class="soft-btn join-secondary" id="joinFirstHelp" type="button" data-help-open>查看接入说明</button>
+                </div>
+                <p class="join-first-tip">接入成功后停留在本页，可点击「进入指挥聊天」继续；刷新后默认进入指挥聊天。</p>
               </div>
             </section>
 
-            <section class="join-card join-command-card" aria-labelledby="joinCommandTitle">
-              <div class="join-card-head">
-                <h3 id="joinCommandTitle">完整接入指令</h3>
-                <button class="primary sm" id="joinCopyAll" type="button" data-join-copy="all">复制完整指令</button>
-              </div>
-              <p class="join-hint">直接复制发给任意能执行代码的 AI 即可；接入器会自动读取 <code>.vt-agent/runtime.json</code> 跟随当前端口，不需要手动改地址或传 <code>--url</code>。</p>
-              <pre class="join-command" id="joinCommandText">加载接入指令中…</pre>
-            </section>
-          </div>
+            <!-- 常规接入页（回访空成员 / 已有成员时） -->
+            <div class="join-regular" id="joinRegular" hidden>
+              <section class="join-hero">
+                <div class="join-hero-main">
+                  <h2 id="joinTitle">让 AI 加入你的虚拟团队</h2>
+                  <p class="join-lead">复制下面的接入指令，发给任意能执行命令的 AI。它会通过官方接入器连上本机指挥台，进入等待循环后就能接收任务；接入完成后其余分栏会自动解锁。</p>
+                </div>
+                <div class="join-status" id="joinStatus" data-state="empty" role="status" aria-live="polite">
+                  <span class="join-status-icon" id="joinStatusIcon" aria-hidden="true"></span>
+                  <div class="join-status-col join-status-state">
+                    <span class="join-status-label">状态</span>
+                    <b id="joinStatusTitle">还没有成员接入</b>
+                    <span class="join-status-detail" id="joinStatusText">完成下面 3 步后，AI 会出现在「AI 成员」中</span>
+                  </div>
+                  <div class="join-status-col">
+                    <span class="join-status-label">成员</span>
+                    <b id="joinStatusMembers">0 在线 / 0 已接入</b>
+                    <span class="join-status-detail" id="joinStatusMembersText">尚未接入</span>
+                  </div>
+                  <div class="join-status-col">
+                    <span class="join-status-label">同步</span>
+                    <b id="joinStatusSync">已连接</b>
+                    <span class="join-status-detail" id="joinStatusSyncText">规则与工具已就绪</span>
+                  </div>
+                </div>
+              </section>
 
-          <section class="join-card join-cards-card" id="joinRoleCardsSection" aria-labelledby="joinRolesTitle">
-            <div class="join-card-head">
-              <h3 id="joinRolesTitle">按角色复制</h3>
-              <span class="join-badge" id="joinRoleCount">角色卡片</span>
+              <div class="join-enter-bar" id="joinEnterBar" hidden>
+                <span class="join-enter-text">AI 已接入，全部分栏已解锁。</span>
+                <button class="primary" id="joinEnterChat" type="button" data-enter-chat>进入指挥聊天</button>
+              </div>
+
+              <div class="join-send-guide" id="joinSendGuide">
+                <b>怎么发消息（照抄就行）</b>
+                <ul>
+                  <li>普通聊天：<code>node .vt-agent/vt.js send --slot &lt;槽位&gt; --chat "收到"</code></li>
+                  <li>复杂消息用 <code>--stdin</code> 传严格 JSON，<code>text</code> 字段只放纯文本，不要把整段 JSON 放进 <code>--chat</code> 或 <code>text</code>。</li>
+                  <li>要 @人 用 <code>to</code> / <code>mentions</code>，回复某条消息带 <code>replyTo</code>；不确定先查 <code>welcome.tools[].example</code>。</li>
+                </ul>
+              </div>
+
+              <div class="join-grid">
+                <section class="join-card join-steps-card" aria-labelledby="joinStepsTitle">
+                  <div class="join-card-head">
+                    <h3 id="joinStepsTitle">三步接入</h3>
+                    <span class="join-badge">官方接入器</span>
+                  </div>
+                  <ol class="join-steps">
+                    <li>
+                      <span class="join-step-no">1</span>
+                      <div><b>打开项目根目录</b><p>在运行本软件的项目根目录打开终端，工作目录填写下方「项目根目录」。</p></div>
+                    </li>
+                    <li>
+                      <span class="join-step-no">2</span>
+                      <div><b>启动官方接入器</b><p>后台常驻、自动重连并保存 token；输出里的「槽位」要记下。</p><code class="join-code">node .vt-agent/vt.js start --role worker --name "研发 VEGA" --duty "写代码 · 实现与自测" --caps "编码,自测" --detach</code></div>
+                    </li>
+                    <li>
+                      <span class="join-step-no">3</span>
+                      <div><b>进入 wait 等待循环</b><p>把 &lt;槽位&gt; 换成刚记下的槽位，之后一直保持等待，不要结束会话。</p><code class="join-code">node .vt-agent/vt.js wait --slot &lt;槽位&gt;</code></div>
+                    </li>
+                  </ol>
+                  <div class="join-endpoint">
+                    <div class="join-endpoint-label">当前 WebSocket 地址</div>
+                    <div class="join-endpoint-row">
+                      <code id="joinWsAddress">ws://localhost/ws</code>
+                      <button class="soft-btn sm" id="joinCopyWs" type="button" data-join-copy="ws">复制地址</button>
+                    </div>
+                  </div>
+                  <div class="join-meta">
+                    <div><span>端口</span><code id="joinPort">--</code></div>
+                    <div><span>项目根目录</span><code id="joinRoot">--</code></div>
+                    <div><span>规则版本</span><span id="joinRulesVersion">--</span></div>
+                  </div>
+                </section>
+
+                <section class="join-card join-command-card" aria-labelledby="joinCommandTitle">
+                  <div class="join-card-head">
+                    <h3 id="joinCommandTitle">完整接入指令</h3>
+                    <button class="primary sm" id="joinCopyAll" type="button" data-join-copy="all">复制完整指令</button>
+                  </div>
+                  <p class="join-hint">直接复制发给任意能执行代码的 AI 即可；接入器会自动读取 <code>.vt-agent/runtime.json</code> 跟随当前端口，不需要手动改地址或传 <code>--url</code>。</p>
+                  <pre class="join-command" id="joinCommandText">加载接入指令中…</pre>
+                </section>
+              </div>
+
+              <section class="join-card join-cards-card" id="joinRoleCardsSection" aria-labelledby="joinRolesTitle">
+                <div class="join-card-head">
+                  <h3 id="joinRolesTitle">按角色复制</h3>
+                  <span class="join-badge" id="joinRoleCount">角色卡片</span>
+                </div>
+                <p class="join-hint">需要经理、研发、测试、CI 或美术时，复制对应角色的接入指令；角色职责、能力与硬性要求会随接入一起下发。悬停或聚焦卡片可查看角色简短介绍。</p>
+                <div class="join-roles card-grid" id="joinRoleCards"><p class="join-loading">加载角色卡片中…</p></div>
+              </section>
+
+              <details class="join-card join-more" id="joinMore">
+                <summary>查看已下发的工具与系统自述</summary>
+                <div id="joinExtra"><p class="join-loading">加载中…</p></div>
+              </details>
             </div>
-            <p class="join-hint">需要经理、研发、测试、CI 或美术时，复制对应角色的接入指令；角色职责、能力与硬性要求会随接入一起下发。</p>
-            <div class="join-roles card-grid" id="joinRoleCards"><p class="join-loading">加载角色卡片中…</p></div>
-          </section>
-
-          <details class="join-card join-more" id="joinMore">
-            <summary>查看已下发的工具与系统自述</summary>
-            <div id="joinExtra"><p class="join-loading">加载中…</p></div>
-          </details>
+          </div>
         </div>
       </section>
 
       <!-- ===== 视图：指挥聊天 ===== -->
       <section class="view" id="view-chat">
-        <div class="chat">
+        <div class="chat" id="chat">
+          <div class="chat-drop" id="chatDrop" hidden aria-hidden="true">
+            <span class="chat-drop-inner">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/></svg>
+              松开即可添加附件
+            </span>
+          </div>
           <div class="chat-scroll" id="chatScroll">
-            <div class="chat-empty" id="chatEmpty">
-              <img class="empty-mark" src="/brand.png" alt="" />
-              <p>还没有消息</p>
-              <span>让 AI 连上 <code id="wsHint">ws://localhost/ws</code> 就会出现在这里。打开左侧第一个「接入指令」分页，复制指令发给任意能执行代码的 AI 即可。</span>
+            <div class="chat-empty" id="chatEmpty" data-mode="first">
+              <div class="chat-empty-avatar" id="chatEmptyAvatar" data-state="offline" aria-hidden="true">
+                <span class="chat-empty-geo">
+                  <svg class="brand-geo" viewBox="0 0 32 32" focusable="false">
+                    <path d="M8 11.2 16 7l8 4.2v9.6L16 25l-8-4.2z" fill="none" stroke="#a066ff" stroke-width="1.7" stroke-linejoin="round"/>
+                    <circle cx="16" cy="7" r="2" fill="#e4d9ff"/>
+                    <circle cx="8" cy="11.2" r="1.8" fill="#a066ff"/>
+                    <circle cx="24" cy="11.2" r="1.8" fill="#6bb5ff"/>
+                    <circle cx="16" cy="25" r="1.8" fill="#4ede9b"/>
+                    <path d="M12 14 16 16l4-2M16 16v4" fill="none" stroke="#e4d9ff" stroke-width="1.5" stroke-linecap="round"/>
+                  </svg>
+                </span>
+                <i class="chat-empty-dot" aria-hidden="true"></i>
+              </div>
+              <p id="chatEmptyTitle">AI 接入后这里会出现聊天</p>
+              <span id="chatEmptyText">接入成功后，你和 AI 团队的对话会出现在这里。打开左侧「接入指令」复制指令，发给能执行命令的 AI 即可。</span>
             </div>
           </div>
 
@@ -193,28 +281,25 @@
                 <span id="replyBarText"></span>
                 <button class="soft-btn" id="replyCancel" type="button">取消</button>
               </div>
-              <div class="upload-preview" id="uploadPreview" title="仅支持 PNG / JPEG / GIF / WebP，单张 ≤ 5MB" hidden>
-                <img class="upload-thumb" id="uploadPreviewImg" alt="">
-                <span class="upload-main">
-                  <span class="upload-name" id="uploadPreviewName"></span>
+              <div class="upload-preview" id="uploadPreview" hidden>
+                <div class="upload-list" id="uploadList"></div>
+                <div class="upload-foot">
+                  <span class="upload-hint">支持图片与文本代码文件 · 单个 ≤ 5MB · 最多 6 个</span>
                   <span class="upload-state" id="uploadState" role="status" aria-live="polite"></span>
-                  <span class="upload-hint">PNG / JPEG / GIF / WebP · 单张 ≤ 5MB</span>
-                </span>
-                <button class="upload-remove" id="uploadRemove" type="button" aria-label="移除图片" title="移除图片">
-                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
-                </button>
+                </div>
               </div>
               <textarea id="chatInput" rows="1" aria-label="发言内容" placeholder="向团队发言（@成员 定向提醒），或切到「下达方向」给经理一个新目标…"></textarea>
               <div class="composer-foot">
                 <span class="composer-note" id="composerNote">未 @ 的普通发言只提醒经理；@成员 或 回复 会定向提醒对方</span>
                 <div class="send-group">
                   <span class="voice-state" id="voiceState" role="status" hidden><i></i>正在听写</span>
-                  <button class="attach-btn" id="attachBtn" type="button" aria-label="上传图片" title="上传图片">
+                  <button class="attach-btn" id="attachBtn" type="button" aria-label="上传图片或任意纯文本文件" title="上传图片或任意纯文本文件">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/>
                     </svg>
                   </button>
-                  <input id="uploadInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+                  <!-- 不限制 accept 扩展名：图片与任意扩展名/空 MIME 的纯文本文件均可选，前端内容嗅探 + 服务端校验兜底 -->
+                  <input id="uploadInput" type="file" multiple hidden>
                   <button class="mic-btn" id="chatVoice" title="语音输入（点一下开始，再点一下结束）" aria-label="语音输入">
                     <svg viewBox="0 0 24 24" aria-hidden="true">
                       <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
@@ -230,12 +315,23 @@
         </div>
       </section>
 
-      <!-- ===== 视图：AI 成员 ===== -->
+      <!-- ===== 视图：AI 成员（双分页：成员名册 / 接入新 AI） ===== -->
       <section class="view" id="view-roster">
-        <div class="toolbar">
-          <div class="stat-row" id="rosterStats"></div>
+        <div class="roster-tabs-bar">
+          <div class="roster-tabs" id="rosterTabs" role="tablist" aria-label="AI 成员分页" data-slot="tabs-list">
+            <button type="button" class="roster-tab is-on" id="rosterTabMembers" role="tab" aria-label="成员名册" title="成员名册" aria-selected="true" aria-controls="rosterPanelMembers" data-roster-tab="members" data-state="active" data-slot="tabs-trigger">成员名册</button>
+            <button type="button" class="roster-tab" id="rosterTabJoin" role="tab" aria-label="接入新 AI" title="接入新 AI" aria-selected="false" aria-controls="rosterPanelJoin" data-roster-tab="join" data-state="inactive" tabindex="-1" data-slot="tabs-trigger">接入新 AI</button>
+          </div>
         </div>
-        <div class="roster" id="rosterList"></div>
+        <div class="roster-panel" id="rosterPanelMembers" role="tabpanel" aria-labelledby="rosterTabMembers" data-slot="tabs-content">
+          <div class="toolbar">
+            <div class="stat-row" id="rosterStats"></div>
+          </div>
+          <div class="roster" id="rosterList"></div>
+        </div>
+        <div class="roster-panel roster-panel-join" id="rosterPanelJoin" role="tabpanel" aria-labelledby="rosterTabJoin" data-slot="tabs-content" hidden>
+          <div class="roster-join-slot" id="rosterJoinSlot"></div>
+        </div>
       </section>
 
       <!-- ===== 视图：任务流水 ===== -->
