@@ -11,7 +11,7 @@
  * exe 本身不内嵌业务源码与页面，只负责热更新和加载外部业务代码；数据（state.json/agents 等）始终留在
  * .vt-agent/ 里由业务服务端管理，热更新不会碰它们。
  *
- * 热更新核心逻辑已抽到 bootstrap/updater.js，与桌面版 Electron 壳共用，保持旧版行为不变。
+ * 热更新核心逻辑已抽到 bootstrap/updater.js，供旧浏览器版 SEA 启动器加载使用，保持旧版行为不变。
  */
 
 const fs = require('node:fs');

@@ -7,7 +7,6 @@
   "scripts": {
     "start": "node server/index.js",
     "build:exe": "node scripts/build.js",
-    "build:desktop": "node scripts/build-desktop.js",
     "demo": "node scripts/demo.js",
     "bridge": "node agent/bridge.js",
     "sync-version": "node scripts/sync-version.js",
@@ -21,9 +20,6 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "@electron/asar": "^4.3.4",
-    "@electron/packager": "^20.3.1",
-    "electron": "^45.8.3",
     "esbuild": "^0.28.2",
     "postject": "^1.0.0-alpha.6",
     "rcedit": "^5.0.1"
