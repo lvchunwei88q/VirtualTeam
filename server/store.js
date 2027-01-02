@@ -496,19 +496,27 @@ function normalizeRiskLevelSafe(raw) {
 }
 
 function normalizeTaskRigor(raw, opts = {}) {
-  const s = String(raw ?? '').trim().toLowerCase();
+  const bad = () =>
+    fail('bad_task_rigor', 'taskRigor 必须是字符串：loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）');
+  if (raw === undefined || raw === null) {
+    if (opts.allowDefault) return normalizeTaskRigorSafe(state.settings && state.settings.taskRigor) || DEFAULT_TASK_RIGOR;
+    bad();
+  }
+  if (typeof raw !== 'string') bad();
+  const s = raw.trim().toLowerCase();
   if (!s) {
-    if (opts.allowDefault) return state.settings.taskRigor || DEFAULT_TASK_RIGOR;
+    if (opts.allowDefault) return normalizeTaskRigorSafe(state.settings && state.settings.taskRigor) || DEFAULT_TASK_RIGOR;
     fail('bad_task_rigor', 'taskRigor 只能是 loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）');
   }
   if (!TASK_RIGOR_KEYS.includes(s)) {
-    fail('bad_task_rigor', `无效的 rigor「${String(raw).slice(0, 40)}」：只能是 loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）`);
+    fail('bad_task_rigor', `无效的 rigor「${raw.slice(0, 40)}」：只能是 loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）`);
   }
   return s;
 }
 
 function normalizeTaskRigorSafe(raw) {
-  const s = String(raw ?? '').trim().toLowerCase();
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
   return TASK_RIGOR_KEYS.includes(s) ? s : null;
 }
 
@@ -1387,10 +1395,7 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
         fail('self_approve_forbidden', '作者本人不能批准自己的任务：审批人/审核人不能等于任务负责人');
       }
       const rigorLabel = taskRigorLabel(rigor);
-      // 非极致档保留既有习惯：队长直接 approve L3 任务可视为同时完成终审；极致档必须单独完成 humanApprove 门禁
-      if (rigor !== 'extreme' && task.riskLevel === 'L3' && !task.humanApproved && by.role === 'human') {
-        applyHumanApproval(task, by, cleanNote);
-      }
+      // 先校验 AI 门禁；全部通过后才允许写入队长直接 approve 的终审记录，失败请求不得产生持久副作用
       const missing = gateMissing(task);
       const aiMissing = missing.filter((name) => name !== 'humanApproved');
       if (aiMissing.length) {
@@ -1402,6 +1407,10 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
               : '严谨档必须完成 self→review 独立审核通过后才能验收'
           }`
         );
+      }
+      // 非极致档保留既有习惯：AI 门禁通过后，队长直接 approve L3 任务可视为同时完成终审；极致档必须单独完成 humanApprove 门禁
+      if (rigor !== 'extreme' && task.riskLevel === 'L3' && !task.humanApproved && by.role === 'human') {
+        applyHumanApproval(task, by, cleanNote);
       }
       if ((rigor === 'extreme' || task.riskLevel === 'L3') && !task.humanApproved) {
         fail(
@@ -1436,8 +1445,16 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
       if (by.id === task.assigneeId) {
         fail('self_approve_forbidden', '作者本人不能批准自己的任务：审批人/审核人不能等于任务负责人');
       }
+      const missing = gateMissing(task);
+      const aiMissing = missing.filter((name) => name !== 'humanApproved');
+      if (aiMissing.length) {
+        fail(
+          'gates_not_passed',
+          `门禁未通过，不能验收通过（${task.riskLevel || 'L2'}）：缺少/未通过 ${aiMissing.join('、')}；必须按分级完成 self/review/test/ci 门禁`
+        );
+      }
       if (task.riskLevel === 'L3' && !task.humanApproved && by.role === 'human') {
-        // 队长走 L3 终审渠道：直接 approve 视为同时完成队长终审
+        // AI 门禁通过后，队长走 L3 终审渠道直接 approve 视为同时完成队长终审
         const ts = now();
         task.humanApproved = true;
         task.humanApprovedBy = actorInfo(by);
@@ -1452,14 +1469,6 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
           note: previewText(cleanNote || '队长 L3 终审通过', 200),
           result: 'approve',
         });
-      }
-      const missing = gateMissing(task);
-      const aiMissing = missing.filter((name) => name !== 'humanApproved');
-      if (aiMissing.length) {
-        fail(
-          'gates_not_passed',
-          `门禁未通过，不能验收通过（${task.riskLevel || 'L2'}）：缺少/未通过 ${aiMissing.join('、')}；必须按分级完成 self/review/test/ci 门禁`
-        );
       }
       if (task.riskLevel === 'L3' && !task.humanApproved) {
         fail('human_approval_required', 'L3 任务缺少人类队长终审（humanApproved=true）：需队长发送 task.humanApprove 或由队长终审通过后才能验收');
