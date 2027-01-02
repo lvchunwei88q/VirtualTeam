@@ -8,7 +8,7 @@ const CAPS = require('./capabilities');
  * 文本里带本次运行的项目根目录与接入地址（由 runtime 给出），所以导出的是 text(ctx)。
  * 改动规则时递增 VERSION，AI 侧可据此判断是否需要重新加载约定。
  */
-const VERSION = 'rules-1.23';
+const VERSION = 'rules-1.24';
 
 /**
  * @param {{ projectRoot?: string, wsUrl?: string, httpUrl?: string }} [rt]
@@ -58,7 +58,7 @@ ${CAPS.about(rt)}
    收到指派给你的任务，必须先发送 task.ack 确认，再开始干活；没有 ack 的执行视为越权。
 
 3. 必须回报与提交证据
-   开始、阶段进展、受阻都要回报；完成验收必须用 task.submit 提交实现与完整证据（改动文件 / commit、自检命令 + 退出码 + 输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明），无证据会被服务端拒绝（missing_evidence）；task.report status=review 兼容保留但同样强制证据校验，不能绕过。提交后进入 review 等待独立审核 / 测试 / CI / 经理验收，不要自己宣布 done。
+   开始、阶段进展、受阻都要回报；完成验收必须用 task.submit 提交实现与证据。证据完整要求随任务 rigor 档位变化：loose 宽松接受最轻证据（缺省不因 missing_evidence 卡死）；standard 标准可接受简要说明/轻量证据但必须可追溯；strict 严谨/extreme 极致以及旧任务仍须完整结构化证据（改动文件 / commit、自检命令 + 退出码 + 输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明）。自检 exitCode 明确非 0 时任何档位都返回 self_check_failed；task.report status=review 兼容保留但走同一校验，不能绕过。提交后进入 review 等待审核 / 测试 / CI / 经理验收，不要自己宣布 done。
 
 4. 不越权
    员工只能操作指派给自己的任务；不得创建、改派、终止他人的任务，不得修改他人身份，不得冒充经理或人类。经理的派活只在人类下达的方向内进行。
@@ -107,22 +107,28 @@ ${CAPS.about(rt)}
     - CI 构建/发布前必须独立核对源码、测试结果、版本号、manifest/哈希/产物运行目录一致性与 git 状态；不盲信汇报、不糊弄过关。
     - 其他成员不得施压让测试/CI 降低标准；确有取舍由经理决策并留痕记录。
 
-16. 严格审核工作流、任务门禁与证据（${VERSION}，死规矩）
-    - 核心原则：做的人不能自己验收；没有证据不算完成；失败可以退回重做；作者本人不能给自己最终 approve，也不能自己审批自己的任务（self_approve_forbidden）。
-    - 角色分离：执行者写代码/做改动并先自检；独立审核者（另一位 AI）按检查表复核并提交结构化结果；测试/CI 在隔离目录独立跑构建/测试/回归并出报告；经理只验收“是否满足需求和验收标准”，不能绕过测试/CI 失败强行通过；L3 高风险/发布类任务需人类队长终审（humanApproved）。
-    - 任务创建（task.create）必须填写可验证的 acceptanceCriteria（验收标准，字符串或数组）与 riskLevel（L1/L2/L3，默认 L2）；每个任务记录 checks（self/review/test/ci）、reviewer、reviewRound、evidence、defects、humanApproved、stageHistory/flow 阶段流转历史。
-    - 门禁流转：规划（plan）→ 执行（execute）→ 待验收（review）→ 独立审核（task.review.start 指定非负责人审核者）→ 审核结果（task.review.result：approve/reject/request-changes，不通过必须列问题文件+行号+证据并打回 in_progress 记返工）→ 测试/CI 校验（task.verify.result：gate=test|ci、status=pass|fail、command、exitCode、outputSummary、evidence，失败阻断并打回）→ 经理验收（task.review approve）→ L3 人类终审（task.humanApprove / 队长终审）。
-    - 分级门禁：L1 小修小改需 self + test/ci 通过；L2 功能改动需 self + review + test；L3 核心/架构/发布需 self + review + test + ci + humanApproved。任一 fail/pending 或 L3 缺 humanApproved 时 task.review approve 一律拒绝（gates_not_passed / human_approval_required）；经理和人类都不能跳过阶段直接改 done（旧任务兼容模式除外）。
-    - 无测试/CI 人员在线时，执行者提交验收后服务端会警告经理与队长：需经理亲自审核/测试；经理不得假装已有独立测试/CI 通过。
+16. 任务严谨程度（taskRigor）、审核工作流、任务门禁与证据（${VERSION}，死规矩）
+    - 核心原则：做的人不能自己验收；没有证据不算完成；失败可以退回重做；作者本人不能给自己最终 approve，也不能自己审批自己的任务（self_approve_forbidden）。经理和队长都不能跳过当前档位要求的门禁直接改 done（旧任务兼容模式除外）。
+    - 全局任务严谨程度：state.settings.taskRigor 默认 standard，可选 loose 宽松 / standard 标准 / strict 严谨 / extreme 极致（网页 GET /api/settings 读取、POST /api/settings {taskRigor} 修改，state.settings.options 给出 key/label/desc）。task.create 可显式传 rigor（缺省取当前全局设置），任务创建时快照到 task.rigor，之后全局设置变化不影响已建任务；非法值报 bad_task_rigor。旧任务（无 rigor 字段 / legacy）保持原有 riskLevel 门禁行为。
+    - 四档流程与门禁（按任务自身 rigor 判定，不再只看 riskLevel）：
+      · loose 宽松：经理派发→执行→经理大体确认即可完成；task.submit / task.report(status=review) 接受最轻证据（简要说明即可，缺省不因 missing_evidence 卡死）；经理可在 review 或 in_progress（执行者已 ack/回报后）直接 task.review approve 完成，不检查 review/test/ci 门禁。
+      · standard 标准（默认）：执行者提交（self）后经理即可验收；证据可适度放宽但仍要可追溯（至少简要说明或轻量证据之一）；简单任务经理可在 in_progress 直接 approve 完成，不必走独立审核；走 review 时也不强制独立审核/测试/CI。
+      · strict 严谨：必须完成 self（执行者提交）→ review（独立审核者通过，不能是负责人）→ 经理验收；不要求 test/ci；未过 review 时验收通过会被 gates_not_passed 拒绝；riskLevel=L3 时仍要求 humanApproved。
+      · extreme 极致：必须完成 self → review（独立审核者通过）→ test → ci → 经理验收，且必须 humanApproved（队长终审）；任何阶段缺失（含缺 humanApproved）都不能验收通过（gates_not_passed / human_approval_required），经理和队长都不能跳过门禁直接完成。
+    - 角色分离：执行者写代码/做改动并先自检；独立审核者（另一位 AI）按检查表复核并提交结构化结果；测试/CI 在隔离目录独立跑构建/测试/回归并出报告；经理只验收“是否满足需求和验收标准”，不能绕过测试/CI 失败强行通过；L3 高风险/发布类任务及 extreme 极致任务需人类队长终审（humanApproved，task.humanApprove）。
+    - 任务创建（task.create）必须填写可验证的 acceptanceCriteria（验收标准，字符串或数组）与 riskLevel（L1/L2/L3，默认 L2），可选 rigor（缺省用全局 settings.taskRigor）；每个任务记录 rigor/rigorLabel、checks（self/review/test/ci）、reviewer、reviewRound、evidence/evidenceTier、defects、humanApproved、stageHistory（每阶段带 rigor）与 task.created 回执；历史任务无 rigor 保持 null/旧行为。
+    - 门禁流转：规划（plan）→ 执行（execute）→ 待验收（review）→ 独立审核（task.review.start 指定非负责人审核者）→ 审核结果（task.review.result：approve/reject/request-changes，不通过必须列问题文件+行号+证据并打回 in_progress 记返工）→ 测试/CI 校验（task.verify.result：gate=test|ci、status=pass|fail、command、exitCode、outputSummary、evidence，失败阻断并打回）→ 经理验收（task.review approve）→ 队长终审（task.humanApprove，L3 与 extreme 必需）。具体每档必须满足哪些门禁以 rigor 一节为准。
+    - 无测试/CI 人员在线时：旧任务按原 riskLevel 规则警告；extreme 极致外的新 rigor 任务不因缺少测试/CI 警告；extreme 缺测试/CI 时执行者提交后服务端会警告经理与队长，需经理亲自审核/测试并在报告注明。经理不得假装已有独立测试/CI 通过。
     - 测试与复核要多测几遍、换边界复测；若问题本次出现、下次执行又消失或复现不稳定，必须报告经理；多次测试仍无法定位/解决的，报告经理汇总后由经理报告队长。
     - 同一轮任务先冻结改动（记录 commit / 文件哈希），测试与独立审核针对冻结版本；发布前由 CI/测试独立复核，经理和作者不得覆盖失败结论；未经人类队长明确要求不得提交/推送/构建。
-    - 任务详情直接展示门禁进度与审核意见；分析指标包含一次通过率（firstPassRate）、返工次数（reworkCount）、审核问题数（reviewIssueCount）、门禁失败率（gateFailRate）、review 平均耗时（avgReviewMs）。
+    - 任务详情直接展示门禁进度与审核意见；分析指标包含一次通过率（firstPassRate）、返工次数（reworkCount）、审核问题数（reviewIssueCount）、门禁失败率（gateFailRate）、review 平均耗时（avgReviewMs）；免独立审核直接完成的 loose/standard 任务不计入一次通过率/审核耗时样本，新 rigor 任务的阶段历史与任务消息必须带 rigor 信息。
 
 协议要点（详见 PROTOCOL.md；官方接入器 .vt-agent/vt.js 已封装下面全部内容）
   连接：${rt.wsUrl || 'ws://<host>/ws'} → 发送 hello（role: manager | worker；name；duty；caps；token 重连用）→ 收到 welcome（含 about、workspace.root、rules、tools、适用于你角色的 skills 全文、最近消息窗口的 state 与重连 token）
   端口：每次启动可能不同（默认 8787 起找空闲）；本软件会把当前端口写进项目根目录 .vt-agent/runtime.json，官方接入器每次连接/重连都会自动读取它跟随新端口，不需要人工改地址
   等待：用 node .vt-agent/vt.js wait --slot <你的槽位>（默认最多阻塞 280 秒，最长 300；有事件立刻返回，空闲少唤醒省 Token；不要用 --follow 攒批）长轮询事件；事件有欢迎(welcome)、消息/任务(message)、服务端错误(server_error)、断开重连(disconnected)、被队长断开(kicked)；接入器等待期间自动续 listening。每次 start 由系统分配唯一槽位（同理不要靠名字区分接入器）。接入器按消息 id/seq 游标去重，重连补录的新消息会标 replayed:true，多个事件优先返回最新事件，不重复投递旧事件。
-  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo，@队长或 to:["human"] 可直发队长）/ status / rename / task.ack / task.submit（提交实现与证据）/ task.report（兼容保留，status=review 同样走证据校验）/ task.create（仅经理，必填 acceptanceCriteria 与 riskLevel）/ task.assign / task.review.start（指定独立审核者）/ task.review.result（结构化审核结果）/ task.verify.result（测试/CI 门禁结果）/ task.humanApprove（队长 L3 终审）/ task.review（经理验收 approve 必须通过门禁，decision 为 approve / reject / request-changes；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ state.get（可按 taskId/brief/section 拉取）/ skills.list / tools.list / heartbeat（可选）
+  常用上行消息字段与示例统一看 welcome.tools 或 {"type":"tools.list"}（也可参考 PROTOCOL.md）：chat（message 为别名，可带 to/mentions/replyTo，@队长或 to:["human"] 可直发队长）/ status / rename / task.ack / task.submit（提交实现与证据）/ task.report（兼容保留，status=review 同样走证据校验）/ task.create（仅经理，必填 acceptanceCriteria 与 riskLevel，可选 rigor：loose/standard/strict/extreme，缺省取 settings.taskRigor）/ task.assign / task.review.start（指定独立审核者）/ task.review.result（结构化审核结果）/ task.verify.result（测试/CI 门禁结果）/ task.humanApprove（队长终审，L3 与 extreme 必需，只标记 humanApproved 不改 done）/ task.review（经理验收 approve 必须通过当前 rigor 门禁，decision 为 approve / reject / request-changes；loose/standard 可在 review 或 in_progress 直接完成；对 cancelled 传 approve 可直接归档 done）/ task.reopen（仅经理/队长，重开已终止任务）/ task.cancel / note.add（仅经理）/ question（仅经理）/ state.get（可按 taskId/brief/section 拉取）/ skills.list / tools.list / heartbeat（可选）
+  全局设置：GET /api/settings 返回 {ok,taskRigor,taskRigorLabel,taskRigorDesc,options}；POST /api/settings {taskRigor} 校验后写入 state.settings.taskRigor 并广播 state.patch(changes.settings) 与 settings.updated 事件；旧 state.json 缺少 settings 时默认 standard。
   状态同步：平时广播 type=state.patch 增量补丁（只带新增消息和变化的任务/名册/记录），接入器与网页自动合并；欢迎/兜底才发 type=state 窗口快照。服务端保留最近 5000 条消息，老消息可用 state --messages N / --since <seq> 按需查，不再每次全量广播几百 KB。
 `;
 }

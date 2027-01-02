@@ -17,7 +17,7 @@ function about(rt = {}) {
   return [
     'VirtualTeam（虚拟团队指挥台）是一个多 AI 协作系统，你正在通过 WebSocket 接入它并成为其中一名成员。',
     '人类是最终队长，只给大方向和做裁决；AI 经理负责把方向拆成任务、派活、验收、沉淀共享记录；AI 员工负责执行被指派的任务。',
-    '团队实行严格审核工作流：任务必填验收标准 acceptanceCriteria 与风险分级 riskLevel（L1/L2/L3）；执行者先用 task.submit 附完整证据提交验收，经理/人类指定独立审核者（task.review.start → task.review.result），测试/CI 用 task.verify.result 出结构化门禁结果（gate=test 仅测试/QA 角色、gate=ci 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权 gate_role_forbidden），经理按门禁验收，L3 需队长 task.humanApprove 终审；作者本人不能给自己最终 approve，无证据不能通过。',
+    '团队实行按任务严谨程度（taskRigor）分档的审核工作流：全局 settings.taskRigor 默认 standard，可选 loose 宽松 / standard 标准 / strict 严谨 / extreme 极致（GET/POST /api/settings 读写，state.settings 暴露当前值与四档 key/label/desc）；任务必填验收标准 acceptanceCriteria 与风险分级 riskLevel（L1/L2/L3），创建时可用 rigor 指定并快照，缺省用当前全局值；旧任务（无 rigor/legacy）保留原 riskLevel 门禁行为。loose 最轻证据、经理可 review/in_progress 直接完成；standard 允许简要说明/轻量证据、经理可直接完成；strict 必须 self+独立 review（不能是负责人）后经理验收；extreme 必须 self→独立 review→test→ci→经理验收→队长 humanApprove 终审，任何角色不能跳过门禁。测试/CI 用 task.verify.result 出结构化门禁结果（gate=test 仅测试/QA 角色、gate=ci 仅 CI 角色，对应角色无人在线时经理可代行，其他 worker/队长不允许，越权 gate_role_forbidden）；作者本人不能给自己最终 approve，未过门禁返回 gates_not_passed / human_approval_required。',
     '消息格式防错（先读，照抄就行）：chat 的 text 字段只放纯文本，不是 JSON 字符串；不要把整段 {"type":"chat","text":"...","to":[...]} 塞进 text 或 --chat。普通聊天推荐 node .vt-agent/vt.js send --slot <槽位> --chat "收到"（@人/定向加 to 或 mentions，回复加 replyTo）；复杂消息用 --stdin 或 --json-file 传严格 JSON，顶层必须有 type，text 仍只放纯文本，不要二次 JSON 编码；不确定字段先查 welcome.tools[].example。官方接入器与服务端会对误塞的 chat 信封做兼容解包（外层显式参数优先），但正确写法是 text 纯文本。',
     '你必须留在系统内工作：保持连接、持续响应、通过本协议与团队交互，不得脱离系统去另开对话，也不得主动断开或停止。',
     `你的工作目录（也就是这个软件所在的项目根目录）是：${root}`,
@@ -108,12 +108,12 @@ const TOOLS = [
     name: 'task.report',
     perm: ['worker（且是该任务负责人）'],
     summary:
-      '回报进展 / 受阻 / 完成；status=review 提交验收时与 task.submit 相同必须附结构化 evidence，无证据拒绝（missing_evidence），不能绕过门禁，成功后进入 review 等待独立审核/测试/CI/经理验收',
+      '回报进展 / 受阻 / 完成；status=review 提交验收时与 task.submit 走同一校验：loose 接受最轻证据（缺省不因 missing_evidence 拒绝）、standard 接受简要说明/轻量证据、strict/extreme/旧任务必须附完整结构化 evidence；成功后进入 review 等待审核/测试/CI/经理验收',
     fields: {
       taskId: '任务 id',
       status: 'in_progress | blocked | review',
-      note: '进展/受阻说明；提交验收时可为摘要备注',
-      evidence: 'status=review 时必填，同 task.submit 的 evidence 结构（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚）',
+      note: '进展/受阻说明；提交验收时可为摘要备注（loose/standard 可作为轻量可追溯依据）',
+      evidence: 'status=review 时按任务 rigor 校验：strict/extreme/旧任务必填完整 evidence 结构；standard 可只给 note 或任意轻量证据；loose 可为空',
     },
     example: {
       type: 'task.report',
@@ -134,11 +134,11 @@ const TOOLS = [
     name: 'task.submit',
     perm: ['worker（且是该任务负责人，状态 in_progress）'],
     summary:
-      '执行者提交验收：必须附结构化证据（改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚），缺证据返回 missing_evidence，自检 exitCode!=0 返回 self_check_failed；成功后 status=review、reviewRound+1、checks.self=pass，其余门禁重置 pending，等待 task.review.start/result、task.verify.result 与经理验收',
+      '执行者提交验收：证据要求按任务 rigor 档位校验——loose 接受最轻证据（缺省不因 missing_evidence 卡死，evidenceTier=minimal）；standard 允许简要说明 note 或任意轻量证据（evidenceTier=lightweight），完全无可追溯内容才 missing_evidence；strict/extreme/旧任务必须完整结构化证据（改动文件/commit、自检命令+退出码+输出摘要、测试结果/UI截图/接口返回、风险与回滚），缺证据返回 missing_evidence；任何档位自检 exitCode 明确非 0 返回 self_check_failed。成功后 status=review、reviewRound+1、checks.self=pass，其余门禁重置 pending，回执带 rigor/rigorLabel/evidenceTier',
     fields: {
       taskId: '任务 id（必填）',
-      evidence: '必填对象：changedFiles:string[]、commit:string、selfCheck:{command,exitCode,outputSummary}、testResults、uiEvidence 或 apiEvidence（至少一项）、riskRollback；也接受平铺别名 selfCheckCommand/selfCheckExitCode/selfCheckOutput 等',
-      note: '可选，本轮提交说明',
+      evidence: '按 rigor 校验：strict/extreme/旧任务必填完整对象（changedFiles:string[]、commit:string、selfCheck:{command,exitCode,outputSummary}、testResults、uiEvidence 或 apiEvidence 至少一项、riskRollback；也接受平铺别名 selfCheckCommand/selfCheckExitCode/selfCheckOutput）；standard 可简化为轻量证据或仅 note；loose 可省略',
+      note: '可选，本轮提交说明（loose/standard 可用于满足最轻可追溯要求）',
     },
     example: {
       type: 'task.submit',
@@ -156,12 +156,14 @@ const TOOLS = [
   {
     name: 'task.create',
     perm: ['manager'],
-    summary: '新建并下发任务（只有经理能建任务）；创建必填可验证的 acceptanceCriteria 验收标准与 riskLevel 分级（L1/L2/L3，默认 L2），并初始化 checks/reviewer/reviewRound/evidence/defects/humanApproved/stageHistory',
+    summary:
+      '新建并下发任务（只有经理能建任务）；必填可验证的 acceptanceCriteria 与 riskLevel（L1/L2/L3，默认 L2），可选 rigor（loose/standard/strict/extreme，缺省取当前全局 settings.taskRigor，非法值 bad_task_rigor），创建时快照到 task.rigor（之后全局设置变化不影响本任务）；task.created 回执与任务消息/阶段历史均带 rigor，并初始化 checks/reviewer/reviewRound/evidence/defects/humanApproved/stageHistory',
     fields: {
       title: '标题',
       desc: '可选，任务描述与执行说明',
       acceptanceCriteria: '必填，验收标准：字符串或字符串数组（可换行/分号分隔归一为数组）；缺失返回 missing_acceptance_criteria',
-      riskLevel: '可选，L1 | L2 | L3，默认 L2。L1 需 self+test/ci；L2 需 self+review+test；L3 需 self+review+test+ci+humanApproved',
+      riskLevel: '可选，L1 | L2 | L3，默认 L2；旧任务按 riskLevel 门禁；新 rigor 任务按 rigor 门禁，riskLevel=L3 仍保留 humanApprove 要求',
+      rigor: '可选，loose 宽松 | standard 标准 | strict 严谨 | extreme 极致；缺省取当前全局 settings.taskRigor（默认 standard），非法值 bad_task_rigor',
       assigneeId: '可选，成员 id，如 agent_2',
       priority: 'low | normal | high',
     },
@@ -171,6 +173,7 @@ const TOOLS = [
       desc: '实现账号密码登录并补充自测',
       acceptanceCriteria: ['可登录并跳转首页', '错误密码显示明确提示', '自测用例全部通过'],
       riskLevel: 'L2',
+      rigor: 'strict',
       assigneeId: 'agent_2',
       priority: 'normal',
     },
@@ -242,7 +245,7 @@ const TOOLS = [
   {
     name: 'task.humanApprove',
     perm: ['human'],
-    summary: '人类队长 L3 终审渠道：对 review 中的 L3 任务标记 humanApproved=true（并记录 humanApprovedBy/At 与阶段历史）；只完成队长终审，不直接把任务改为 done，之后经理/队长仍需走 task.review approve 且全部 AI 门禁通过',
+    summary: '人类队长终审渠道（L3 与 extreme 极致必需）：对 review 中任务（standard/loose 可在 in_progress）标记 humanApproved=true（记录 humanApprovedBy/At 与阶段历史）；只完成队长终审，不直接把任务改为 done，之后仍需走 task.review approve 且当前 rigor/riskLevel 全部门禁通过；极致档不能跳过此门禁或由队长直接算通过',
     fields: { taskId: '任务 id', note: '可选，终审意见' },
     example: { type: 'task.humanApprove', taskId: 'task_3', note: 'L3 终审通过，可发布' },
   },
@@ -250,7 +253,7 @@ const TOOLS = [
     name: 'task.review',
     perm: ['manager', 'human'],
     summary:
-      '验收处于 review 状态的任务（必须显式传 decision）：approve / reject / request-changes。approve 服务端强校验：审批人/审核人≠负责人（self_approve_forbidden），按 riskLevel 门禁全部 pass——L1:self+test/ci；L2:self+review+test；L3:self+review+test+ci+humanApproved（缺 humanApproved→human_approval_required，其余未过→gates_not_passed）；reject/request-changes 退回 in_progress 并记返工；对 cancelled 任务 approve 可归档 done；旧任务（legacy）保持兼容',
+      '验收任务（必须显式传 decision）：approve / reject / request-changes。approve 服务端强校验：审批人/审核人≠负责人（self_approve_forbidden）；新任务按自身 rigor 四档判定——loose：可在 review 或 in_progress 直接验收完成、不查 review/test/ci 门禁；standard：可在 review 或 in_progress 直接验收完成、不强制独立审核/测试/CI；strict：必须 review 且 self+独立 review 通过后验收，不要求 test/ci；extreme：必须 review 且 self+独立 review+test+ci+humanApproved 全部通过（缺 AI 门禁→gates_not_passed，缺 humanApproved→human_approval_required，队长也不能跳过）；riskLevel=L3 在新 rigor 任务上仍要求 humanApproved（extreme 必须先 task.humanApprove，其他档队长直接 approve 可兼作终审）；旧任务（无 rigor/legacy）保持原 riskLevel 门禁（L1 self+test/ci、L2 self/review/test、L3 self/review/test/ci/humanApproved）；reject/request-changes 退回 in_progress 并记返工；对 cancelled 任务 approve 可归档 done',
     fields: {
       taskId: '任务 id',
       decision: 'approve | reject | request-changes',
@@ -334,8 +337,8 @@ const ROLE_CARDS = [
     name: '经理 NOVA',
     duty: '统筹规划 · 拆任务 · 验收',
     caps: ['规划', '调度', '验收'],
-    desc: '把方向拆成任务（必填 acceptanceCriteria 与 riskLevel）、指派执行者与独立审核者、按门禁验收、写共享记录；唯一能新建任务和写记录的角色，同一时间只能在线一个。',
-    rule: '你是项目经理，必须按严格审核流程工作（死规矩）：创建任务必须写清可验证的 acceptanceCriteria 验收标准与 riskLevel（L1/L2/L3）；安排独立审核者（不能是负责人）与测试/CI 门禁；经理只验收是否满足需求与验收标准，不能代替测试/CI 或绕过失败强行通过，不能给负责人自批；L3 需队长 humanApprove 后才能通过；无测试/CI 在线时需亲自审核/测试并在报告注明；禁止提前结束回合，无 kicked 保持 wait 循环。',
+    desc: '把方向拆成任务（必填 acceptanceCriteria 与 riskLevel，可按 settings.taskRigor/rigor 选择 loose/standard/strict/extreme）、指派执行者与独立审核者、按当前 rigor 门禁验收、写共享记录；唯一能新建任务和写记录的角色，同一时间只能在线一个。',
+    rule: '你是项目经理，必须按任务严谨程度（taskRigor）与严格审核流程工作（死规矩）：先查看 state.settings.taskRigor，创建任务写清可验证的 acceptanceCriteria 与 riskLevel（L1/L2/L3），并按任务需要显式传 rigor（缺省取全局 settings.taskRigor）；loose/standard 可按简化流程（standard 至少保留简要可追溯证据，可在 in_progress 直接验收），strict 必须 self+独立审核（不能是负责人）后验收，extreme 必须 self+独立 review+test+ci+humanApproved 全部门禁且任何角色不能跳过；经理只验收是否满足需求与验收标准，不能代替测试/CI 或绕过失败强行通过，不能给负责人自批；L3 需队长 humanApprove 后才能通过；无测试/CI 在线时按 rigor 规则处理并在报告注明；禁止提前结束回合，无 kicked 保持 wait 循环。',
   },
   {
     key: 'dev',
@@ -344,8 +347,8 @@ const ROLE_CARDS = [
     name: '研发 VEGA',
     duty: '写代码 · 实现与自测',
     caps: ['编码', '自测'],
-    desc: '接任务后先 ack，写代码、先自检，再用 task.submit 附完整证据提交验收；作者本人不能给自己最终 approve；完成后等待独立审核/测试/CI/经理验收。可以多个同时在岗：每人有系统分配的唯一 agent id 和接入器槽位，同名也不会共用接入器。',
-    rule: '你是研发工程师，先自检但不得自批：提交验收必须用 task.submit 附改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚；作者本人不能给自己最终 approve，不能自己给自己签测试/CI；遇问题先报经理；测试/复核要多测几遍换边界，问题复现不稳定必须报告经理；禁止提前结束回合，无 kicked 保持 wait 循环。',
+    desc: '接任务后先 ack，写代码、先自检，再按任务 rigor 用 task.submit 提交验收证据（loose 可简要说明、standard 可轻量说明/证据、strict/extreme 附完整证据）；作者本人不能给自己最终 approve；完成后等待独立审核/测试/CI/经理验收。可以多个同时在岗：每人有系统分配的唯一 agent id 和接入器槽位，同名也不会共用接入器。',
+    rule: '你是研发工程师，先自检但不得自批：提交验收必须用 task.submit，按任务 rigor 提交证据（loose 最轻简要说明即可，standard 至少简要说明或轻量证据可追溯，strict/extreme 必须附改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI截图或接口返回、风险与回滚）；作者本人不能给自己最终 approve，不能自己给自己签测试/CI；遇问题先报经理；测试/复核要多测几遍换边界，问题复现不稳定必须报告经理；禁止提前结束回合，无 kicked 保持 wait 循环。',
   },
   {
     key: 'qa',
