@@ -1123,14 +1123,14 @@ body.join-locked #nav-tab-join { color: var(--sidebar-foreground); }
   background: rgba(255, 255, 255, 0.035);
 }
 
-/* Avatar（shadcn Avatar：圆形，按岗位区分低饱和身份色，纯色无渐变） */
+/* Avatar（圆角方形，参考微信头像；按岗位区分低饱和身份色，纯色无渐变） */
 .avatar {
   width: 30px;
   height: 30px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-md);
   font-family: var(--mono);
   font-size: 10.5px;
   letter-spacing: 0.02em;
@@ -1900,7 +1900,7 @@ body.join-locked #nav-tab-join { color: var(--sidebar-foreground); }
 .agent[data-offline="1"] .agent-top b { color: var(--text-dim); }
 
 .agent-top { display: flex; align-items: center; gap: 10px; }
-.agent .avatar { width: 32px; height: 32px; border-radius: var(--radius-full); font-size: 11px; }
+.agent .avatar { width: 32px; height: 32px; border-radius: var(--radius-md); font-size: 11px; }
 .agent-top .who { flex: 1; min-width: 0; }
 .agent-top b {
   display: block;
@@ -5676,54 +5676,6 @@ body.is-first-run #nav-tab-join .nav-badge { display: none; }
 }
 .help-roles .rc-intro::after { display: none; }
 
-/* ---------- T58-5b 已接入提示条 +「进入指挥聊天」按钮（.join-enter-bar > .join-enter-text + #joinEnterChat.primary） ---------- */
-.join-enter-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  min-width: 0;
-  margin: 0 0 16px;
-  padding: 11px 13px 11px 15px;
-  border-radius: 14px;
-  border: 1px solid rgba(160, 102, 255, 0.34);
-  background: linear-gradient(135deg, rgba(160, 102, 255, 0.17) 0%, rgba(22, 18, 38, 0.88) 100%) padding-box,
-    linear-gradient(140deg, rgba(228, 210, 255, 0.42), rgba(160, 102, 255, 0.22) 55%, rgba(255, 255, 255, 0.08)) border-box;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-}
-.join-enter-text {
-  flex: 1 1 200px;
-  min-width: 0;
-  font-size: calc(var(--base-font-size, 13px) - 0.5px);
-  line-height: 1.55;
-  color: #ece4fa;
-  overflow-wrap: anywhere;
-}
-.join-enter-bar .primary,
-#joinEnterChat {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 36px;
-  padding: 0 14px;
-  border-radius: 10px;
-  font-size: calc(var(--base-font-size, 13px) - 0.5px);
-  font-weight: 600;
-  white-space: nowrap;
-  transition: filter 0.14s var(--ease), box-shadow 0.14s var(--ease);
-}
-.join-enter-bar .primary:hover,
-#joinEnterChat:hover { filter: brightness(1.06); box-shadow: 0 10px 24px -12px rgba(160, 102, 255, 0.85); }
-.join-enter-bar .primary:focus-visible,
-#joinEnterChat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--ring-shadow); }
-@media (max-width: 640px) {
-  .join-enter-bar { padding: 10px 12px; gap: 8px 10px; }
-  .join-enter-bar .primary,
-  #joinEnterChat { flex: 1 1 100%; min-height: 38px; }
-}
-
 /* ---------- T58-6 帮助抽屉（#drawer kind=help → .help-drawer） ---------- */
 .help-drawer { display: flex; flex-direction: column; gap: 16px; min-width: 0; color: var(--text-dim); }
 .help-intro {
@@ -6494,4 +6446,275 @@ body.is-first-run #nav-tab-join .nav-badge { display: none; }
   .ghost-btn { min-height: 30px; padding-top: 4px; padding-bottom: 4px; }
   body.is-first-run .nav { padding-top: 0; }
   body.is-first-run #nav-tab-join { min-height: 46px; }
+}
+
+/* =========================================================
+   T62 视觉改造：shadcn/ui Card 对齐 + 圆角方形头像 + 严谨度四档
+   契约（与 task_61 研发对齐）：
+   - 成员卡 .agent / 角色卡 .role-card 沿用既有 id/class，仅重写外观
+   - 头像 .avatar.agent-avatar.avatar-square，图片模式 .has-avatar-img > img.avatar-img
+   - 设置块 #taskRigorBlock > #taskRigorGroup.rigor-group > button.rigor-option[role=radio][data-rigor][aria-checked]
+   - 档位徽标 .rigor-badge[data-rigor]；门禁不适用 .task-check[data-applicable="false"].is-na
+   ========================================================= */
+
+/* ---------- shadcn Card：成员卡 / 角色卡（纯色面 + 1px 边 + 轻投影，去渐变边框与悬浮位移） ---------- */
+.agent,
+.role-card,
+.join-role-card {
+  background: var(--card);
+  background-image: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--shadow-sm);
+  color: var(--card-foreground);
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease), box-shadow 0.14s var(--ease);
+  transform: none;
+}
+.agent:hover,
+.role-card:hover,
+.join-role-card:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  background-image: none;
+  box-shadow: var(--shadow-md);
+  transform: none;
+}
+.agent[data-role="manager"] {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  background-image: none;
+}
+.agent[data-role="manager"]:hover {
+  background: rgba(228, 184, 106, 0.16);
+  border-color: var(--gold-line);
+  background-image: none;
+}
+.agent[data-offline="1"],
+.agent[data-offline="1"]:hover {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.02);
+  background-image: none;
+  box-shadow: none;
+}
+.join-role-card[data-role-icon="manager"]:not(.is-copied) {
+  background: var(--gold-soft);
+  border-color: var(--gold-line);
+  background-image: none;
+}
+.join-role-card.is-copied,
+.role-card.is-copied {
+  background: rgba(78, 222, 155, 0.07);
+  border-color: rgba(78, 222, 155, 0.34);
+  background-image: none;
+  box-shadow: var(--shadow-sm);
+}
+
+/* 角色卡图标：shadcn secondary 圆角方形底，不再用渐变球面 */
+.rc-icon {
+  background: var(--secondary);
+  background-image: none;
+  border-color: var(--border);
+  box-shadow: none;
+  border-radius: var(--radius-md);
+}
+.rc-icon[data-role-icon="manager"] { background: var(--gold-soft); border-color: var(--gold-line); background-image: none; }
+.rc-icon[data-role-icon="test"] { background: var(--violet-soft); border-color: var(--violet-line); background-image: none; }
+.rc-icon[data-role-icon="art"] { background: var(--rose-soft); border-color: var(--rose-line); background-image: none; }
+.rc-icon[data-role-icon="ci"],
+.rc-icon[data-role-icon="captain"] { background: var(--blue-soft); border-color: var(--blue-line); background-image: none; }
+
+/* ---------- 圆角方形头像（微信风）：32px/30px 容器，圆角 8px，图片 cover 铺满 ---------- */
+.avatar.agent-avatar,
+.avatar.agent-avatar.avatar-square {
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.avatar .avatar-img {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.avatar.has-avatar-img .avatar-fallback,
+.avatar.has-avatar-img .role-icon { visibility: hidden; }
+
+/* ---------- 任务执行严谨程度：四档单选组（shadcn RadioGroup 风） ---------- */
+.rigor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+.rigor-option {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  color: var(--foreground);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s var(--ease), background-color 0.14s var(--ease);
+}
+.rigor-option:hover { background: var(--hover); border-color: var(--line-strong); }
+.rigor-option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: var(--ring-shadow);
+}
+.rigor-option[aria-checked="true"],
+.rigor-option.is-active {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.rigor-option[aria-checked="true"] .rigor-option-name,
+.rigor-option.is-active .rigor-option-name { color: var(--accent-ink); }
+.rigor-option-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.rigor-option-name {
+  flex: none;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--foreground);
+}
+.rigor-option-tag {
+  flex: none;
+  margin-left: auto;
+  height: 18px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rigor-option-desc {
+  min-width: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+.rigor-status {
+  margin: 2px 0 0;
+  min-height: 16px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-faint);
+}
+.rigor-status[data-state="saved"] { color: #a8f0c8; }
+.rigor-status[data-state="error"] { color: #ffb7bd; }
+
+/* ---------- 严谨度档位徽标（任务列表 / 执行图 / 详情） ---------- */
+.rigor-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rigor-badge[data-rigor="loose"] {
+  color: #cfe8ff;
+  border-color: var(--blue-line);
+  background: var(--blue-soft);
+}
+.rigor-badge[data-rigor="standard"] {
+  color: var(--foreground);
+  border-color: var(--border);
+  background: var(--secondary);
+}
+.rigor-badge[data-rigor="strict"] {
+  color: #ffd9a1;
+  border-color: var(--gold-line);
+  background: var(--gold-soft);
+}
+.rigor-badge[data-rigor="extreme"] {
+  color: var(--primary-foreground);
+  border-color: transparent;
+  background: var(--primary);
+  font-weight: 600;
+}
+
+/* 严谨程度阶段链（下发 → 执行 → 独立审核 …）：小药丸 + 箭头 */
+.rigor-stages {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.rigor-stage {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rigor-stage-arrow { flex: none; color: var(--text-faint); font-size: 11px; }
+.rigor-stage.is-na,
+.rigor-stage[data-applicable="false"] {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.015);
+  color: var(--text-faint);
+  opacity: 0.6;
+}
+
+/* 门禁项不适用（loose/standard 流程下省略的阶段）：虚线弱化，仍保留 DOM 供测试 */
+.task-check[data-applicable="false"],
+.task-check.is-na {
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.015);
+  opacity: 0.6;
+}
+.task-check[data-applicable="false"] .task-check-dot,
+.task-check.is-na .task-check-dot {
+  border-color: var(--line-soft);
+  background: rgba(255, 255, 255, 0.02);
+}
+.task-check[data-applicable="false"] .task-check-dot > i,
+.task-check.is-na .task-check-dot > i { background: var(--text-faint); }
+.task-check[data-applicable="false"] .task-check-name,
+.task-check.is-na .task-check-name { color: var(--text-faint); }
+.task-check[data-applicable="false"] .badge,
+.task-check.is-na .badge {
+  color: var(--text-faint);
+  border-color: var(--border);
+  background: rgba(255, 255, 255, 0.035);
 }
