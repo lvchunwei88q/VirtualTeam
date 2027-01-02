@@ -110,6 +110,9 @@ const app = {
   workspaceRoot: '',
   brandName: '',
   fontSize: 13,
+  taskRigor: 'standard',
+  rigorSaving: false,
+  rigorStatus: { state: 'idle', text: '' },
   mode: 'chat', // chat | directive
   taskFilter: 'all',
   taskTab: 'flow', // flow（任务执行图，默认） | list（任务列表）
@@ -230,32 +233,196 @@ function roleIconImgHtml(key, size = 28) {
   return `<img class="role-icon" src="/icons/${safeKey}.svg" alt="" width="${size}" height="${size}" loading="lazy" decoding="async" onerror="this.remove()">`;
 }
 
+/** 圆角方形头像：优先本地 /avatars/{成员名或角色}.png，图片缺失/加载失败时逐级回退角色图标与首字母 */
+function avatarImageKeys(name, tone, iconKey) {
+  const roleKey = ROLE_ICON_KEYS.includes(iconKey) ? iconKey : roleIconKeyForTone(tone);
+  const keys = [];
+  const normName = String(name || '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/[^\p{L}\p{N}_-]+/gu, '')
+    .replace(/^_+|_+$/g, '');
+  if (normName) keys.push(normName);
+  const asciiName = normName.replace(/[^A-Za-z0-9_-]+/g, '').replace(/^_+|_+$/g, '');
+  if (asciiName && !keys.includes(asciiName)) keys.push(asciiName);
+  if (roleKey && !keys.includes(roleKey)) keys.push(roleKey);
+  return keys;
+}
+
+function avatarImgHtml(name, tone, iconKey) {
+  const keys = avatarImageKeys(name, tone, iconKey);
+  if (!keys.length) return '';
+  return `<img class="avatar-img" src="/avatars/${esc(keys[0])}.png" alt="" width="28" height="28" loading="lazy" decoding="async" data-avatar-candidates="${esc(keys.join('|'))}" data-avatar-index="0">`;
+}
+
 function avatarHtml(name, tone, iconKey) {
   const key = iconKey || roleIconKeyForTone(tone);
-  return `<div class="avatar agent-avatar" data-tone="${esc(tone)}" data-role-icon="${esc(key)}" aria-hidden="true"><span class="avatar-fallback">${esc(initials(name))}</span>${roleIconImgHtml(key, 24)}</div>`;
+  const keys = avatarImageKeys(name, tone, iconKey);
+  return `<div class="avatar agent-avatar avatar-square" data-tone="${esc(tone)}" data-role-icon="${esc(key)}" data-avatar-key="${esc(keys[0] || key)}" data-avatar-state="pending" aria-hidden="true"><span class="avatar-fallback">${esc(initials(name))}</span>${roleIconImgHtml(key, 24)}${avatarImgHtml(name, tone, iconKey)}</div>`;
 }
 
 function createAvatarNode(name, tone, iconKey) {
-  const key = iconKey || roleIconKeyForTone(tone);
   const wrap = document.createElement('div');
-  wrap.className = 'avatar agent-avatar';
+  wrap.className = 'avatar agent-avatar avatar-square';
+  const key = iconKey || roleIconKeyForTone(tone);
+  const keys = avatarImageKeys(name, tone, iconKey);
   wrap.dataset.tone = tone;
   wrap.dataset.roleIcon = key;
+  wrap.dataset.avatarKey = keys[0] || key;
+  wrap.dataset.avatarState = 'pending';
   wrap.setAttribute('aria-hidden', 'true');
-  const fallback = document.createElement('span');
-  fallback.className = 'avatar-fallback';
-  fallback.textContent = initials(name);
-  const img = document.createElement('img');
-  img.className = 'role-icon';
-  img.src = `/icons/${key}.svg`;
-  img.alt = '';
-  img.width = 24;
-  img.height = 24;
-  img.loading = 'lazy';
-  img.decoding = 'async';
-  img.addEventListener('error', () => img.remove(), { once: true });
-  wrap.append(fallback, img);
+  wrap.innerHTML = `<span class="avatar-fallback">${esc(initials(name))}</span>${roleIconImgHtml(key, 24)}${avatarImgHtml(name, tone, iconKey)}`;
   return wrap;
+}
+
+/** 头像图片加载成功才显示图片层；失败依次尝试候选路径，最终回退角色图标与首字母 */
+const TASK_RIGOR_META = {
+  loose: {
+    key: 'loose',
+    label: '宽松',
+    tag: '轻量',
+    desc: '经理派发 → 执行 → 经理大体确认即可，不要求独立审核、测试或 CI 门禁。',
+    gates: ['self'],
+  },
+  standard: {
+    key: 'standard',
+    label: '标准',
+    tag: '默认',
+    desc: '下发 → 执行 → 经理验收，不要求独立审核、测试或 CI 门禁。',
+    gates: ['self'],
+  },
+  strict: {
+    key: 'strict',
+    label: '严谨',
+    tag: '加独立审核',
+    desc: '下发 → 执行 → 独立审核 → 经理验收；不要求测试/CI（L3 仍需队长终审）。',
+    gates: ['self', 'review'],
+  },
+  extreme: {
+    key: 'extreme',
+    label: '极致',
+    tag: '四阶段全门禁',
+    desc: '四阶段全门禁（执行自检、独立审核、测试、CI）+ 经理验收 + 队长终审，任一门禁不可跳过。',
+    gates: ['self', 'review', 'test', 'ci'],
+  },
+};
+const TASK_RIGOR_KEYS = Object.keys(TASK_RIGOR_META);
+
+function normalizeTaskRigor(raw, fallback = 'standard') {
+  const key = String(raw ?? '').trim().toLowerCase();
+  if (TASK_RIGOR_META[key]) return key;
+  return fallback;
+}
+
+/** 任务自身是否带 rigor 字段；旧任务返回空字符串以保持原有 riskLevel/flow 展示 */
+function taskRigorOf(task) {
+  if (!task || typeof task !== 'object') return '';
+  const raw = task.rigor ?? task.taskRigor ?? task.executionRigor;
+  const key = String(raw ?? '').trim().toLowerCase();
+  return TASK_RIGOR_META[key] ? key : '';
+}
+
+function rigorMeta(key) {
+  return TASK_RIGOR_META[normalizeTaskRigor(key, 'standard')];
+}
+
+function rigorBadgeHtml(task) {
+  const key = taskRigorOf(task);
+  if (!key) return '';
+  const meta = rigorMeta(key);
+  return `<span class="rigor-badge" data-rigor="${esc(key)}" title="任务严谨程度：${esc(meta.label)}（${esc(meta.desc)}）">${esc(meta.label)}</span>`;
+}
+
+function rigorFromSettingsData(data) {
+  const settings = data && typeof data === 'object' && data.settings && typeof data.settings === 'object' ? data.settings : {};
+  return normalizeTaskRigor(settings.taskRigor ?? settings.rigor, 'standard');
+}
+
+/** 按 rigor 判断某项门禁是否适用；旧任务（无 rigor）保持四项门禁全部适用 */
+function isCheckApplicableForTask(key, task, rigorKey) {
+  if (!rigorKey) return true;
+  const meta = rigorMeta(rigorKey);
+  if (meta.gates.includes(key)) return true;
+  // L3 风险任务在严谨档也保留人类终审；门禁项本身仍按档位展示
+  return false;
+}
+
+function taskRigorHintText(rigorKey, risk) {
+  if (!rigorKey) return 'L1 需自检 + 测试/CI；L2 需自检 + 独立审查 + 测试；L3 需全部门禁 + 人类终审。';
+  const meta = rigorMeta(rigorKey);
+  let text = `【${meta.label}】${meta.desc}`;
+  if (rigorKey === 'strict' && risk === 'L3') text += ' 当前为 L3 高风险，仍需队长终审。';
+  if (rigorKey === 'loose' || rigorKey === 'standard') text += ' 独立审核/测试/CI 标记为不适用。';
+  return text;
+}
+
+/** 按 rigor 显示应走的阶段链（不适用阶段标 is-na 并注明不适用） */
+function rigorStagesHtml(rigorKey, risk) {
+  if (!rigorKey) return '';
+  const applicableByRigor = {
+    loose: ['plan', 'execute', 'manager'],
+    standard: ['plan', 'execute', 'manager'],
+    strict: ['plan', 'execute', 'review', 'manager'],
+    extreme: ['plan', 'execute', 'review', 'test', 'ci', 'manager', 'human'],
+  };
+  const stages = [
+    ['plan', '下发'],
+    ['execute', '执行'],
+    ['review', '独立审核'],
+    ['test', '测试'],
+    ['ci', 'CI'],
+    ['manager', '经理验收'],
+    ['human', '队长终审'],
+  ];
+  const applicable = new Set(applicableByRigor[rigorKey] || []);
+  if (rigorKey !== 'extreme' && risk === 'L3') applicable.add('human');
+  return `<div class="rigor-stages" data-rigor="${esc(rigorKey)}" aria-label="严谨程度阶段要求">${stages
+    .filter(([key]) => applicable.has(key))
+    .map(([key, label]) => `<span class="rigor-stage" data-stage="${esc(key)}" data-applicable="true">${esc(label)}</span>`)
+    .join('<span class="rigor-stage-arrow" aria-hidden="true">→</span>')}</div>`;
+}
+
+function initAvatarImages() {
+  if (app.avatarImagesBound) return;
+  app.avatarImagesBound = true;
+  const markLoaded = (img) => {
+    const wrap = img.closest('.avatar');
+    if (!wrap) return;
+    wrap.classList.add('has-avatar-img');
+    wrap.dataset.avatarState = 'loaded';
+  };
+  document.addEventListener(
+    'load',
+    (ev) => {
+      const img = ev.target;
+      if (img instanceof HTMLImageElement && img.classList.contains('avatar-img')) markLoaded(img);
+    },
+    true
+  );
+  document.addEventListener(
+    'error',
+    (ev) => {
+      const img = ev.target;
+      if (!(img instanceof HTMLImageElement) || !img.classList.contains('avatar-img')) return;
+      const list = String(img.dataset.avatarCandidates || '')
+        .split('|')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const next = Number(img.dataset.avatarIndex || 0) + 1;
+      if (next < list.length) {
+        img.dataset.avatarIndex = String(next);
+        img.src = `/avatars/${list[next]}.png`;
+        return;
+      }
+      const wrap = img.closest('.avatar');
+      if (wrap) {
+        wrap.classList.remove('has-avatar-img');
+        wrap.dataset.avatarState = 'fallback';
+      }
+      img.remove();
+    },
+    true
+  );
 }
 
 function roleTag(from) {
@@ -351,20 +518,34 @@ function handleServerMessage(msg) {
       app.rulesCache = msg.rules;
       if (msg.workspace && msg.workspace.root) app.workspaceRoot = String(msg.workspace.root);
       app.data = normalizeStateData(msg.state);
+      app.taskRigor = rigorFromSettingsData(app.data);
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
       app.skillsCache = null;
       resetChatView();
       renderAll();
       if (app.view === 'skills') refreshSkills();
+      if (isDrawerOpen('settings')) updateRigorSettingsUi();
       break;
     case 'state':
       if (msg.reset) resetChatView();
       app.data = normalizeStateData(msg.state);
+      app.taskRigor = rigorFromSettingsData(app.data);
       app.stateRev = msg.rev !== undefined ? msg.rev : null;
       app.skillsCache = null;
       renderAll();
       if (app.view === 'skills') refreshSkills();
+      if (isDrawerOpen('settings')) updateRigorSettingsUi();
       break;
+    case 'settings.updated':
+    case 'settings': {
+      const settings = msg.settings && typeof msg.settings === 'object' ? msg.settings : msg;
+      if (!app.data) app.data = normalizeStateData({});
+      app.data.settings = { ...(app.data.settings && typeof app.data.settings === 'object' ? app.data.settings : {}), ...settings };
+      app.taskRigor = rigorFromSettingsData(app.data);
+      renderAll();
+      if (isDrawerOpen('settings')) updateRigorSettingsUi();
+      break;
+    }
     case 'state.patch':
       applyStatePatch(msg);
       break;
@@ -647,15 +828,15 @@ function syncJoinLock() {
       setView('chat');
       return;
     }
-    // 接入时用户正停留在接入页：保持该页并展示已接入状态 +「进入指挥聊天」按钮
+    // 首次接入成功：不再停留接入页等待点击，直接自动进入指挥聊天（不依赖任何按钮/提示）
     const wasArmed = app.firstRunArmed;
     app.firstRunArmed = false;
     app.bootResolved = true;
     applyNavLock();
     placeJoinPage();
-    renderJoinPage(data);
+    setView('chat');
     if (wasArmed) {
-      toast('AI 已接入，全部分栏已解锁；点击「进入指挥聊天」继续', 'ok');
+      toast('AI 已接入，全部分栏已解锁，已自动进入指挥聊天', 'ok');
     }
     return;
   }
@@ -786,6 +967,10 @@ function applyStatePatch(msg) {
     app.data.skills = Array.isArray(c.skills) ? c.skills : [];
     app.skillsCache = null;
   }
+  if (Object.prototype.hasOwnProperty.call(c, 'settings')) {
+    app.data.settings = c.settings && typeof c.settings === 'object' ? c.settings : {};
+    app.taskRigor = rigorFromSettingsData(app.data);
+  }
   if (msg.server) {
     app.data.server = msg.server;
     if (msg.server.projectRoot) app.workspaceRoot = String(msg.server.projectRoot);
@@ -804,6 +989,7 @@ function applyStatePatch(msg) {
   }
   renderAll();
   if (Object.prototype.hasOwnProperty.call(c, 'skills') && app.view === 'skills') refreshSkills();
+  if (Object.prototype.hasOwnProperty.call(c, 'settings') && isDrawerOpen('settings')) updateRigorSettingsUi();
 }
 
 /* --------------------------------------------------------- 全局渲染 */
@@ -2161,11 +2347,12 @@ function taskRow(task) {
   }
   acts.push(actBtn('detail', '详情'));
 
-  return `<div class="row" data-st="${task.status}" data-task="${task.id}">
+  const rigor = taskRigorOf(task);
+  return `<div class="row" data-st="${task.status}" data-task="${task.id}"${rigor ? ` data-rigor="${esc(rigor)}"` : ''}>
     <div class="cell-status" data-st="${task.status}"><i></i>${TASK_STATUS_TEXT[task.status] || task.status}</div>
     <div class="tid">#${task.id.replace('task_', 'T')}</div>
     <div class="cell-main">
-      <div class="t" title="${esc(task.title)}">${esc(task.title)}</div>
+      <div class="t" title="${esc(task.title)}">${esc(task.title)}${rigorBadgeHtml(task)}</div>
       ${task.desc ? `<div class="d" title="${esc(task.desc)}">${esc(task.desc)}</div>` : ''}
     </div>
     <div class="cell-assignee">${task.assigneeName ? esc(task.assigneeName) : '<span class="none">未指派</span>'}</div>
@@ -2606,6 +2793,7 @@ function taskElapsedText(task, nodes) {
 function flowCardHtml(task) {
   const nodes = normalizeFlowNodes(task);
   const risk = normalizeRisk(task);
+  const rigor = taskRigorOf(task);
   const round = taskRoundOf(task);
   const status = String(task.status || '');
   const stage = effectiveTaskStage(task);
@@ -2616,12 +2804,13 @@ function flowCardHtml(task) {
   const tid = `#${String(task.id || '').replace('task_', 'T')}`;
   const target = task.assigneeName ? `执行：${task.assigneeName}` : '负责人：未指派';
   const roundText = round ? `返工 <b>${esc(round)}</b> 轮` : '未返工';
-  return `<article class="flow-card" data-slot="task-flow-card" data-task="${esc(task.id)}" data-status="${esc(status)}" data-stage="${esc(stage)}" data-risk="${esc(risk)}">
+  return `<article class="flow-card" data-slot="task-flow-card" data-task="${esc(task.id)}" data-status="${esc(status)}" data-stage="${esc(stage)}" data-risk="${esc(risk)}"${rigor ? ` data-rigor="${esc(rigor)}"` : ''}>
     <header class="flow-card-head">
       <div class="flow-card-title-row">
         <span class="tid">${esc(tid)}</span>
         <h3 class="flow-card-title" title="${esc(task.title)}">${esc(task.title || '未命名任务')}</h3>
         <span class="badge" data-slot="badge" data-variant="${esc(taskStatusVariant(status))}">${esc(taskStatusLabel(status))}</span>
+        ${rigorBadgeHtml(task)}
         <span class="flow-risk-badge" data-risk="${esc(risk)}">${esc(TASK_RISK_TEXT[risk] || risk)}</span>
         <span class="flow-prio" data-prio="${esc(task.priority || 'normal')}">优先级 · ${esc(prio)}</span>
       </div>
@@ -3455,6 +3644,7 @@ function openTaskDetail(taskId) {
   const nodes = normalizeFlowNodes(task);
   const checks = normalizeTaskChecks(task);
   const risk = normalizeRisk(task);
+  const rigor = taskRigorOf(task);
   const round = taskRoundOf(task);
   const status = String(task.status || '');
   const acceptance = normalizeCriteria(task);
@@ -3462,8 +3652,10 @@ function openTaskDetail(taskId) {
   const evidence = normalizeEvidence(task);
   const reviewer = resolveActorName(task.reviewer ?? checks.review.by ?? '', '未指定');
   const humanOk = isHumanApproved(task);
-  const passed = TASK_CHECK_META.filter(({ key }) => checks[key].status === 'pass').length;
-  const checkLabel = { pass: '通过', fail: '未通过', in_progress: '进行中', pending: '待完成' };
+  const passed = TASK_CHECK_META.filter(({ key }) => checks[key].status === 'pass' && isCheckApplicableForTask(key, task, rigor)).length;
+  const applicableCount = TASK_CHECK_META.filter(({ key }) => isCheckApplicableForTask(key, task, rigor)).length;
+  const humanApplicable = !rigor ? true : rigor === 'extreme' || risk === 'L3';
+  const checkLabel = { pass: '通过', fail: '未通过', in_progress: '进行中', pending: '待完成', na: '不适用' };
   const checkVariant = { pass: 'default', fail: 'destructive', in_progress: 'secondary', pending: 'outline' };
   const opinion =
     task.lastReview?.note ||
@@ -3510,18 +3702,24 @@ function openTaskDetail(taskId) {
     : '<p class="task-detail-empty">暂未提交交付证据（旧任务兼容）</p>';
   const checksHtml = TASK_CHECK_META.map(({ key, label }) => {
     const c = checks[key];
+    const applicable = isCheckApplicableForTask(key, task, rigor);
+    const shownStatus = applicable ? c.status : 'na';
     const bits = [];
-    if (c.by && c.by !== '—') bits.push(`审核者：${c.by}`);
-    if (c.command) bits.push(`命令：${c.command}`);
-    if (c.exitCode !== undefined && c.exitCode !== null && c.exitCode !== '') bits.push(`退出码：${c.exitCode}`);
-    if (c.issues && c.issues.length) bits.push(`问题：${c.issues.length} 个`);
-    const ev = [c.outputSummary, c.evidence].filter(Boolean).join(' · ');
-    if (ev) bits.push(ev);
-    return `<li class="task-check" data-slot="task-check" data-check="${key}" data-status="${c.status}">
+    if (applicable) {
+      if (c.by && c.by !== '—') bits.push(`审核者：${c.by}`);
+      if (c.command) bits.push(`命令：${c.command}`);
+      if (c.exitCode !== undefined && c.exitCode !== null && c.exitCode !== '') bits.push(`退出码：${c.exitCode}`);
+      if (c.issues && c.issues.length) bits.push(`问题：${c.issues.length} 个`);
+      const ev = [c.outputSummary, c.evidence].filter(Boolean).join(' · ');
+      if (ev) bits.push(ev);
+    } else {
+      bits.push(`当前「${rigorMeta(rigor).label}」档位不要求此项门禁`);
+    }
+    return `<li class="task-check${applicable ? '' : ' is-na'}" data-slot="task-check" data-check="${key}" data-status="${c.status}" data-applicable="${applicable ? 'true' : 'false'}">
       <span class="task-check-dot" aria-hidden="true"><i></i></span>
       <span class="task-check-name">${esc(label)}</span>
-      <span class="badge" data-slot="badge" data-variant="${checkVariant[c.status] || 'outline'}">${esc(checkLabel[c.status] || c.status)}</span>
-      <span class="task-check-by">${esc(c.by || '—')}</span>
+      <span class="badge" data-slot="badge" data-variant="${applicable ? checkVariant[c.status] || 'outline' : 'outline'}">${esc(checkLabel[shownStatus] || shownStatus)}</span>
+      <span class="task-check-by">${esc(applicable ? c.by || '—' : '—')}</span>
       <span class="task-check-evidence">${esc(bits.join(' · ') || '暂无证据')}</span>
     </li>`;
   }).join('');
@@ -3534,15 +3732,24 @@ function openTaskDetail(taskId) {
   const detail = document.createElement('div');
   detail.className = 'task-detail';
   detail.dataset.slot = 'task-detail';
+  if (rigor) detail.dataset.rigor = rigor;
+  const humanStateLabel = humanOk
+    ? '已通过'
+    : !humanApplicable
+      ? '不适用'
+      : rigor === 'extreme'
+        ? '待队长终审'
+        : '未通过/待终审';
   detail.innerHTML = `
     <div class="task-detail-meta" data-slot="task-detail-meta">
       <span class="badge" data-slot="badge" data-variant="${taskStatusVariant(status)}">${esc(taskStatusLabel(status))}</span>
+      ${rigorBadgeHtml(task)}
       <span class="flow-risk-badge" data-risk="${esc(risk)}">${esc(TASK_RISK_TEXT[risk] || risk)}</span>
       <span class="task-detail-chip">阶段：${esc(taskCurrentStageLabel(task, nodes))}</span>
       <span class="task-detail-chip">负责人：${esc(task.assigneeName || '未指派')}</span>
       <span class="task-detail-chip">审核者：${esc(reviewer)}</span>
       <span class="task-detail-chip">返工轮次：${esc(round)}</span>
-      <span class="badge" data-slot="badge" data-variant="${humanOk ? 'default' : 'outline'}">人类终审：${humanOk ? '已通过' : '未通过/不适用'}</span>
+      <span class="badge" data-slot="badge" data-variant="${humanOk ? 'default' : 'outline'}">人类终审：${esc(humanStateLabel)}</span>
     </div>
     ${warningHtml}
     <section class="task-detail-section" data-slot="task-detail-criteria">
@@ -3550,9 +3757,10 @@ function openTaskDetail(taskId) {
       ${criteriaHtml}
     </section>
     <section class="task-detail-section" data-slot="task-detail-checks">
-      <h4 class="task-detail-title">门禁进度 <span class="task-gate-summary">${passed} / ${TASK_CHECK_META.length} 通过</span></h4>
+      <h4 class="task-detail-title">门禁进度 <span class="task-gate-summary">${passed} / ${applicableCount} 通过</span></h4>
+      ${rigorStagesHtml(rigor, risk)}
       <ul class="task-checks">${checksHtml}</ul>
-      <p class="task-gate-hint">L1 需自检 + 测试/CI；L2 需自检 + 独立审查 + 测试；L3 需全部门禁 + 人类终审。</p>
+      <p class="task-gate-hint">${esc(taskRigorHintText(rigor, risk))}</p>
     </section>
     <section class="task-detail-section" data-slot="task-detail-review">
       <h4 class="task-detail-title">审核意见与问题 <span class="task-detail-count">${defects.length}</span></h4>
@@ -3841,9 +4049,10 @@ function renderJoinPage(data) {
   const regularNode = $('#joinRegular');
   if (firstNode) firstNode.hidden = !first;
   if (regularNode) regularNode.hidden = first;
+  // 首次接入后自动进入指挥聊天，不再使用接入页里的“进入指挥聊天”按钮或引导条
+  // （若旧 DOM 仍残留 #joinEnterBar，保持隐藏，避免误导）
   const enterBar = $('#joinEnterBar');
-  const hasMembers = Array.isArray(d?.agents) && d.agents.length > 0;
-  if (enterBar) enterBar.hidden = first || !!app.joinLocked || !hasMembers;
+  if (enterBar) enterBar.hidden = true;
 
   // 首次态连接异常提示（连接中 / 已断开 / 说明同步失败）
   const firstAlert = $('#joinFirstAlert');
@@ -4098,6 +4307,104 @@ function updateSettingsUi() {
   if (inc) inc.disabled = n >= FONT_SIZE_MAX;
   const preview = $('#fontSizePreview');
   if (preview) preview.style.fontSize = `${n}px`;
+  updateRigorSettingsUi();
+}
+
+function updateRigorSettingsUi() {
+  const current = normalizeTaskRigor(app.taskRigor, 'standard');
+  const value = $('#taskRigorValue');
+  if (value) value.textContent = rigorMeta(current).label;
+  const group = $('#taskRigorGroup');
+  if (group) {
+    $$('.rigor-option', group).forEach((btn) => {
+      const on = btn.dataset.rigor === current;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-checked', on ? 'true' : 'false');
+      btn.tabIndex = on ? 0 : -1;
+      btn.disabled = !!app.rigorSaving;
+      btn.setAttribute('aria-disabled', app.rigorSaving ? 'true' : 'false');
+    });
+  }
+  const status = $('#taskRigorStatus');
+  if (status) {
+    status.dataset.state = app.rigorStatus?.state || 'idle';
+    status.textContent = app.rigorStatus?.text || '';
+  }
+}
+
+function rigorOptionsHtml() {
+  const current = normalizeTaskRigor(app.taskRigor, 'standard');
+  return TASK_RIGOR_KEYS.map((key) => {
+    const meta = rigorMeta(key);
+    const on = key === current;
+    return `<button type="button" class="rigor-option${on ? ' is-active' : ''}" role="radio" data-rigor="${esc(key)}" aria-checked="${on ? 'true' : 'false'}" tabindex="${on ? '0' : '-1'}">
+      <span class="rigor-option-head"><span class="rigor-option-name">${esc(meta.label)}</span><span class="rigor-option-tag">${esc(meta.tag)}</span></span>
+      <span class="rigor-option-desc">${esc(meta.desc)}</span>
+    </button>`;
+  }).join('');
+}
+
+async function loadTaskRigorSettings() {
+  if (app.rigorSaving) return;
+  try {
+    const res = await fetch('/api/settings', { headers: { Accept: 'application/json' } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const body = await res.json();
+    if (body && body.ok === false) throw new Error(body.error || '读取失败');
+    const settings = body && body.settings && typeof body.settings === 'object' ? body.settings : {};
+    const raw = (body && (body.taskRigor ?? body.rigor)) ?? settings.taskRigor ?? settings.rigor;
+    const key = normalizeTaskRigor(raw, '');
+    if (!key) throw new Error('服务端未返回有效档位');
+    app.taskRigor = key;
+    if (app.data) app.data.settings = { ...(app.data.settings && typeof app.data.settings === 'object' ? app.data.settings : {}), taskRigor: key };
+    app.rigorStatus = { state: 'saved', text: `已同步团队设置（当前：${rigorMeta(key).label}）` };
+    updateRigorSettingsUi();
+  } catch (err) {
+    // 读取失败必须提示并回退默认档，避免界面残留错误选择
+    app.taskRigor = 'standard';
+    app.rigorStatus = { state: 'error', text: `读取失败，已回退默认「标准」：${err && err.message ? err.message : '网络异常'}` };
+    updateRigorSettingsUi();
+    toast('读取任务严谨程度失败，已回退默认「标准」', 'warn');
+  }
+}
+
+async function saveTaskRigor(nextKey) {
+  const key = normalizeTaskRigor(nextKey, '');
+  if (!key || app.rigorSaving) return;
+  const prev = normalizeTaskRigor(app.taskRigor, 'standard');
+  if (key === prev && app.rigorStatus?.state === 'saved') return;
+  app.rigorSaving = true;
+  app.rigorStatus = { state: 'saving', text: '保存中…' };
+  updateRigorSettingsUi();
+  try {
+    const res = await fetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ taskRigor: key }),
+    });
+    let body = null;
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+    if (!res.ok || (body && body.ok === false)) throw new Error((body && body.error) || `HTTP ${res.status}`);
+    const settings = body && body.settings && typeof body.settings === 'object' ? body.settings : {};
+    const saved = normalizeTaskRigor((body && (body.taskRigor ?? body.rigor)) ?? settings.taskRigor ?? settings.rigor ?? key, key);
+    app.taskRigor = saved;
+    if (app.data) app.data.settings = { ...(app.data.settings && typeof app.data.settings === 'object' ? app.data.settings : {}), taskRigor: saved };
+    app.rigorSaving = false;
+    app.rigorStatus = { state: 'saved', text: `已保存（当前：${rigorMeta(saved).label}）` };
+    updateRigorSettingsUi();
+    renderAll();
+    toast(`任务严谨程度已更新为「${rigorMeta(saved).label}」`, 'ok');
+  } catch (err) {
+    app.taskRigor = prev;
+    app.rigorSaving = false;
+    app.rigorStatus = { state: 'error', text: `保存失败，已恢复原值「${rigorMeta(prev).label}」：${err && err.message ? err.message : '网络异常'}` };
+    updateRigorSettingsUi();
+    toast('保存失败，已恢复原值', 'err');
+  }
 }
 
 function applyFontSize(raw, opts = {}) {
@@ -4120,6 +4427,8 @@ function applyFontSize(raw, opts = {}) {
 function openSettingsDrawer() {
   openDrawer('settings', '设置');
   const n = normalizeFontSize(app.fontSize);
+  app.rigorSaving = false;
+  app.rigorStatus = { state: 'idle', text: '' };
   el.drawerBody.innerHTML = `
     <div class="settings-panel" id="settingsPanel">
       <section class="setting-block" aria-labelledby="settingFontTitle">
@@ -4140,7 +4449,20 @@ function openSettingsDrawer() {
           <button type="button" class="soft-btn" id="fontSizeReset">恢复默认 ${FONT_SIZE_DEFAULT}px</button>
         </div>
       </section>
-      <p class="drawer-note">设置保存在本机浏览器（localStorage），刷新后自动恢复；不会影响团队状态与任务数据。</p>
+      <section class="setting-block" id="taskRigorBlock" aria-labelledby="taskRigorTitle">
+        <div class="setting-head">
+          <div>
+            <h4 id="taskRigorTitle">任务执行严谨程度</h4>
+            <p class="setting-desc">决定经理新派发任务的默认流程与验收门禁，已有任务不受影响。档位越高，审核与门禁越多。</p>
+          </div>
+          <span class="setting-value" id="taskRigorValue" aria-live="polite">${esc(rigorMeta(app.taskRigor).label)}</span>
+        </div>
+        <div class="rigor-group" id="taskRigorGroup" role="radiogroup" aria-labelledby="taskRigorTitle">
+          ${rigorOptionsHtml()}
+        </div>
+        <p class="rigor-status" id="taskRigorStatus" data-state="idle" role="status" aria-live="polite"></p>
+      </section>
+      <p class="drawer-note">字体大小保存在本机浏览器（localStorage），刷新后自动恢复；任务严谨程度同步保存在团队服务端，对所有成员与设备生效。</p>
     </div>`;
 
   const range = $('#fontSizeRange');
@@ -4156,7 +4478,17 @@ function openSettingsDrawer() {
       toast(`字体大小已恢复默认 ${FONT_SIZE_DEFAULT}px`, 'ok');
     });
   }
+  const rigorGroup = $('#taskRigorGroup');
+  if (rigorGroup) {
+    rigorGroup.addEventListener('click', (ev) => {
+      const btn = ev.target instanceof Element ? ev.target.closest('.rigor-option') : null;
+      if (!btn || !rigorGroup.contains(btn)) return;
+      saveTaskRigor(btn.dataset.rigor);
+    });
+    rigorGroup.addEventListener('keydown', (ev) => handleRovingKeydown(ev, rigorGroup, '.rigor-option'));
+  }
   updateSettingsUi();
+  loadTaskRigorSettings();
 }
 
 async function openSaveDrawer() {
@@ -4705,17 +5037,24 @@ function uploadFiles(fileList) {
 function uploadFileFromPaste(ev) {
   const cd = ev.clipboardData;
   if (!cd) return [];
-  const out = [];
-  const items = cd.items ? Array.from(cd.items) : [];
-  for (const item of items) {
-    if (item.kind === 'file') {
-      const f = item.getAsFile();
-      if (f && inferUploadKind(f) && !out.includes(f)) out.push(f);
-    }
+  // 粘贴时 clipboardData.files 与 clipboardData.items 往往同时包含同一批文件：
+  // 只要 files 非空就只以 files 为准，否则再退回 items；同时按 name+size+lastModified+type 去重，避免重复附件。
+  const files = cd.files ? Array.from(cd.files).filter(Boolean) : [];
+  let candidates = files;
+  if (!candidates.length && cd.items) {
+    candidates = Array.from(cd.items)
+      .filter((item) => item && item.kind === 'file')
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
   }
-  const files = cd.files ? Array.from(cd.files) : [];
-  for (const f of files) {
-    if (f && inferUploadKind(f) && !out.includes(f)) out.push(f);
+  const out = [];
+  const seen = new Set();
+  for (const f of candidates) {
+    if (!f || !inferUploadKind(f)) continue;
+    const key = [f.name || '', Number(f.size) || 0, Number(f.lastModified) || 0, f.type || ''].join('|');
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(f);
   }
   return out;
 }
@@ -5361,6 +5700,7 @@ function syncTopbarHeight() {
 }
 
 function bindUi() {
+  initAvatarImages();
   $$('.nav-item', el.nav).forEach((btn) =>
     btn.addEventListener('click', () => {
       if (btn.dataset.view === 'join') app.explicitHash = true;
@@ -5438,11 +5778,6 @@ function bindUi() {
       const copyBtn = ev.target.closest('[data-join-copy]');
       if (copyBtn) {
         onJoinCopyClick(copyBtn);
-        return;
-      }
-      const enterChatBtn = ev.target.closest('[data-enter-chat]');
-      if (enterChatBtn) {
-        setView('chat');
         return;
       }
     });
