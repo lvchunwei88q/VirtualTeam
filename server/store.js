@@ -8,6 +8,30 @@ const skillsStore = require('./skills');
 const PRIORITIES = ['low', 'normal', 'high'];
 const TASK_STATUS = ['backlog', 'assigned', 'in_progress', 'blocked', 'review', 'done', 'cancelled'];
 const RISK_LEVELS = ['L1', 'L2', 'L3'];
+const TASK_RIGOR_KEYS = ['loose', 'standard', 'strict', 'extreme'];
+const DEFAULT_TASK_RIGOR = 'standard';
+const TASK_RIGOR_OPTIONS = [
+  {
+    key: 'loose',
+    label: '宽松',
+    desc: '经理派发→执行→经理大体确认即可完成，不强制独立审核/测试/CI，提交可用简要说明',
+  },
+  {
+    key: 'standard',
+    label: '标准',
+    desc: '默认档；执行者提交或经理直接验收即可完成，较复杂任务可按需独立审核/测试/CI',
+  },
+  {
+    key: 'strict',
+    label: '严谨',
+    desc: '必须完成执行提交与独立审核通过后由经理验收，不强制测试/CI；L3 仍需队长终审',
+  },
+  {
+    key: 'extreme',
+    label: '极致',
+    desc: '必须完成执行提交→独立审核→测试→CI→经理验收→队长终审，任何角色不能跳过门禁',
+  },
+];
 const CHECK_NAMES = ['self', 'review', 'test', 'ci'];
 const CHECK_STATUSES = ['pending', 'in_progress', 'pass', 'fail'];
 /** 超过这么久没上报 listening（vt wait）就显示为“未监听” */
@@ -37,6 +61,10 @@ const state = {
   messages: [], // 聊天/系统/提问消息
   tasks: [],
   notes: [],
+  settings: {
+    taskRigor: DEFAULT_TASK_RIGOR,
+  },
+  settingsTouched: false,
 };
 
 const counters = { agent: 0, msg: 0, task: 0, note: 0 };
@@ -467,6 +495,50 @@ function normalizeRiskLevelSafe(raw) {
   return RISK_LEVELS.includes(s) ? s : 'L2';
 }
 
+function normalizeTaskRigor(raw, opts = {}) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (!s) {
+    if (opts.allowDefault) return state.settings.taskRigor || DEFAULT_TASK_RIGOR;
+    fail('bad_task_rigor', 'taskRigor 只能是 loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）');
+  }
+  if (!TASK_RIGOR_KEYS.includes(s)) {
+    fail('bad_task_rigor', `无效的 rigor「${String(raw).slice(0, 40)}」：只能是 loose / standard / strict / extreme（宽松 / 标准 / 严谨 / 极致）`);
+  }
+  return s;
+}
+
+function normalizeTaskRigorSafe(raw) {
+  const s = String(raw ?? '').trim().toLowerCase();
+  return TASK_RIGOR_KEYS.includes(s) ? s : null;
+}
+
+function taskRigorLabel(key) {
+  const safe = normalizeTaskRigorSafe(key);
+  const item = TASK_RIGOR_OPTIONS.find((o) => o.key === safe);
+  return item ? item.label : '';
+}
+
+/** 公共设置快照：当前执行严谨程度 + 四档 key/label/简短说明 */
+function settingsSnapshot() {
+  const key = normalizeTaskRigorSafe(state.settings && state.settings.taskRigor) || DEFAULT_TASK_RIGOR;
+  const current = TASK_RIGOR_OPTIONS.find((o) => o.key === key) || TASK_RIGOR_OPTIONS[1];
+  return {
+    taskRigor: key,
+    taskRigorLabel: current.label,
+    taskRigorDesc: current.desc,
+    options: TASK_RIGOR_OPTIONS.map((o) => ({ key: o.key, label: o.label, desc: o.desc })),
+  };
+}
+
+/** 设置全局任务执行严谨程度（HTTP POST /api/settings 使用） */
+function setTaskRigor(raw) {
+  const key = normalizeTaskRigor(raw);
+  if (!state.settings || typeof state.settings !== 'object') state.settings = {};
+  state.settings.taskRigor = key;
+  state.settingsTouched = true;
+  return settingsSnapshot();
+}
+
 function emptyCheck() {
   return { status: 'pending' };
 }
@@ -503,6 +575,8 @@ function pushStage(task, entry) {
   };
   if (entry.result !== undefined && entry.result !== null) item.result = String(entry.result);
   if (entry.gate) item.gate = String(entry.gate);
+  const stageRigor = entry.rigor !== undefined ? normalizeTaskRigorSafe(entry.rigor) : normalizeTaskRigorSafe(task.rigor);
+  if (stageRigor) item.rigor = stageRigor;
   task.stageHistory.push(item);
   if (task.stageHistory.length > 200) task.stageHistory.splice(0, task.stageHistory.length - 200);
   task.updatedAt = now();
@@ -572,6 +646,17 @@ function extractSubmitEvidence(payload = {}) {
   return { evidence, missing };
 }
 
+/** 轻量证据判断：标准档至少要有一段简要说明或任意可追溯证据内容；宽松档可为空 */
+function hasTraceableSubmitContent(payload, evidence) {
+  const p = payload && typeof payload === 'object' ? payload : {};
+  if (String(p.note ?? '').trim()) return true;
+  if (!evidence || typeof evidence !== 'object') return false;
+  if (Array.isArray(evidence.changedFiles) && evidence.changedFiles.length) return true;
+  if (evidence.commit || evidence.testResults || evidence.uiEvidence || evidence.apiEvidence || evidence.riskRollback) return true;
+  if (evidence.selfCheck && (evidence.selfCheck.command || evidence.selfCheck.outputSummary || Number.isFinite(evidence.selfCheck.exitCode))) return true;
+  return false;
+}
+
 function normalizeIssues(raw) {
   const arr = Array.isArray(raw) ? raw : raw !== undefined && raw !== null && raw !== '' ? [raw] : [];
   return arr
@@ -594,10 +679,31 @@ function defectItemCount(defects) {
   return (Array.isArray(defects) ? defects : []).reduce((n, d) => n + (Array.isArray(d && d.items) ? d.items.length : 0), 0);
 }
 
-/** 检查任务是否满足当前 riskLevel 的全部门禁；返回未满足项名称数组 */
+/** 检查任务是否满足门禁；新任务按 rigor 四档判定，旧任务/legacy 保持原 riskLevel 规则 */
 function gateMissing(task) {
-  const risk = task.riskLevel || 'L2';
   const c = normalizeChecksSafe(task.checks);
+  const rigor = normalizeTaskRigorSafe(task.rigor);
+  if (rigor) {
+    const missing = [];
+    if (rigor === 'extreme') {
+      if (c.self.status !== 'pass') missing.push('self');
+      if (c.review.status !== 'pass') missing.push('review');
+      if (c.test.status !== 'pass') missing.push('test');
+      if (c.ci.status !== 'pass') missing.push('ci');
+      if (!task.humanApproved) missing.push('humanApproved');
+      return missing;
+    }
+    if (rigor === 'strict') {
+      if (c.self.status !== 'pass') missing.push('self');
+      if (c.review.status !== 'pass') missing.push('review');
+      if (task.riskLevel === 'L3' && !task.humanApproved) missing.push('humanApproved');
+      return missing;
+    }
+    // standard / loose：审核/测试/CI 门禁放宽；仅保留 riskLevel=L3 的队长终审要求
+    if (task.riskLevel === 'L3' && !task.humanApproved) missing.push('humanApproved');
+    return missing;
+  }
+  const risk = task.riskLevel || 'L2';
   const missing = [];
   if (c.self.status !== 'pass') missing.push('self');
   if (risk === 'L1') {
@@ -651,7 +757,15 @@ function warnMissingVerifiers(task) {
   const hasTest = onlineWorkers.some(isTesterAgent);
   const hasCi = onlineWorkers.some(isCiAgent);
   let missingLabel = '';
-  if (task.riskLevel === 'L1') {
+  const rigor = normalizeTaskRigorSafe(task.rigor);
+  if (rigor) {
+    // 新 rigor 任务只有极致档强制要求测试与 CI；其余档位提交时不警告缺少测试/CI
+    if (rigor === 'extreme') {
+      if (!hasTest && !hasCi) missingLabel = '测试/CI';
+      else if (!hasTest) missingLabel = '测试';
+      else if (!hasCi) missingLabel = 'CI';
+    }
+  } else if (task.riskLevel === 'L1') {
     if (!hasTest && !hasCi) missingLabel = '测试/CI';
   } else if (!hasTest && !hasCi) {
     missingLabel = '测试/CI';
@@ -676,13 +790,15 @@ function warnMissingVerifiers(task) {
   return text;
 }
 
-function createTask({ title, desc, assigneeId, priority, creator, acceptanceCriteria, riskLevel }) {
+function createTask({ title, desc, assigneeId, priority, creator, acceptanceCriteria, riskLevel, rigor }) {
   const cleanTitle = cleanText(title, 120);
   const criteria = normalizeAcceptanceCriteria(acceptanceCriteria);
   if (!criteria.length) {
     fail('missing_acceptance_criteria', '创建任务必须填写 acceptanceCriteria（验收标准，可传字符串或字符串数组，不能为空）');
   }
   const risk = normalizeRiskLevel(riskLevel);
+  const rigorKey = normalizeTaskRigor(rigor, { allowDefault: true });
+  const rigorLabel = taskRigorLabel(rigorKey);
   // 先校验指派人，避免任务已入列表后 assignTask 抛错留下孤儿任务
   if (assigneeId && !state.agents.some((a) => a.id === assigneeId && a.role === 'worker')) {
     fail('no_agent', '找不到该员工（assigneeId 应是 agent id，见 state.agents）');
@@ -694,6 +810,8 @@ function createTask({ title, desc, assigneeId, priority, creator, acceptanceCrit
     desc: desc ? cleanText(desc, 2000) : '',
     acceptanceCriteria: criteria,
     riskLevel: risk,
+    rigor: rigorKey,
+    rigorLabel,
     checks: defaultChecks(),
     reviewer: null,
     reviewRound: 0,
@@ -723,9 +841,10 @@ function createTask({ title, desc, assigneeId, priority, creator, acceptanceCrit
     actor: creator,
     at: created,
     round: 0,
-    note: `规划任务（${risk}）：目标 ${cleanTitle}；验收标准 ${criteria.length} 条`,
+    rigor: rigorKey,
+    note: `规划任务（${risk} · ${rigorLabel}/${rigorKey} 档）：目标 ${cleanTitle}；验收标准 ${criteria.length} 条`,
   });
-  taskLog(task, creator, '创建任务');
+  taskLog(task, creator, `创建任务（${rigorLabel}/${rigorKey} 档）`);
   if (assigneeId) assignTask(task.id, assigneeId, creator);
   return task;
 }
@@ -815,8 +934,11 @@ function reportTask(taskId, agent, { status, note, evidence, payload } = {}) {
 }
 
 /**
- * 执行者提交验收（task.submit）：必须附结构化证据，成功后进入 review。
+ * 执行者提交验收（task.submit）：按任务 rigor 档位校验证据，成功后进入 review。
  * 同时把自检记为 checks.self=pass，其余门禁重置为 pending，reviewRound 递增。
+ * - loose：最轻证据，缺省不因 missing_evidence 卡死；
+ * - standard：完整证据或可追溯的简要说明/轻量证据；
+ * - strict/extreme/旧任务：必须完整结构化证据。
  */
 function submitTask(taskId, agent, payload = {}) {
   const task = getTask(taskId);
@@ -824,20 +946,45 @@ function submitTask(taskId, agent, payload = {}) {
   if (task.assigneeId !== agent.id) fail('not_assignee', '只能提交自己的任务');
   if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
   if (task.status !== 'in_progress') fail('bad_transition', `当前状态 ${task.status} 不能提交验收（需先 ack 并处于 in_progress）`);
-  const { evidence, missing } = extractSubmitEvidence(payload);
-  if (missing.length) {
-    fail(
-      'missing_evidence',
-      `提交验收缺少必要证据：${missing.join('、')}。必须包含改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明，缺证据不能提交验收`
-    );
-  }
-  if (evidence.selfCheck.exitCode !== 0) {
-    fail('self_check_failed', `自检命令退出码为 ${evidence.selfCheck.exitCode}，必须为 0 才能提交验收`);
+  const rigor = normalizeTaskRigorSafe(task.rigor);
+  const safePayload = payload && typeof payload === 'object' ? payload : {};
+  const { evidence, missing } = extractSubmitEvidence(safePayload);
+  let evidenceTier = 'full';
+  if (rigor === 'loose') {
+    if (Number.isFinite(evidence.selfCheck.exitCode) && evidence.selfCheck.exitCode !== 0) {
+      fail('self_check_failed', `自检命令退出码为 ${evidence.selfCheck.exitCode}，必须为 0 才能提交验收`);
+    }
+    if (missing.length) evidenceTier = 'minimal';
+  } else if (rigor === 'standard') {
+    if (Number.isFinite(evidence.selfCheck.exitCode) && evidence.selfCheck.exitCode !== 0) {
+      fail('self_check_failed', `自检命令退出码为 ${evidence.selfCheck.exitCode}，必须为 0 才能提交验收`);
+    }
+    if (missing.length) {
+      if (!hasTraceableSubmitContent(safePayload, evidence)) {
+        fail(
+          'missing_evidence',
+          '标准档提交验收需至少提供简要说明（note）或任意轻量证据（改动文件/提交/自检输出/测试结果/接口返回/风险说明之一），以保证可追溯'
+        );
+      }
+      evidenceTier = 'lightweight';
+    }
+  } else {
+    if (missing.length) {
+      fail(
+        'missing_evidence',
+        `提交验收缺少必要证据：${missing.join('、')}。必须包含改动文件/commit、自检命令+退出码+输出摘要、测试结果、UI 截图或接口返回、风险与回滚说明，缺证据不能提交验收`
+      );
+    }
+    if (evidence.selfCheck.exitCode !== 0) {
+      fail('self_check_failed', `自检命令退出码为 ${evidence.selfCheck.exitCode}，必须为 0 才能提交验收`);
+    }
   }
   const ts = now();
   const round = (Number(task.reviewRound) || 0) + 1;
   const info = actorInfo(agent);
-  const note = payload && payload.note ? String(payload.note).slice(0, 2000) : '';
+  const note = safePayload.note ? String(safePayload.note).slice(0, 2000) : '';
+  const evidenceForStore = { ...evidence, note, evidenceTier, ...(rigor ? { rigor } : {}) };
+  const checkSummary = evidence.selfCheck.outputSummary || (note ? previewText(note, 200) : '');
   task.reviewRound = round;
   task.checks = {
     self: {
@@ -847,7 +994,7 @@ function submitTask(taskId, agent, payload = {}) {
       round,
       command: evidence.selfCheck.command,
       exitCode: evidence.selfCheck.exitCode,
-      outputSummary: evidence.selfCheck.outputSummary,
+      outputSummary: checkSummary,
     },
     review: { status: 'pending' },
     test: { status: 'pending' },
@@ -857,11 +1004,12 @@ function submitTask(taskId, agent, payload = {}) {
   task.humanApproved = false;
   task.humanApprovedBy = null;
   task.humanApprovedAt = null;
-  task.evidence = evidence;
+  task.evidence = evidenceForStore;
+  task.evidenceTier = evidenceTier;
   if (!Array.isArray(task.evidenceHistory)) task.evidenceHistory = [];
-  task.evidenceHistory.push({ ...evidence, round, at: ts, by: info });
+  task.evidenceHistory.push({ ...evidenceForStore, round, at: ts, by: info });
   if (task.evidenceHistory.length > 20) task.evidenceHistory.splice(0, task.evidenceHistory.length - 20);
-  task.lastSubmit = { at: ts, by: info, round, noteLen: note.length, notePreview: previewText(note, 120) };
+  task.lastSubmit = { at: ts, by: info, round, noteLen: note.length, notePreview: previewText(note, 120), evidenceTier };
   if (!task.firstSubmitAt) task.firstSubmitAt = ts;
   task.status = 'review';
   agent.taskId = null;
@@ -877,16 +1025,18 @@ function submitTask(taskId, agent, payload = {}) {
       result: 'in_progress',
     });
   }
+  const tierLabel = evidenceTier === 'full' ? '证据齐全' : evidenceTier === 'lightweight' ? '轻量证据' : '简要说明';
+  const detailNote = [evidence.selfCheck.command, evidence.selfCheck.outputSummary].filter(Boolean).join(' → ');
   pushStage(task, {
     stage: 'review',
     action: 'submitted',
     actor: agent,
     at: ts,
     round,
-    note: previewText(note || `${evidence.selfCheck.command} → ${evidence.selfCheck.outputSummary}`, 200),
+    note: previewText(note || detailNote || `提交验收（${tierLabel}）`, 200),
     result: 'submitted',
   });
-  taskLog(task, agent, `提交验收（第 ${round} 轮，证据齐全）${note ? '：' + previewText(note, 120) : ''}`);
+  taskLog(task, agent, `提交验收（第 ${round} 轮，${tierLabel}）${note ? '：' + previewText(note, 120) : ''}`);
   task.lastReport = {
     at: ts,
     by: info,
@@ -1131,15 +1281,10 @@ function verifyResult(taskId, by, payload = {}) {
   return task;
 }
 
-/** 人类队长 L3 终审（task.humanApprove）：只标记 humanApproved，不直接改 done */
-function humanApproveTask(taskId, by, note) {
-  const task = getTask(taskId);
-  if (!task) fail('no_task', '找不到该任务');
-  if (by.role !== 'human') fail('forbidden', '只有人类队长可以执行 L3 终审（task.humanApprove）');
-  if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
-  if (task.status !== 'review') fail('bad_transition', `只有待验收（review）的任务可以进行终审，当前 ${task.status}`);
+/** 记录队长终审通过（humanApproved=true），不直接改任务状态 */
+function applyHumanApproval(task, by, cleanNote) {
   const ts = now();
-  const cleanNote = note ? String(note).slice(0, 2000) : '';
+  const rigor = normalizeTaskRigorSafe(task.rigor);
   task.humanApproved = true;
   task.humanApprovedBy = actorInfo(by);
   task.humanApprovedAt = ts;
@@ -1150,10 +1295,30 @@ function humanApproveTask(taskId, by, note) {
     actor: by,
     at: ts,
     round: Number(task.reviewRound) || 1,
-    note: previewText(cleanNote || '队长 L3 终审通过', 200),
+    note: previewText(cleanNote || (rigor ? `队长终审通过（${taskRigorLabel(rigor)}档）` : '队长 L3 终审通过'), 200),
     result: 'approve',
   });
-  taskLog(task, by, `队长 L3 终审通过${cleanNote ? '：' + previewText(cleanNote, 120) : ''}`);
+  taskLog(
+    task,
+    by,
+    `${rigor ? `队长终审通过（${taskRigorLabel(rigor)}档）` : '队长 L3 终审通过'}${cleanNote ? '：' + previewText(cleanNote, 120) : ''}`
+  );
+  return ts;
+}
+
+/** 人类队长终审（task.humanApprove）：只标记 humanApproved，不直接改 done；极致档/L3 必过此门禁 */
+function humanApproveTask(taskId, by, note) {
+  const task = getTask(taskId);
+  if (!task) fail('no_task', '找不到该任务');
+  if (by.role !== 'human') fail('forbidden', '只有人类队长可以执行 L3 终审（task.humanApprove）');
+  if (task.status === 'done' || task.status === 'cancelled') fail('task_closed', '任务已结束');
+  const rigor = normalizeTaskRigorSafe(task.rigor);
+  const directInProgressAllowed = !!rigor && (rigor === 'standard' || rigor === 'loose') && task.status === 'in_progress';
+  if (task.status !== 'review' && !directInProgressAllowed) {
+    fail('bad_transition', `只有待验收（review）的任务可以进行终审，当前 ${task.status}`);
+  }
+  const cleanNote = note ? String(note).slice(0, 2000) : '';
+  applyHumanApproval(task, by, cleanNote);
   return task;
 }
 
@@ -1203,11 +1368,71 @@ function reviewTask(taskId, by, decisionOrApprove, note) {
     taskLog(task, by, cleanNote ? `归档已终止任务：${cleanNote}` : '归档已终止任务');
     return task;
   }
-  if (task.status !== 'review') fail('bad_transition', '只有待验收的任务可以验收（已终止任务可 approve 归档）');
   const agent = state.agents.find((a) => a.id === task.assigneeId);
+  const rigor = normalizeTaskRigorSafe(task.rigor);
+  const isRigorTask = !!rigor;
+  const directEligible = approve && isRigorTask && (rigor === 'loose' || rigor === 'standard') && task.status === 'in_progress';
+  if (task.status !== 'review' && !directEligible) {
+    fail(
+      'bad_transition',
+      isRigorTask && approve && (rigor === 'loose' || rigor === 'standard')
+        ? '只有待验收（review）或执行中（in_progress）的任务可以验收（已终止任务可 approve 归档）'
+        : '只有待验收的任务可以验收（已终止任务可 approve 归档）'
+    );
+  }
   const strictTask = !(task.legacy === true || task.strict !== true);
   if (approve) {
-    if (strictTask) {
+    if (isRigorTask) {
+      if (by.id === task.assigneeId) {
+        fail('self_approve_forbidden', '作者本人不能批准自己的任务：审批人/审核人不能等于任务负责人');
+      }
+      const rigorLabel = taskRigorLabel(rigor);
+      // 非极致档保留既有习惯：队长直接 approve L3 任务可视为同时完成终审；极致档必须单独完成 humanApprove 门禁
+      if (rigor !== 'extreme' && task.riskLevel === 'L3' && !task.humanApproved && by.role === 'human') {
+        applyHumanApproval(task, by, cleanNote);
+      }
+      const missing = gateMissing(task);
+      const aiMissing = missing.filter((name) => name !== 'humanApproved');
+      if (aiMissing.length) {
+        fail(
+          'gates_not_passed',
+          `门禁未通过，不能验收通过（${rigorLabel}/${rigor} 档）：缺少/未通过 ${aiMissing.join('、')}；${
+            rigor === 'extreme'
+              ? '极致档必须完成 self→review→test→ci→经理验收→humanApproved 全部四个阶段门禁'
+              : '严谨档必须完成 self→review 独立审核通过后才能验收'
+          }`
+        );
+      }
+      if ((rigor === 'extreme' || task.riskLevel === 'L3') && !task.humanApproved) {
+        fail(
+          'human_approval_required',
+          rigor === 'extreme'
+            ? '极致档任务缺少人类队长终审（humanApproved=true）：必须先由队长发送 task.humanApprove 终审后才能验收'
+            : 'L3 任务缺少人类队长终审（humanApproved=true）：需队长发送 task.humanApprove 或由队长终审通过后才能验收'
+        );
+      }
+      const ts = now();
+      const round = Number(task.reviewRound) || 0;
+      task.checks = normalizeChecksSafe(task.checks);
+      task.managerApproved = { by: actorInfo(by), at: ts, note: cleanNote, round, rigor };
+      task.status = 'done';
+      task.doneAt = ts;
+      if (agent) {
+        agent.doneCount += 1;
+        if (agent.taskId === task.id) agent.taskId = null;
+        setStatus(agent, 'idle', null);
+      }
+      pushStage(task, {
+        stage: 'done',
+        action: 'approved',
+        actor: by,
+        at: ts,
+        round,
+        note: previewText(cleanNote || (directEligible ? `${rigorLabel}档直接验收通过` : `${rigorLabel}档验收通过`), 200),
+        result: 'done',
+      });
+      taskLog(task, by, cleanNote ? `验收通过（${rigorLabel}档）：${cleanNote}` : `验收通过（${rigorLabel}档）`);
+    } else if (strictTask) {
       if (by.id === task.assigneeId) {
         fail('self_approve_forbidden', '作者本人不能批准自己的任务：审批人/审核人不能等于任务负责人');
       }
@@ -1441,11 +1666,22 @@ function clearState() {
   state.messages = [];
   state.tasks = [];
   state.notes = [];
+  state.settings = { taskRigor: DEFAULT_TASK_RIGOR };
+  state.settingsTouched = false;
 }
 
 /** 当前是否有值得保存的内容（清空后、刚启动的空团队返回 false）。 */
 function hasContent() {
-  return !!(state.hasEverConnectedAgent || state.directive || state.agents.length || state.messages.length || state.tasks.length || state.notes.length);
+  const rigorChanged = state.settingsTouched === true || !!(state.settings && state.settings.taskRigor && state.settings.taskRigor !== DEFAULT_TASK_RIGOR);
+  return !!(
+    state.hasEverConnectedAgent ||
+    state.directive ||
+    rigorChanged ||
+    state.agents.length ||
+    state.messages.length ||
+    state.tasks.length ||
+    state.notes.length
+  );
 }
 
 /** 导出当前内存里的全部状态（保存到 .vt-agent/state.json 用，深拷贝）。 */
@@ -1475,6 +1711,7 @@ function exportState() {
       messages: state.messages,
       tasks: state.tasks,
       notes: state.notes,
+      settings: { taskRigor: (state.settings && state.settings.taskRigor) || DEFAULT_TASK_RIGOR },
     })
   );
 }
@@ -1496,6 +1733,11 @@ function loadState(saved) {
   state.directive = saved.directive
     ? { text: saved.directive.text, by: saved.directive.by || { id: 'state', name: '系统', role: 'system' }, at: saved.directive.at || now() }
     : null;
+  // 旧 state.json 无 settings 字段时默认 standard；非法值也回退 standard
+  state.settings = {
+    taskRigor: normalizeTaskRigorSafe(saved.settings && saved.settings.taskRigor) || DEFAULT_TASK_RIGOR,
+  };
+  state.settingsTouched = false;
   state.messages = (saved.messages || []).map((m) => ({ ...m })).slice(-MAX_MESSAGES);
   state.tasks = (saved.tasks || []).map((t) => {
     const task = { ...t, log: Array.isArray(t.log) ? t.log : [] };
@@ -1504,6 +1746,10 @@ function loadState(saved) {
     if (!isLegacy) task.strict = true;
     task.acceptanceCriteria = normalizeAcceptanceCriteria(t.acceptanceCriteria);
     task.riskLevel = normalizeRiskLevelSafe(t.riskLevel);
+    // 新任务保存 rigor 快照；旧任务无 rigor 字段（或值非法）保持 null，继续沿用原 riskLevel 门禁逻辑
+    task.rigor = normalizeTaskRigorSafe(t.rigor) || null;
+    if (task.rigor) task.rigorLabel = taskRigorLabel(task.rigor);
+    else delete task.rigorLabel;
     task.checks = normalizeChecksSafe(t.checks);
     task.reviewer = t.reviewer && typeof t.reviewer === 'object' ? { id: t.reviewer.id, name: t.reviewer.name, role: t.reviewer.role || 'worker' } : null;
     task.reviewRound = Number.isFinite(Number(t.reviewRound)) ? Number(t.reviewRound) : 0;
@@ -1642,8 +1888,15 @@ function buildAnalytics() {
     gateTotal += gateHist.length;
     gateFailed += gateHist.filter((g) => g && g.status === 'fail').length;
     const isLegacyTask = t.legacy === true || t.strict !== true;
-    if (t.status === 'done' && !isLegacyTask) {
-      // 一次通过率与审核耗时只统计严格审核流程（strict）下已验收的任务，旧任务（legacy）不计入样本
+    const taskRigor = normalizeTaskRigorSafe(t.rigor);
+    const checksForStats = normalizeChecksSafe(t.checks);
+    // 一次通过率/审核耗时只统计经过独立审核流程的任务：
+    // - 旧模式任务（无 rigor）保持原口径；
+    // - 新 rigor 任务只有 strict/extreme，或 standard/loose 自愿走过独立审核通过的任务计入，避免把免审核直接完成算成“一次审核通过”。
+    const reviewedFlow = !taskRigor
+      ? true
+      : taskRigor === 'strict' || taskRigor === 'extreme' || checksForStats.review.status === 'pass';
+    if (t.status === 'done' && !isLegacyTask && reviewedFlow) {
       firstPassSamples += 1;
       if (defects.length === 0 && (Number(t.reviewRound) || 0) <= 1) firstPassCount += 1;
       const stage = Array.isArray(t.stageHistory) ? t.stageHistory : [];
@@ -1773,16 +2026,20 @@ function taskSummary(task, opts = {}) {
     Number.isFinite(Number(task.descLen)) &&
     typeof task.descPreview === 'string';
   if (alreadySummarized) {
+    const rigorKey = normalizeTaskRigorSafe(task.rigor);
     return {
       ...task,
       desc: task.descPreview,
       descLen: Number(task.descLen),
       descPreview: task.descPreview,
+      rigor: rigorKey,
+      rigorLabel: rigorKey ? taskRigorLabel(rigorKey) : null,
     };
   }
   const previewLen = Number.isFinite(Number(opts.previewLen)) ? Math.max(20, Number(opts.previewLen)) : 120;
   const desc = String(task.desc || '');
   const descPreview = previewText(desc, previewLen);
+  const rigorKey = normalizeTaskRigorSafe(task.rigor);
   const out = {
     id: task.id,
     title: task.title,
@@ -1791,6 +2048,8 @@ function taskSummary(task, opts = {}) {
     descPreview,
     acceptanceCriteria: Array.isArray(task.acceptanceCriteria) ? task.acceptanceCriteria : [],
     riskLevel: task.riskLevel || 'L2',
+    rigor: rigorKey,
+    rigorLabel: rigorKey ? taskRigorLabel(rigorKey) : null,
     legacy: task.legacy === true || task.strict !== true,
     checks: compactChecks(task.checks),
     reviewer: task.reviewer || null,
@@ -1828,10 +2087,13 @@ function taskSummary(task, opts = {}) {
 function fullTaskView(task) {
   const desc = String(task.desc || '');
   const checks = normalizeChecksSafe(task.checks);
+  const rigorKey = normalizeTaskRigorSafe(task.rigor);
   return {
     ...task,
     acceptanceCriteria: Array.isArray(task.acceptanceCriteria) ? task.acceptanceCriteria : [],
     riskLevel: task.riskLevel || 'L2',
+    rigor: rigorKey,
+    rigorLabel: rigorKey ? taskRigorLabel(rigorKey) : null,
     legacy: task.legacy === true || task.strict !== true,
     checks,
     reviewer: task.reviewer || null,
@@ -1876,7 +2138,7 @@ function publicState(opts = {}) {
   if (limit !== null) messages = limit === 0 ? [] : messages.slice(-limit);
   const totalMessages = state.messages.length;
 
-  const out = { hasEverConnectedAgent: !!state.hasEverConnectedAgent };
+  const out = { hasEverConnectedAgent: !!state.hasEverConnectedAgent, settings: settingsSnapshot() };
   if (want('server')) {
     out.server = {
       name: 'VirtualTeam',
@@ -1972,6 +2234,10 @@ module.exports = {
   cancelTask,
   gateMissing,
   normalizeReviewDecision,
+  normalizeTaskRigor,
+  taskRigorLabel,
+  settingsSnapshot,
+  setTaskRigor,
   resolveTargets,
   resolveMentions,
   isHumanRef,
@@ -1995,6 +2261,9 @@ module.exports = {
   PRIORITIES,
   TASK_STATUS,
   RISK_LEVELS,
+  TASK_RIGOR_KEYS,
+  DEFAULT_TASK_RIGOR,
+  TASK_RIGOR_OPTIONS,
   CHECK_NAMES,
   LISTEN_STALE_MS,
   MAX_MESSAGES,

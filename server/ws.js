@@ -107,6 +107,7 @@ function snapshotForDiff(pub) {
     tasksJson: JSON.stringify(pub.tasks),
     notesJson: JSON.stringify(pub.notes),
     skillsJson: JSON.stringify(pub.skills),
+    settingsJson: JSON.stringify(pub.settings || null),
     analyticsJson: analyticsFingerprint(pub.analytics),
     totalMessages: pub.totalMessages,
     hasEverConnectedAgent: pub.hasEverConnectedAgent === true,
@@ -139,6 +140,7 @@ function durableFingerprint(pub) {
     tasks: pub.tasks,
     notes: pub.notes,
     skills: pub.skills,
+    settings: pub.settings || null,
     totalMessages: pub.totalMessages,
     hasEverConnectedAgent: pub.hasEverConnectedAgent === true,
     lastMessageId: msgs.length ? msgs[msgs.length - 1].id : null,
@@ -187,6 +189,7 @@ function flushBroadcast() {
   if (diff.tasksJson !== lastSnapshot.tasksJson) changes.tasks = pub.tasks;
   if (diff.notesJson !== lastSnapshot.notesJson) changes.notes = pub.notes;
   if (diff.skillsJson !== lastSnapshot.skillsJson) changes.skills = pub.skills;
+  if (diff.settingsJson !== lastSnapshot.settingsJson) changes.settings = pub.settings;
   if (diff.analyticsJson !== lastSnapshot.analyticsJson) changes.analytics = pub.analytics;
   const newMessages = store.state.messages.filter((m) => store.msgSeqOf(m.id) > lastBroadcastMsgSeq);
   if (newMessages.length) changes.messages = newMessages;
@@ -234,6 +237,13 @@ function broadcastState(forceFull = false, reset = false) {
   }
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(flushBroadcast, 40);
+}
+
+/** 设置变更的专用通知（与 state.patch.changes.settings 同步发给所有已连接页面/接入器） */
+function notifySettingsChanged(settings) {
+  const payload = settings || store.settingsSnapshot();
+  broadcast({ type: 'settings.updated', settings: payload });
+  broadcastState();
 }
 
 function error(client, code, message, ref, extra) {
@@ -543,18 +553,20 @@ function handleTaskCreate(client, msg) {
     creator: actor(client),
     acceptanceCriteria: msg.acceptanceCriteria !== undefined ? msg.acceptanceCriteria : msg.acceptance !== undefined ? msg.acceptance : msg.criteria,
     riskLevel: msg.riskLevel !== undefined ? msg.riskLevel : msg.risk,
+    rigor: msg.rigor !== undefined ? msg.rigor : msg.taskRigor,
   });
   const desc = String(task.desc || '');
   const descLen = desc.length;
   const descPreview = store.previewText(desc, 80);
   const descNote = desc ? `（描述 ${descLen} 字${descPreview ? '：' + descPreview : ''}）` : '';
+  const rigorNote = `（严谨程度：${task.rigorLabel} ${task.rigor}）`;
   const mention = task.assigneeId ? { to: [task.assigneeId], mentions: [task.assigneeId] } : {};
   store.pushMessage({
     from: actor(client),
     kind: 'task',
     text: task.assigneeName
-      ? `下发任务「${task.title}」→ @${task.assigneeName}${descNote}`
-      : `登记任务「${task.title}」（待指派）${descNote}`,
+      ? `下发任务「${task.title}」${rigorNote} → @${task.assigneeName}${descNote}`
+      : `登记任务「${task.title}」${rigorNote}（待指派）${descNote}`,
     taskId: task.id,
     ...mention,
   });
@@ -566,6 +578,8 @@ function handleTaskCreate(client, msg) {
     descLen,
     descPreview,
     riskLevel: task.riskLevel,
+    rigor: task.rigor,
+    rigorLabel: task.rigorLabel,
     acceptanceCriteriaCount: task.acceptanceCriteria.length,
     assigneeId: task.assigneeId || null,
     assigneeName: task.assigneeName || null,
@@ -644,6 +658,10 @@ function handleTaskReport(client, msg) {
     status: task.status,
     needReview: task.status === 'review',
     reviewRound: task.reviewRound || 0,
+    riskLevel: task.riskLevel,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
+    evidenceTier: task.evidenceTier || null,
     warning: task.lastVerifierWarning || null,
     descLen: String(task.desc || '').length,
     descPreview: store.previewText(task.desc, 80),
@@ -658,7 +676,12 @@ function handleTaskSubmit(client, msg) {
   const task = store.submitTask(msg.taskId, client.agent, msg);
   const mgr = onlineManager();
   const ev = task.evidence || {};
-  const text = `任务「${task.title}」提交验收（第 ${task.reviewRound} 轮，证据齐全）：自检 ${store.previewText(ev.selfCheck?.command || '', 60)}（退出码 ${ev.selfCheck?.exitCode}），风险/回滚 ${store.previewText(ev.riskRollback || '', 60)}`;
+  const tierLabel = task.evidenceTier === 'full' || !task.evidenceTier ? '证据齐全' : task.evidenceTier === 'lightweight' ? '轻量证据' : '简要说明';
+  const text = `任务「${task.title}」提交验收（第 ${task.reviewRound} 轮，${tierLabel}）：${
+    task.evidenceTier && task.evidenceTier !== 'full'
+      ? (ev.note ? store.previewText(ev.note, 100) : '已提交简要说明')
+      : `自检 ${store.previewText(ev.selfCheck?.command || '', 60)}（退出码 ${ev.selfCheck?.exitCode}），风险/回滚 ${store.previewText(ev.riskRollback || '', 60)}`
+  }`;
   store.pushMessage({
     from: actor(client),
     kind: 'task',
@@ -672,6 +695,9 @@ function handleTaskSubmit(client, msg) {
     needReview: task.status === 'review',
     reviewRound: task.reviewRound,
     riskLevel: task.riskLevel,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
+    evidenceTier: task.evidenceTier || 'full',
     checks: task.checks,
     warning: task.lastVerifierWarning || null,
     notifiedManager: mgr ? mgr.id : null,
@@ -696,6 +722,9 @@ function handleTaskReviewStart(client, msg) {
   return {
     id: task.id,
     status: task.status,
+    riskLevel: task.riskLevel,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
     reviewer,
     reviewRound: task.reviewRound,
     checks: task.checks,
@@ -731,6 +760,8 @@ function handleTaskReviewResult(client, msg) {
     status: task.status,
     decision,
     reviewRound: task.reviewRound,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
     checks: task.checks,
   };
 }
@@ -765,6 +796,8 @@ function handleTaskVerifyResult(client, msg) {
     gate,
     gateStatus: status,
     reviewRound: task.reviewRound,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
     checks: task.checks,
   };
 }
@@ -778,7 +811,7 @@ function handleTaskHumanApprove(client, msg) {
   store.pushMessage({
     from: actor(client),
     kind: 'task',
-    text: `队长 L3 终审通过「${task.title}」${msg.note ? '：' + store.previewText(msg.note, 100) : ''}`,
+    text: `${task.rigor === 'extreme' ? '队长终审通过（极致档）' : '队长 L3 终审通过'}「${task.title}」${msg.note ? '：' + store.previewText(msg.note, 100) : ''}`,
     taskId: task.id,
     ...(mgr ? { to: [mgr.id], mentions: [mgr.id] } : {}),
   });
@@ -787,6 +820,8 @@ function handleTaskHumanApprove(client, msg) {
     status: task.status,
     humanApproved: task.humanApproved,
     reviewRound: task.reviewRound,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
   };
 }
 
@@ -821,6 +856,8 @@ function handleTaskReview(client, msg) {
     id: task.id,
     status: task.status,
     decision,
+    rigor: task.rigor || null,
+    rigorLabel: task.rigorLabel || store.taskRigorLabel(task.rigor),
     assigneeId: task.assigneeId || null,
     assigneeName: task.assigneeName || null,
   };
@@ -1113,4 +1150,4 @@ function attach(server) {
   return wss;
 }
 
-module.exports = { attach, broadcastState, broadcast, notifySkillsChanged };
+module.exports = { attach, broadcastState, broadcast, notifySkillsChanged, notifySettingsChanged };

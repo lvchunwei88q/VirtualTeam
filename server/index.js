@@ -576,6 +576,24 @@ async function handleApi(req, res, url) {
   }
   if (url.pathname.startsWith('/api/files/')) return handleFileRequest(req, res, url);
 
+  // 全局任务执行严谨程度设置（settings.taskRigor：loose/standard/strict/extreme）
+  if (url.pathname === '/api/settings') {
+    if (req.method === 'GET') {
+      return json(res, 200, { ok: true, ...store.settingsSnapshot() });
+    }
+    if (req.method === 'POST') {
+      const body = await readBody(req);
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return json(res, 400, { ok: false, error: 'bad_json', message: '请求体必须是 JSON 对象' });
+      }
+      const raw = body.taskRigor !== undefined ? body.taskRigor : body.rigor;
+      const settings = store.setTaskRigor(raw);
+      ws.notifySettingsChanged(settings);
+      return json(res, 200, { ok: true, ...settings });
+    }
+    return methodNotAllowed(res, 'GET, POST');
+  }
+
   // Skill 技能管理（.vt-agent/skills/ 统一存储；JSON 请求走 readBody）
   if (url.pathname === '/api/skills') {
     if (req.method === 'GET') return json(res, 200, { ok: true, skills: skills.getAll() });
