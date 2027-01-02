@@ -6485,11 +6485,41 @@ body.is-first-run #nav-tab-join .nav-badge { display: none; }
   background: var(--gold-soft);
   border-color: var(--gold-line);
   background-image: none;
+  box-shadow: var(--shadow-sm);
 }
 .agent[data-role="manager"]:hover {
   background: rgba(228, 184, 106, 0.16);
   border-color: var(--gold-line);
   background-image: none;
+  box-shadow: var(--shadow-md);
+}
+/* 角色卡键盘/展开状态：与 hover 同为纯色 Card，覆盖旧 5030-5059 的双层渐变玻璃与大光晕 */
+.role-card:focus-visible,
+.role-card.is-intro-open,
+.join-role-card:focus-within,
+.join-role-card.is-intro-open {
+  background: var(--hover);
+  border-color: var(--line-strong);
+  background-image: none;
+  box-shadow: var(--shadow-md);
+  transform: none;
+  z-index: 4;
+}
+.role-card:focus-visible,
+.join-role-card:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: var(--shadow-md);
+}
+/* 经理角色卡：hover / focus-within / focus-visible / intro-open 同样去旧金色双层渐变 */
+.join-role-card[data-role-icon="manager"]:not(.is-copied):hover,
+.join-role-card[data-role-icon="manager"]:not(.is-copied):focus-within,
+.join-role-card[data-role-icon="manager"]:not(.is-copied):focus-visible,
+.join-role-card[data-role-icon="manager"]:not(.is-copied).is-intro-open {
+  background: rgba(228, 184, 106, 0.16);
+  border-color: var(--gold-line);
+  background-image: none;
+  box-shadow: var(--shadow-md);
 }
 .agent[data-offline="1"],
 .agent[data-offline="1"]:hover {
