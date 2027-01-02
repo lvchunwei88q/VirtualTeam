@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * VirtualTeam 热更新核心（旧版 SEA 启动器与新版 Electron 桌面壳共用）
+ * VirtualTeam 热更新核心（供旧浏览器版 SEA 启动器加载使用）
  *
  * 语义与原 bootstrap/main.js 保持一致：
  *   1. 启动时最多等 5 秒探测 GitHub release/manifest.json（raw / jsdelivr / fastly / GitHub Contents API，
