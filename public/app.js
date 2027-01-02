@@ -217,7 +217,7 @@ function toneOf(from) {
   return agentTone(agent);
 }
 
-/** 本地角色图标映射：public/icons/{captain,manager,dev,test,ci,art}.svg；缺失时由 onerror 回退到首字母 */
+/** 本地角色像素头像/图标映射：public/avatars/{captain,manager,dev,test,ci,art}.png 优先，旧 /icons/*.svg 仅作图片层失败后的兜底 */
 const ROLE_ICON_KEYS = ['captain', 'manager', 'dev', 'test', 'ci', 'art'];
 const ROLE_CARD_ICON_KEY = { manager: 'manager', dev: 'dev', qa: 'test', test: 'test', ci: 'ci', art: 'art', captain: 'captain' };
 
@@ -233,19 +233,19 @@ function roleIconImgHtml(key, size = 28) {
   return `<img class="role-icon" src="/icons/${safeKey}.svg" alt="" width="${size}" height="${size}" loading="lazy" decoding="async" onerror="this.remove()">`;
 }
 
-/** 圆角方形头像：优先本地 /avatars/{成员名或角色}.png，图片缺失/加载失败时逐级回退角色图标与首字母 */
+/** 圆角方形头像：先请求本地 /avatars/{角色 key}.png（六张角色图直接命中、零 404），仅角色图失败后再探测成员规范名/英文名，最终回退角色图标与首字母 */
 function avatarImageKeys(name, tone, iconKey) {
   const roleKey = ROLE_ICON_KEYS.includes(iconKey) ? iconKey : roleIconKeyForTone(tone);
   const keys = [];
+  if (roleKey) keys.push(roleKey);
   const normName = String(name || '')
     .trim()
     .replace(/\s+/g, '_')
     .replace(/[^\p{L}\p{N}_-]+/gu, '')
     .replace(/^_+|_+$/g, '');
-  if (normName) keys.push(normName);
+  if (normName && !keys.includes(normName)) keys.push(normName);
   const asciiName = normName.replace(/[^A-Za-z0-9_-]+/g, '').replace(/^_+|_+$/g, '');
   if (asciiName && !keys.includes(asciiName)) keys.push(asciiName);
-  if (roleKey && !keys.includes(roleKey)) keys.push(roleKey);
   return keys;
 }
 
@@ -273,6 +273,12 @@ function createAvatarNode(name, tone, iconKey) {
   wrap.setAttribute('aria-hidden', 'true');
   wrap.innerHTML = `<span class="avatar-fallback">${esc(initials(name))}</span>${roleIconImgHtml(key, 24)}${avatarImgHtml(name, tone, iconKey)}`;
   return wrap;
+}
+
+/** 接入页角色卡像素头像：直接请求 /avatars/{角色 key}.png，沿用 .avatar/.avatar-img 加载与失败回退首字母逻辑 */
+function roleCardAvatarHtml(label, key) {
+  const safeKey = ROLE_ICON_KEYS.includes(key) ? key : 'dev';
+  return `<span class="rc-icon avatar agent-avatar avatar-square" data-role-icon="${esc(safeKey)}" data-avatar-key="${esc(safeKey)}" data-avatar-state="pending" aria-hidden="true"><span class="avatar-fallback">${esc(initials(label || safeKey))}</span><img class="avatar-img" src="/avatars/${esc(safeKey)}.png" alt="" width="38" height="38" loading="lazy" decoding="async" data-avatar-candidates="${esc(safeKey)}" data-avatar-index="0"></span>`;
 }
 
 /** 头像图片加载成功才显示图片层；失败依次尝试候选路径，最终回退角色图标与首字母 */
@@ -3949,7 +3955,7 @@ function joinRoleCardsHtml(p, copyAttr = 'data-join-copy', idPrefix = 'role-intr
       const roleName = c.role === 'manager' ? 'AI 经理' : 'AI 员工';
       return `<button class="role-card join-role-card" type="button" ${copyAttr}="card:${esc(c.key)}" data-role-key="${esc(c.key)}" data-role-icon="${esc(iconKey)}" title="${esc(c.label)}：${esc(intro)}（点击复制接入指令）" aria-label="${esc(c.label)} ${esc(c.name)}：${esc(intro)}。点击复制该角色接入指令" aria-describedby="${introId}">
         <div class="rc-head">
-          <span class="rc-icon" data-role-icon="${esc(iconKey)}" aria-hidden="true">${roleIconImgHtml(iconKey, 28)}</span>
+          ${roleCardAvatarHtml(c.label, iconKey)}
           <div class="rc-title">
             <div class="rc-top"><span class="rc-label">${esc(c.label)}</span><span class="rc-role">${roleName}</span></div>
             <b>${esc(c.name)}</b>
